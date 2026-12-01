@@ -8,20 +8,30 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, recovered } from './lib/store.js';
 import { Hub, dmRoom, EFFORT_ORDER } from './lib/hub.js';
-import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
+import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, setMemberName, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
 import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/providers.js';
-import { appInfo, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
+import { appInfo, bundledBuild, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
 import { tr, setLang, getLang, dictScript } from './lib/i18n.js';
 import { requestAccess, remoteInfo, setRemote, initRemote, repairRemote, publicHost, decodeLogin } from './lib/remote.js';
 import { squareIcon } from './lib/icon-fix.js';
 import { setupJoint } from './lib/joint-server.js';
 import { getUsage, onUsageChange, seedCodexUsage } from './lib/usage.js';
 import { agyShown } from './lib/antigravity.js';
+import { HARNESS_MODEL } from './lib/acp.js';
+import { WeChatBridge } from './lib/wechat.js';
+import { attachmentName, attachmentPath, readAttachment, saveAttachment } from './lib/attachments.js';
+import { agentWorkspace, archiveGroupMessage, workspaceRoots } from './lib/workspaces.js';
+import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.CLAWCHAT_PORT) || 7317;
 const HOST = '127.0.0.1';
+const ROOM_AVATAR_PRESETS = [
+  ['film', '🎬', '影视', 3], ['story', '📖', '故事', 6], ['image', '🖼️', '图像', 0], ['code', '💻', '代码', 4],
+  ['notes', '📝', '文档', 1], ['idea', '💡', '创意', 6], ['work', '💼', '项目', 7], ['research', '🔬', '研究', 2],
+  ['audio', '🎧', '音频', 4], ['target', '🎯', '目标', 3], ['archive', '🗂️', '归档', 0], ['launch', '🚀', '发布', 5],
+];
 // 新建群时项目文件夹留空：自动建在这里。测试、另起的实例（设了 CLAWCHAT_HOME）建在自己的数据目录里，
 // 不往老板的 ~/ClawChatProjects 里堆空的测试文件夹（以前留下过二十多个「甲群」「插话测试」这类）
 const PROJECTS_DIR = process.env.CLAWCHAT_PROJECTS
@@ -34,6 +44,7 @@ const store = new Store();
 // 联合群里对方的成员（remote）不在本机跑：交给联合群的任务队列，由对方的 ClawChat 来领
 // 联合群里本机的 AI 走 joint.guarded：按老板定的权限档跑，对方叫它动手前先问老板
 const hub = new Hub(store, { tiers: (agent, room) => agentTiers(agent, room), run: (id, opts) => (AGENTS[id]?.remote ? joint.host.run(id, opts) : opts.room?.joint ? joint.guarded(opts.room.id, id, opts, opts.messages) : runAgent(id, opts)) });
+const wechat = new WeChatBridge({ hub, store, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
 const clients = new Set();
 const remoteClients = new Set(); // 其中从手机（经 Tailscale）连进来的：关掉手机访问时马上断开
 const joint = setupJoint({ store, hub, runAgent, port: PORT, appVersion: JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version, publicHost });
@@ -45,9 +56,21 @@ function jointCwd() {
 }
 let engines = {}; // 启动后异步检测，检测完之前界面显示「检测中」
 
+const archiveWarnings = new Map();
 hub.on('event', (ev) => {
+  wechat.onHubEvent(ev);
   const data = `data: ${JSON.stringify(ev)}\n\n`;
   for (const res of clients) res.write(data);
+  if (ev.type !== 'message' || ev.message.from === 'system' || ev.message.dm || ev.message.pm) return;
+  const room = store.getRoom(ev.roomId);
+  const sessions = store.getState(ev.roomId).sessions;
+  const errors = archiveGroupMessage(room, ev.message, Object.fromEntries(Object.values(AGENTS).map((agent) => [agent.id, agent.name])), sessions);
+  const previous = archiveWarnings.get(ev.roomId);
+  if (!errors.length) archiveWarnings.delete(ev.roomId);
+  else archiveWarnings.set(ev.roomId, new Set(errors.map(({ cwd }) => cwd)));
+  for (const { cwd, error } of errors) {
+    if (!previous?.has(cwd)) hub.notice(ev.roomId, tr('工作区归档失败：{cwd}（{error}）', { cwd, error }));
+  }
 });
 
 const MIME = {
@@ -88,15 +111,14 @@ async function imageSize(file) {
   }
 }
 
-function readRaw(req, limit) {
+function readRaw(req, limit, tooLarge = tr('图片太大了（最大 25MB）')) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
       if (size > limit) {
-        reject(httpError(413, tr('图片太大了（最大 25MB）')));
-        req.destroy();
+        reject(httpError(413, tooLarge));
       } else chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
@@ -147,9 +169,10 @@ function roomStartDefaults() {
   return { ...ROOM_DEFAULTS, models, efforts };
 }
 
-function validModel(engine, id) {
+function validModel(engine, id, custom = false) {
+  if (engine === 'dsh') return !id || id === HARNESS_MODEL.id;
   const models = engines[engine]?.models;
-  return !id || !models?.length || models.some((m) => m.id === id);
+  return !id || custom || !models?.length || models.some((m) => m.id === id);
 }
 
 // 成员用的是哪个程序（多开的 ChatGPT2 和 ChatGPT 一样用 codex）
@@ -161,6 +184,7 @@ const effortLabel = (id) => (EFFORT_LABEL[id] ? tr(EFFORT_LABEL[id]) : id);
 // 某位在某个模型下能选哪些思考强度：Claude 固定那几档；Codex、DeepSeek 看模型目录（「默认」就看默认模型）
 function effortsFor(agent, modelId) {
   if (engineOf(agent) === 'claude') return engines.claude?.efforts || [];
+  if (engineOf(agent) === 'dsh') return HARNESS_MODEL.efforts;
   const e = engines[engineOf(agent)] || {};
   const model = e.models?.find((m) => m.id === (modelId || e.defaultModel));
   return model?.efforts || [];
@@ -239,6 +263,45 @@ function safeName(name) {
   return name.replace(/[\/\\:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
 }
 
+function normalizeWorkspaces(body, room, patch) {
+  if (room?.joint || !['extraDirs', 'agentWorkspaces', 'cwd', 'members'].some((key) => key in body)) return;
+  const primary = patch.cwd ?? room?.cwd;
+  const roots = new Map([[primary, primary]]);
+  if (primary) { try { roots.set(fs.realpathSync(primary), primary); } catch {} }
+  const dirs = body.extraDirs === undefined ? room?.extraDirs || [] : body.extraDirs;
+  if (!Array.isArray(dirs)) throw httpError(400, tr('额外目录设置不对'));
+  patch.extraDirs = [];
+  for (const dir of dirs) {
+    if (typeof dir !== 'string' || !dir.trim() || /[\x00\r\n]/.test(dir)) throw httpError(400, tr('额外目录设置不对'));
+    const absolute = path.resolve(expandHome(dir.trim()));
+    let physical;
+    try {
+      physical = fs.realpathSync(absolute);
+      if (!fs.statSync(physical).isDirectory()) throw new Error('not a directory');
+    } catch {
+      if (body.extraDirs === undefined) continue;
+      throw httpError(400, tr('额外目录无法访问：{dir}', { dir }));
+    }
+    if (roots.has(physical)) {
+      roots.set(absolute, roots.get(physical));
+      continue;
+    }
+    roots.set(physical, physical);
+    roots.set(absolute, physical);
+    patch.extraDirs.push(physical);
+  }
+  const settings = body.agentWorkspaces === undefined ? room?.agentWorkspaces || {} : body.agentWorkspaces;
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw httpError(400, tr('成员工作区设置不对'));
+  patch.agentWorkspaces = {};
+  for (const agent of patch.members || room?.members || []) {
+    const selected = settings[agent];
+    if (!selected) continue;
+    const root = typeof selected === 'string' && roots.get(path.resolve(expandHome(selected.trim())));
+    if (root && root !== primary) patch.agentWorkspaces[agent] = root;
+    else if (!root && body.agentWorkspaces !== undefined) throw httpError(400, tr('成员工作区必须是本群已选的目录'));
+  }
+}
+
 // 多开成员只活在群里：哪个群都没有它了（群里取消勾选、群删了），就把它清掉，免得越积越多。
 // 它在各群里的记忆、设置一起清；聊天记录留着
 function pruneExtraMembers(before = null) {
@@ -252,8 +315,23 @@ function pruneExtraMembers(before = null) {
   if (gone.length || (before !== null && before !== Object.keys(AGENTS).join())) hub.emit('event', { type: 'agents', agents: joint.agentsView() });
 }
 
+function validateAvatarImage(image) {
+  if (typeof image !== 'string' || image.length > 400000 || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) {
+    throw httpError(400, tr('头像图片不对，换一张试试'));
+  }
+  return image;
+}
+
+function normalizeRoomAvatar(avatar) {
+  if (avatar === null) return null;
+  if (avatar?.image !== undefined) return { image: validateAvatarImage(avatar.image) };
+  if (ROOM_AVATAR_PRESETS.some(([id]) => id === avatar?.preset)) return { preset: avatar.preset };
+  throw httpError(400, tr('请选择一个群头像'));
+}
+
 function normalizeRoom(body, creating, room = null) {
   const out = {};
+  if (body.avatar !== undefined) out.avatar = normalizeRoomAvatar(body.avatar);
   if (body.members !== undefined || creating) {
     // 多开成员是在群里勾出来的：勾上的 ChatGPT2 这类还没开出来，就先开出来
     if (Array.isArray(body.members)) for (const id of body.members) ensureExtraMember(id);
@@ -285,6 +363,7 @@ function normalizeRoom(body, creating, room = null) {
     if (!fs.statSync(cwd).isDirectory()) throw httpError(400, tr('项目文件夹路径不是文件夹'));
     out.cwd = cwd;
   }
+  normalizeWorkspaces(body, room, out);
   if (body.permission !== undefined) {
     if (!['project', 'full', 'readonly'].includes(body.permission)) throw httpError(400, tr('权限设置不对'));
     out.permission = body.permission;
@@ -304,10 +383,10 @@ function normalizeRoom(body, creating, room = null) {
     // 列表外的模型只能走「自定义模型」：界面上先试过能用，才会带着 custom 标记提交
     const custom = Array.isArray(body.custom) ? body.custom : [];
     const keep = (agent) => (room?.models?.[agent] || '') === out.models[agent]; // 原来就在用的不重新校验
-    const owner = { claude: 'Claude', gpt: tr('当前的 Codex'), deepseek: 'DeepSeek', glm: 'GLM', gemini: 'Gemini', grok: 'Grok', cursor: 'Cursor', api: 'API' };
+    const owner = { claude: 'Claude', gpt: tr('当前的 Codex'), deepseek: 'DeepSeek', dsh: 'DeepSeek Harness', glm: 'GLM', gemini: 'Gemini', grok: 'Grok', cursor: 'Cursor', api: 'API' };
     for (const a of Object.keys(AGENTS)) {
-      if (!custom.includes(a) && !keep(a) && !validModel(engineOf(a), out.models[a])) {
-        throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: owner[a], model: out.models[a] }));
+      if (!keep(a) && !validModel(engineOf(a), out.models[a], custom.includes(a))) {
+        throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: owner[AGENTS[a].base || a], model: out.models[a] }));
       }
     }
   }
@@ -377,7 +456,7 @@ function normalizeRoom(body, creating, room = null) {
       const cur = { ...next[a] };
       if (v.model !== undefined) {
         const m = String(v.model || '').trim().slice(0, 80);
-        if (!custom.includes(a) && m !== cur.model && !validModel(engineOf(a), m)) throw httpError(400, tr('{name} 用不了 {model} 这个模型，请从列表里选一个', { name: AGENTS[a].name, model: m }));
+        if (m !== cur.model && !validModel(engineOf(a), m, custom.includes(a))) throw httpError(400, tr('{name} 用不了 {model} 这个模型，请从列表里选一个', { name: AGENTS[a].name, model: m }));
         cur.model = m;
       }
       const model = cur.model ?? groupModels[a];
@@ -440,23 +519,37 @@ function pickFile() {
   });
 }
 
-function pickFolder() {
+function pickFolder(multiple = false) {
   if (IS_WIN) {
     const encoded = Buffer.from(pickFolderPs(tr('选择项目文件夹')), 'utf16le').toString('base64');
     return new Promise((resolve) =>
       // 不用 windowsHide：它会连对话框一起藏起来。PowerShell 自己的黑窗口用 -WindowStyle Hidden 收起
       execFile('powershell.exe', ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], { timeout: 10 * 60 * 1000 }, (err, stdout) => {
         const b64 = String(stdout || '').trim();
-        resolve(err || !b64 ? null : Buffer.from(b64, 'base64').toString('utf8').replace(/(?<!:)[\\/]$/, '') || null);
+        const dir = err || !b64 ? null : Buffer.from(b64, 'base64').toString('utf8').replace(/(?<!:)[\\/]$/, '') || null;
+        resolve(multiple ? (dir ? [dir] : []) : dir);
       }),
     );
   }
+  const prompt = tr('选择项目文件夹').replace(/[\\"]/g, '\\$&');
+  const script = multiple ? [
+    `set chosenFolders to choose folder with prompt "${prompt}" with multiple selections allowed`,
+    'set folderPaths to {}',
+    'repeat with chosenFolder in chosenFolders',
+    'set end of folderPaths to POSIX path of chosenFolder',
+    'end repeat',
+    'set AppleScript\'s text item delimiters to linefeed',
+    'return folderPaths as text',
+  ].join('\n') : `POSIX path of (choose folder with prompt "${prompt}")`;
   return new Promise((resolve) => {
     execFile(
       'osascript',
-      ['-e', 'activate', '-e', `POSIX path of (choose folder with prompt "${tr('选择项目文件夹').replace(/[\\"]/g, '\\$&')}")`],
+      ['-e', 'activate', '-e', script],
       { timeout: 10 * 60 * 1000 },
-      (err, stdout) => resolve(err ? null : stdout.trim().replace(/\/$/, '') || null),
+      (err, stdout) => {
+        const dirs = err ? [] : stdout.trimEnd().split('\n').filter(Boolean).map((dir) => dir.replace(/(.)\/$/, '$1'));
+        resolve(multiple ? dirs : dirs[0] || null);
+      },
     );
   });
 }
@@ -536,7 +629,13 @@ async function roomFile(room, p, near = []) {
     const file = path.join(base, p);
     if (base !== room.cwd && fs.existsSync(file)) return file;
   }
-  return findInProject(room.cwd, p);
+  for (const root of workspaceRoots(room)) {
+    const candidate = path.resolve(root, expandHome(p));
+    if (fs.existsSync(candidate)) return candidate;
+    const match = await findInProject(root, p);
+    if (match) return match;
+  }
+  return null;
 }
 
 function isDir(p) {
@@ -863,7 +962,7 @@ async function api(req, res, url, access = 'local') {
   const method = req.method;
 
   // commit：跑的是哪个版本（升级后的重启脚本用它确认起来的是新版本，不是还没退出的旧服务）
-  if (method === 'GET' && parts[0] === 'health') return send(res, 200, { ok: true, commit: await bootCommit });
+  if (method === 'GET' && parts[0] === 'health') return send(res, 200, { ok: true, commit: await bootCommit, ...(bundledBuild && { bundledBuild }) });
   // 搜聊天内容：所有群、私聊里的消息，最新的在前；每条只带命中位置前后的一小段，再带上同一个会话里的上一条（看得出是在聊什么）。
   // 可以按谁说的（from）、哪个群（room）筛；facets 是筛选前每个人、每个群各命中几条，给筛选菜单用
   if (method === 'GET' && parts[0] === 'search') {
@@ -912,10 +1011,12 @@ async function api(req, res, url, access = 'local') {
       rooms: store.listRooms().map(joint.roomView),
       folders: store.listFolders(),
       runs: hub.status(true),
+      permissions: hub.pendingPermissions(),
       usage: getUsage(),
       queued: hub.queued(),
       engines,
       agents: joint.agentsView(),
+      roomAvatarPresets: ROOM_AVATAR_PRESETS,
       defaults: roomStartDefaults(),
       projectsDir: PROJECTS_DIR,
       platform: process.platform,
@@ -940,7 +1041,9 @@ async function api(req, res, url, access = 'local') {
   // 选文件夹会在电脑上弹系统对话框：手机上点了只会把电脑那边卡住
   if (method === 'POST' && parts[0] === 'pick-folder') {
     if (access !== 'local') return send(res, 400, { error: tr('手机上选不了文件夹，请直接填路径，或者回到电脑上操作') });
-    return send(res, 200, { path: await pickFolder() });
+    const multiple = url.searchParams.get('multiple') === '1';
+    const selection = await pickFolder(multiple);
+    return send(res, 200, multiple ? { paths: selection } : { path: selection });
   }
   // 选要发给对方的文件：同样只在电脑上弹系统对话框
   if (method === 'POST' && parts[0] === 'pick-file') {
@@ -998,12 +1101,39 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, info);
     }
   }
+  if (parts[0] === 'wechat' && parts.length === 1) {
+    if (access !== 'local') return send(res, 403, { error: 'forbidden' });
+    if (method === 'GET') return send(res, 200, wechat.view());
+    if (method === 'POST') {
+      const { action, roomId, pin, enabled } = (await readBody(req)) || {};
+      try {
+        switch (action) {
+          case 'scan': await wechat.beginLogin(String(roomId || '')); break;
+          case 'pin': wechat.submitPin(String(pin || '').trim()); break;
+          case 'cancel': wechat.cancelLogin(); break;
+          case 'room': wechat.setRoom(String(roomId || '')); break;
+          case 'enabled': wechat.setEnabled(enabled); break;
+          case 'unlink': wechat.unlink(); break;
+          default: return send(res, 400, { error: 'bad request' });
+        }
+      } catch (err) { throw httpError(400, err.message); }
+      return send(res, 200, wechat.view());
+    }
+  }
   if (parts[0] === 'app') {
     if (method === 'GET' && !parts[1]) return send(res, 200, { ...(await appInfo()), dataDir: DATA_DIR, projectsDir: PROJECTS_DIR });
+    if (method === 'POST' && parts[1] === 'desktop-workspaces' && bundledBuild && access === 'local') {
+      saveConfig({ codexDesktopIndex: true });
+      const script = path.join(ROOT, 'scripts', 'connect-harness-desktop.mjs');
+      const harness = await new Promise((resolve) =>
+        execFile(process.execPath, [script, DATA_DIR], { timeout: 10000 }, (err) => resolve(!err)));
+      return send(res, 200, { codex: true, harness });
+    }
     if (method === 'POST' && parts[1] === 'check-update') return send(res, 200, await checkUpdate());
     // when：'idle' 等大家这一轮都干完再重启；不传就马上重启（正在干的活重启后自动接着做）
     // 等大家干完再更新的：先不拉新代码（免得页面先换成新的、服务还是旧的），干完了再拉、再重启
     if (method === 'POST' && parts[1] === 'update') {
+      if (bundledBuild) return send(res, 200, await pullUpdate());
       const { when } = await readBody(req);
       if (when === 'idle' && !allIdle()) return send(res, 200, { ok: true, waiting: waitForIdle('update') });
       const result = await pullUpdate();
@@ -1103,6 +1233,19 @@ async function api(req, res, url, access = 'local') {
     await refreshEngines(true);
     return send(res, 200, { ok: true, warning: '', engines });
   }
+  if (method === 'PATCH' && parts[0] === 'members' && parts.length === 2) {
+    const { name } = await readBody(req);
+    try {
+      setMemberName(parts[1], name);
+    } catch (err) {
+      return send(res, 400, { error: err.message });
+    }
+    const agents = joint.agentsView();
+    hub.emit('event', { type: 'agents', agents });
+    hub.emitRooms();
+    return send(res, 200, { agents });
+  }
+
   // 多开成员：同一位再开一个独立的（比如 ChatGPT2），有自己的记忆和设置
   if (parts[0] === 'members' && parts[1] === 'extra') {
     if (method === 'POST' && !parts[2]) {
@@ -1151,8 +1294,7 @@ async function api(req, res, url, access = 'local') {
       if (text) out.text = text;
       let image = null;
       if (v.image) {
-        if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v.image) || v.image.length > 400000) throw httpError(400, tr('头像图片不对，换一张试试'));
-        image = v.image;
+        image = validateAvatarImage(v.image);
       } else if (v.imageV && v.imageV === folder?.avatar?.imageV) image = 'keep';
       return { avatar: out, image };
     };
@@ -1210,6 +1352,13 @@ async function api(req, res, url, access = 'local') {
     const room = store.getRoom(parts[1]);
     if (!room) return send(res, 404, { error: tr('群聊不存在') });
     const sub = parts[2];
+    if (sub === 'avatar' && parts.length === 3 && method === 'GET') {
+      const version = url.searchParams.get('v');
+      const hit = version && version === room.avatar?.imageV && store.roomAvatarFile(room.id, version);
+      if (!hit) return send(res, 404, { error: 'not found' });
+      res.writeHead(200, { 'content-type': hit.type, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
+      return fs.createReadStream(hit.file).pipe(res);
+    }
     if (sub === 'joint' && room.joint) return joint.roomApi(req, res, room, parts[3], method, { send, readBody });
     // 加入方的联合群是主持方那边的镜像：发言交给主持方，停止只停自己这边的 AI；别的操作（换会话、改成员…）都不在这里做
     let guestPatch = null;
@@ -1223,10 +1372,10 @@ async function api(req, res, url, access = 'local') {
         await joint.guestStop(room, agent);
         return send(res, 200, { ok: true });
       }
-      // 群设置里的保存：只收自己这边能定的（模型、思考强度、速度、收纳组），群名、成员、文件夹、权限这些归主持方
+      // 群设置里的保存：只收自己这边能定的（模型、思考强度、速度、收纳组、头像），群名、成员、文件夹、权限这些归主持方
       if (!sub && method === 'PATCH') {
         const body = await readBody(req);
-        guestPatch = Object.fromEntries(['models', 'efforts', 'fast', 'folder'].filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+        guestPatch = Object.fromEntries(['models', 'efforts', 'fast', 'folder', 'avatar'].filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
       } else if (method !== 'GET' && !(method === 'HEAD' && sub === 'view') && method !== 'DELETE' && !['read', 'draft'].includes(sub)) return send(res, 400, { error: tr('联合群里不能这样操作') });
     }
     if (!sub && method === 'PATCH') {
@@ -1241,6 +1390,10 @@ async function api(req, res, url, access = 'local') {
         throw err;
       }
       const cwdChanged = patch.cwd && patch.cwd !== room.cwd;
+      const updated = { ...room, ...patch };
+      const changedWorkspaces = updated.members.filter((agent) => room.members.includes(agent) && (
+        agentWorkspace(room, agent) !== agentWorkspace(updated, agent) || (AGENTS[agent]?.engine === 'dsh' && updated.permission !== room.permission)
+      ));
       for (const a of room.members) if (patch.members && !patch.members.includes(a)) hub.stop(room.id, a);
       const switched = patch.models
         ? Object.keys(AGENTS).filter((a) => (patch.members || room.members).includes(a) && (patch.models[a] || '') !== (room.models?.[a] || ''))
@@ -1260,6 +1413,7 @@ async function api(req, res, url, access = 'local') {
         ? Object.keys(ROOM_DEFAULTS.fast).filter((a) => (patch.members || room.members).includes(a) && !!patch.fast[a] !== !!room.fast?.[a])
         : [];
       store.updateRoom(room.id, patch);
+      if (changedWorkspaces.length) hub.resetSessions(room.id, changedWorkspaces);
       pruneExtraMembers(before);
       // 什么时候生效（「，下一轮开始生效」这样的半句，拼在提示后面）
       const when = (a) => (hub.runs.has(hub.key(room.id, a)) ? tr('，它手上这一轮做完后开始生效') : tr('，下一轮开始生效'));
@@ -1297,7 +1451,6 @@ async function api(req, res, url, access = 'local') {
         }
       }
       if (cwdChanged) {
-        hub.resetSessions(room.id);
         hub.notice(room.id, tr('项目文件夹改成了：{cwd}', { cwd: patch.cwd }));
       }
       hub.emitRooms();
@@ -1370,7 +1523,9 @@ async function api(req, res, url, access = 'local') {
         }
         images.push({ id, type: MIME[path.extname(id)] });
       }
-      if (!text && !images.length) return send(res, 400, { error: tr('消息是空的') });
+      const files = [...new Set(Array.isArray(body.files) ? body.files.slice(0, 20) : [])].map((id) => readAttachment(store.uploadsDir(room.id), id));
+      if (files.some((file) => !file) || (room.joint && files.length)) return send(res, 400, { error: tr('有附件没上传成功，请重新添加') });
+      if (!text && !images.length && !files.length) return send(res, 400, { error: tr('消息是空的') });
       const dm = AGENTS[body.dm] && room.members.includes(body.dm) ? body.dm : null;
       // 回复：只能回复同一个会话里的消息（群里回群里的，私聊里回私聊的），存一段原话摘要
       let replyTo = null;
@@ -1378,7 +1533,7 @@ async function api(req, res, url, access = 'local') {
         const target = store.getMessages(room.id)[Number(body.replyTo)];
         const sameConv = target && (target.pm ? !!dm && (target.pmIn || target.pm) === dm : (target.dm || null) === (room.members.length > 1 ? dm : null));
         if (!target || target.from === 'system' || !sameConv) return send(res, 400, { error: tr('要回复的消息找不到了') });
-        replyTo = { seq: target.seq, from: target.from, text: (target.text || (target.images?.length ? tr('[图片]') : '')).slice(0, 140) };
+        replyTo = { seq: target.seq, from: target.from, text: (target.text || target.files?.[0]?.name || (target.images?.length ? tr('[图片]') : '')).slice(0, 140) };
       }
       // 编辑：老板改了自己之前的一条消息，作为新消息发出去，并注明改的是哪条（大家已经看过原来那条了，没法真的改掉）
       let editOf = null;
@@ -1390,10 +1545,41 @@ async function api(req, res, url, access = 'local') {
       }
       // 联合群（主持方）：界面传来的完整成员 key 换成本机的成员 id（自己这边的是简单 id，对方的就是完整 key）
       const mentions = room.joint && Array.isArray(body.mentions) ? body.mentions.map((k) => joint.localMember(room, k)).filter(Boolean) : null;
-      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, mentions);
+      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, mentions, files);
       return send(res, 200, { ok: true });
     }
     if (sub === 'uploads' && !parts[3] && method === 'POST') return send(res, 201, await saveUpload(room, req));
+    if (sub === 'attachments' && !room.joint) {
+      if (!parts[3] && method === 'POST') {
+        const name = attachmentName(req.headers['x-clawchat-filename']);
+        if (!name) return send(res, 400, { error: tr('附件文件名无效') });
+        const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        const type = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/.test(mime) ? mime : 'application/octet-stream';
+        const data = await readRaw(req, MAX_UPLOAD, tr('附件太大了（最大 25MB）'));
+        if (!data.length) return send(res, 400, { error: tr('附件是空的') });
+        return send(res, 201, await saveAttachment(store.uploadsDir(room.id), name, type, data));
+      }
+      if (parts[3] && method === 'GET') {
+        const dir = store.uploadsDir(room.id);
+        const file = readAttachment(dir, parts[3]);
+        if (!file) return send(res, 404, { error: tr('附件找不到了') });
+        const fd = fs.openSync(attachmentPath(dir, file), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-length': fs.fstatSync(fd).size,
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'private, no-store',
+        });
+        return pipeline(fs.createReadStream(null, { fd }), res);
+      }
+    }
+    if (sub === 'permissions' && !room.joint && parts[3] && method === 'POST') {
+      const { approve } = await readBody(req);
+      if (typeof approve !== 'boolean') return send(res, 400, { error: tr('权限选择无效') });
+      if (!hub.resolvePermission(room.id, parts[3], approve)) return send(res, 409, { error: tr('这条权限请求已经结束') });
+      return send(res, 200, { ok: true });
+    }
     if (sub === 'uploads' && parts[3] && method === 'GET') {
       const name = parts[3];
       if (!UPLOAD_NAME_RE.test(name)) return send(res, 404, { error: 'not found' });
@@ -1441,12 +1627,23 @@ async function api(req, res, url, access = 'local') {
     if (sub === 'sessions' && method === 'GET') {
       const state = store.getState(room.id);
       const sessions = {};
+      const localDesktop = process.platform === 'darwin' && access === 'local' && !room.joint;
       for (const a of room.members) {
         const id = state.sessions[a] || null;
         const u = id ? await sessionUsage(a, id) : null;
         sessions[a] = { has: !!id, busy: hub.runs.has(hub.key(room.id, a)), images: u?.images || 0, used: u?.used || 0, window: u?.window || 0 };
+        if (localDesktop && AGENTS[a]?.engine === 'codex' && codexDesktopThreadUrl(id)) sessions[a].openCodex = true;
       }
       return send(res, 200, { sessions });
+    }
+    if (sub === 'open-codex' && method === 'POST') {
+      if (process.platform !== 'darwin' || access !== 'local' || room.joint) return send(res, 403, { error: tr('请在 Mac 本机打开 Codex') });
+      const { agent } = await readBody(req);
+      if (!room.members.includes(agent) || AGENTS[agent]?.engine !== 'codex') return send(res, 400, { error: tr('群里没有这位') });
+      const link = codexDesktopThreadUrl(store.getState(room.id).sessions[agent]);
+      if (!link) return send(res, 404, { error: tr('找不到这条 Codex 会话') });
+      const opened = await new Promise((resolve) => execFile('/usr/bin/open', ['-b', 'com.openai.codex', link], { timeout: 5000 }, (err) => resolve(!err)));
+      return opened ? send(res, 200, { ok: true }) : send(res, 500, { error: tr('无法打开 Codex 桌面客户端') });
     }
     if (sub === 'open-folder' && method === 'POST') {
       openPath(room.cwd);
@@ -1664,6 +1861,7 @@ ensureApiBridge().catch((err) => console.error('[clawchat] API 转接器没能�
 server.listen(PORT, HOST, () => {
   console.log(`[clawchat] 已启动：http://${HOST}:${PORT}  数据目录：${DATA_DIR}`);
   initRemote(PORT);
+  wechat.start(readConfig().wechat);
   // 用量一变就推给网页；启动时先从最近的 Codex 会话里读一次 ChatGPT 的余量
   onUsageChange((usage) => hub.emit('event', { type: 'usage', usage }));
   seedCodexUsage();
@@ -1678,7 +1876,7 @@ server.listen(PORT, HOST, () => {
   }, 60 * 1000).unref();
   hub.noticeInterrupted();
   pruneExtraMembers(); // 以前在设置里开了、但哪个群都没用上的多开成员
-  ensureIcons();
+  if (!bundledBuild) ensureIcons(); // 安装包自带头像，运行时保持已签名的资源目录
   refreshEngines().then(() => {
     console.log(`[clawchat] 程序：${engineSummary()}`);
     // 启动检测完在后台静默查一次 Gemini、Grok 的余量（不阻塞启动，拿到后推给前端）
@@ -1802,12 +2000,13 @@ hub.on('event', (ev) => {
   pendingTimer = setTimeout(restartWhenIdle, 2000);
 });
 
-function shutdown() {
+function shutdown(exitCode) {
+  wechat.close();
   joint.close();
   hub.shutdown();
   for (const res of clients) res.end();
   server.close();
-  setTimeout(() => process.exit(0), 300);
+  setTimeout(() => process.exit(Number.isInteger(exitCode) ? exitCode : 0), 300);
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

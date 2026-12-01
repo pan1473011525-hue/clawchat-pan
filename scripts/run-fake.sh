@@ -9,10 +9,11 @@
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FAKE="$ROOT/scripts/fake"
 HOME_DIR="${CLAWCHAT_FAKE_HOME:-/tmp/clawchat-fake}"
+NODE_DIR="$(dirname "$(command -v node)")"
 mkdir -p "$HOME_DIR"
 cd "$ROOT"
 # setupPath 会把登录 shell 的 PATH 排在最前，所以 SHELL 也要换成假的，假程序才会被找到
-export PATH="$FAKE:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin" SHELL="$FAKE/fakeshell" \
+export PATH="$FAKE:$NODE_DIR:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin" SHELL="$FAKE/fakeshell" \
   CLAWCHAT_PORT="${1:-7399}" CLAWCHAT_HOME="$HOME_DIR" GEMINI_CLI_HOME="$HOME_DIR/gemini-cli" FAKE_COMPACT="$HOME_DIR/compact.on" FAKE_SECS="${FAKE_SECS:-6}"
 # 不让 DeepSeek、GLM 碰真接口、真 Key（CLAWCHAT_FAKE_DEEPSEEK_API 可以换成自己起的假接口）
 unset CLAWCHAT_API_KEY CLAWCHAT_API_BASE DEEPSEEK_API_KEY GLM_API_KEY GEMINI_API_KEY GOOGLE_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
@@ -21,4 +22,5 @@ export CODEX_HOME="$HOME_DIR/codex"
 mkdir -p "$CODEX_HOME"
 export CLAWCHAT_DEEPSEEK_API="${CLAWCHAT_FAKE_DEEPSEEK_API:-http://127.0.0.1:9}"
 export CLAWCHAT_GLM_API="${CLAWCHAT_FAKE_GLM_API:-http://127.0.0.1:9}"
+export DSH_HOME="$HOME_DIR/dsh"
 exec node server.js

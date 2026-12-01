@@ -3,6 +3,8 @@ build/
 # 打包时从本机的官方 Claude / ChatGPT / Gemini 应用里取的图标、从官方账号下载的 DeepSeek / GLM 头像，以及生成的应用图标：不放进仓库
 public/icons/
 public/app-icon.png
+# 个人本机排版字体可在 DMG 打包时另行提供。
+public/fonts/anthropic-*.woff2
 node_modules/
 .DS_Store
 *.log

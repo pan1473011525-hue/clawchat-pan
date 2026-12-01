@@ -28,18 +28,28 @@ final class DragView: NSView {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var webView: WKWebView!
     let dragView = DragView()
     var server: Process?
     let port = Int(ProcessInfo.processInfo.environment["CLAWCHAT_PORT"] ?? "") ?? 7317
     var baseURL: URL { URL(string: "http://127.0.0.1:\(port)/")! }
-    let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".clawchat/server.log")
+    let bundledBuild = Bundle.main.object(forInfoDictionaryKey: "ClawChatBundledBuild") as? String
+    let dataURL = ProcessInfo.processInfo.environment["CLAWCHAT_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".clawchat")
+    var logURL: URL { dataURL.appendingPathComponent("server.log") }
+    var rootURL: URL? {
+        if bundledBuild != nil { return Bundle.main.resourceURL?.appendingPathComponent("Backend") }
+        return (Bundle.main.object(forInfoDictionaryKey: "ClawChatRoot") as? String).map { URL(fileURLWithPath: $0) }
+    }
+    private var quitting = false
+    private var enrollmentQueued = false
+    enum ServiceHealth { case offline, ready, occupied }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
-        enrollBiometricKey() // 启动就登记指纹钥匙，别给本机程序抢先进册的空档
+        if bundledBuild == nil { enrollBiometricKey() } // 安装包先核对端口上的服务版本，再登记
         UNUserNotificationCenter.current().delegate = self
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "clawchat")
@@ -77,14 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         NSApp.activate(ignoringOtherApps: true)
 
         webView.loadHTMLString(splashPage(), baseURL: nil)
-        checkHealth { ok in
-            if ok {
-                self.loadApp()
-            } else {
-                self.launchServer()
-                self.waitForServer(attempts: 160)
-            }
-        }
+        connectServer()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -130,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        quitting = true
         if let p = server, p.isRunning {
             p.terminate()
             p.waitUntilExit()
@@ -147,34 +151,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // MARK: 本地服务
 
-    func loadApp() { webView.load(URLRequest(url: baseURL)) }
+    func loadApp() {
+        if bundledBuild != nil && !enrollmentQueued {
+            enrollmentQueued = true
+            enrollBiometricKey()
+        }
+        webView.load(URLRequest(url: baseURL))
+    }
 
-    func checkHealth(_ done: @escaping (Bool) -> Void) {
+    func checkHealth(_ done: @escaping (ServiceHealth) -> Void) {
         var req = URLRequest(url: baseURL.appendingPathComponent("api/health"))
         req.timeoutInterval = 1.5
-        URLSession.shared.dataTask(with: req) { _, resp, _ in
-            let ok = (resp as? HTTPURLResponse)?.statusCode == 200
-            DispatchQueue.main.async { done(ok) }
+        let expected = bundledBuild
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            let status: ServiceHealth
+            if let response = resp as? HTTPURLResponse {
+                if let expected {
+                    let body = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+                    status = response.statusCode == 200 && body?["bundledBuild"] as? String == expected ? .ready : .occupied
+                } else {
+                    status = response.statusCode == 200 ? .ready : .offline
+                }
+            } else {
+                status = .offline
+            }
+            DispatchQueue.main.async { done(status) }
         }.resume()
     }
 
-    func launchServer() {
-        let info = Bundle.main.infoDictionary ?? [:]
-        guard let node = info["ClawChatNode"] as? String, let root = info["ClawChatRoot"] as? String else {
-            webView.loadHTMLString(statusPage(L("应用配置不完整，请在项目目录重新运行 npm run app", "The app isn’t set up completely. Run npm run app again in the project folder.")), baseURL: nil)
-            return
+    func connectServer() {
+        checkHealth { status in
+            guard !self.quitting else { return }
+            switch status {
+            case .ready: self.loadApp()
+            case .occupied: self.showOccupiedPort()
+            case .offline:
+                if self.server?.isRunning == true || self.launchServer() { self.waitForServer(attempts: 160) }
+            }
         }
-        guard FileManager.default.fileExists(atPath: root + "/server.js") else {
-            webView.loadHTMLString(statusPage(L("找不到 \(root)/server.js。项目文件夹被移动过的话，请在新位置重新运行 npm run app", "Can’t find \(root)/server.js. If the project folder was moved, run npm run app again in the new location.")), baseURL: nil)
-            return
+    }
+
+    func showOccupiedPort() {
+        webView.loadHTMLString(statusPage(L("端口 \(port) 上还在运行其他服务。请先退出旧版 ClawChat，再重新打开应用。",
+                                            "Port \(port) is already in use. Quit the previous ClawChat and reopen the app.")), baseURL: nil)
+    }
+
+    func launchServer() -> Bool {
+        let node: URL?
+        if bundledBuild != nil {
+            node = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("node")
+        } else {
+            node = (Bundle.main.object(forInfoDictionaryKey: "ClawChatNode") as? String).map { URL(fileURLWithPath: $0) }
+        }
+        guard let node, let root = rootURL else {
+            webView.loadHTMLString(statusPage(L("应用配置不完整，请在项目目录重新运行 npm run app", "The app isn’t set up completely. Run npm run app again in the project folder.")), baseURL: nil)
+            return false
+        }
+        let entry = root.appendingPathComponent("server.js").path
+        guard FileManager.default.fileExists(atPath: entry) else {
+            webView.loadHTMLString(statusPage(L("找不到 \(entry)，请重新安装 ClawChat。", "Can’t find \(entry). Reinstall ClawChat.")), baseURL: nil)
+            return false
         }
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: node)
-        p.arguments = [root + "/server.js"]
-        p.currentDirectoryURL = URL(fileURLWithPath: root)
+        p.executableURL = node
+        p.arguments = [entry]
+        p.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
         env["CLAWCHAT_PORT"] = String(port)
         env["CLAWCHAT_APP"] = "1" // 告诉服务它在应用里运行：在线升级后由脚本重新打包并重开应用
+        if let bundledBuild {
+            env["CLAWCHAT_BUNDLED_BUILD"] = bundledBuild
+            env["PATH"] = node.deletingLastPathComponent().path + ":" + (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+            p.terminationHandler = { [weak self] child in
+                guard child.terminationReason == .exit && child.terminationStatus == 75 else { return }
+                DispatchQueue.main.async {
+                    guard let self, !self.quitting, self.server === child else { return }
+                    self.server = nil
+                    self.connectServer()
+                }
+            }
+        }
         p.environment = env
         try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: logURL.path) {
@@ -188,19 +244,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         do {
             try p.run()
             server = p
+            return true
         } catch {
             webView.loadHTMLString(statusPage(L("启动本地服务失败：\(error.localizedDescription)", "Couldn’t start the local server: \(error.localizedDescription)")), baseURL: nil)
+            return false
         }
     }
 
     func waitForServer(attempts: Int) {
-        checkHealth { ok in
-            if ok {
+        checkHealth { status in
+            if status == .ready {
                 self.loadApp()
+            } else if status == .occupied {
+                self.showOccupiedPort()
             } else if attempts > 0, self.server?.isRunning ?? false {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.waitForServer(attempts: attempts - 1) }
             } else {
-                self.webView.loadHTMLString(self.statusPage(L("本地服务没有启动成功，日志在 ~/.clawchat/server.log", "The local server didn’t start. The log is at ~/.clawchat/server.log")), baseURL: nil)
+                self.webView.loadHTMLString(self.statusPage(L("本地服务没有启动成功，日志在 \(self.logURL.path)", "The local server didn’t start. The log is at \(self.logURL.path)")), baseURL: nil)
             }
         }
     }
@@ -208,9 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     // 启动时的加载画面：窗口中间放 ClawChat 的图标，一道光一遍遍扫过、轻轻呼吸（和 ChatGPT 打开时一样），
     // 服务起来后换成界面（网页那边接着显示同样的画面，等数据加载好再淡出）。样式和 public/style.css 的 .boot-icon 一样
     func splashPage() -> String {
-        let info = Bundle.main.infoDictionary ?? [:]
-        guard let root = info["ClawChatRoot"] as? String,
-              let data = FileManager.default.contents(atPath: root + "/public/favicon.png") else {
+        guard let root = rootURL,
+              let data = FileManager.default.contents(atPath: root.appendingPathComponent("public/favicon.png").path) else {
             return statusPage(L("正在启动…", "Starting…"))
         }
         let css = """
@@ -267,16 +326,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             dragView.nodrag = rects("nodrag")
         case "pickFolder":
             let id = body["id"] as? String ?? ""
+            let multiple = body["multiple"] as? Bool ?? false
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
             panel.canCreateDirectories = true
-            panel.allowsMultipleSelection = false
+            panel.allowsMultipleSelection = multiple
             panel.prompt = L("选择", "Choose")
             panel.message = L("选择项目文件夹", "Choose a project folder")
             panel.beginSheetModal(for: window) { resp in
                 let path = resp == .OK ? panel.url?.path : nil
-                let args: [Any] = [id, path ?? NSNull()]
+                let selection: Any = multiple ? (resp == .OK ? panel.urls.map(\.path) : []) as Any : (path as Any? ?? NSNull())
+                let args: [Any] = [id, selection]
                 if let data = try? JSONSerialization.data(withJSONObject: args), let json = String(data: data, encoding: .utf8) {
                     self.webView.evaluateJavaScript("window.__clawchatPicked(...\(json))")
                 }
@@ -460,7 +521,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             decisionHandler(.cancel)
             return
         }
+        if let url = navigationAction.request.url, url.host == "127.0.0.1", url.port == port,
+           url.path.hasPrefix("/api/rooms/"), url.path.contains("/attachments/"), navigationAction.navigationType == .linkActivated {
+            decisionHandler(.download)
+            return
+        }
         decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedFilename
+        panel.beginSheetModal(for: window) { resp in completionHandler(resp == .OK ? panel.url : nil) }
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -468,13 +545,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return nil
     }
 
-    // 网页里的 <input type="file">（发图片）需要外壳弹出选择框
+    // 聊天可多选附件；单选的收纳组头像仍用图片面板。
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.allowedContentTypes = [.image]
+        if !parameters.allowsMultipleSelection { panel.allowedContentTypes = [.image] }
         panel.prompt = L("发送", "Send")
         panel.beginSheetModal(for: window) { resp in
             completionHandler(resp == .OK ? panel.urls : nil)
@@ -496,11 +573,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadApp() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { reloadPage(nil) }
 
     // MARK: 菜单（没有「编辑」菜单的话，⌘C / ⌘V 在网页里不生效）
 
-    @objc func reloadPage(_ sender: Any?) { loadApp() }
+    @objc func reloadPage(_ sender: Any?) {
+        if bundledBuild != nil { connectServer() } else { loadApp() }
+    }
 
     @objc func openSettings(_ sender: Any?) {
         window.makeKeyAndOrderFront(nil)
@@ -510,6 +589,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     @objc func checkForUpdates(_ sender: Any?) {
         window.makeKeyAndOrderFront(nil)
         webView.evaluateJavaScript("window.__clawchatOpenSettings && window.__clawchatOpenSettings('update')")
+    }
+
+    @objc func connectDesktopWorkspaces(_ sender: Any?) {
+        window.makeKeyAndOrderFront(nil)
+        webView.evaluateJavaScript("void window.__clawchatConnectDesktopWorkspaces?.()")
     }
 
     func setupMenu() {
@@ -525,6 +609,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let settings = NSMenuItem(title: L("设置…", "Settings…"), action: #selector(openSettings(_:)), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(settings)
+        if bundledBuild != nil {
+            let desktops = NSMenuItem(title: L("连接桌面工作区…", "Connect Desktop Workspaces…"), action: #selector(connectDesktopWorkspaces(_:)), keyEquivalent: "")
+            desktops.target = self
+            appMenu.addItem(desktops)
+        }
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: L("隐藏 ClawChat", "Hide ClawChat"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
