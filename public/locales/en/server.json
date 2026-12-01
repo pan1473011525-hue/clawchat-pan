@@ -1,4 +1,8 @@
 {
+  "正在生图": "Generating image",
+  "生图未完成": "Image generation did not finish",
+  "图片已生成": "Image generated",
+  "图片已生成，暂时无法预览": "Image generated. Preview unavailable.",
   "文件是空的": "The file is empty",
   "Claude Code 未能确认原会话编号": "Claude Code could not confirm the original session ID",
   "审批结果必须是布尔值": "The approval decision must be true or false",
