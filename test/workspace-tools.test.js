@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { request as httpRequest } from 'node:http';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { antigravityProjectMetadata } from '../lib/desktop-antigravity.js';
@@ -110,7 +111,7 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
   const start = async () => {
     const child = spawn('bash', ['scripts/run-fake.sh', String(port)], {
       cwd: executionRoot,
-      env: { ...process.env, CLAWCHAT_FAKE_HOME: home, FAKE_SECS: '0.2', FAKE_CODEX_RPC_LOG: rpcLog },
+      env: { ...process.env, CLAWCHAT_FAKE_HOME: home, FAKE_SECS: '0.2', FAKE_CODEX_RPC_LOG: rpcLog, FAKE_CODEX_RPC_SCENARIO: 'slow-eof' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     active = { child, exited: once(child, 'exit') };
@@ -166,6 +167,8 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
     return permissions.length === 3 && permissions;
   });
   assert.deepEqual(approvals.map((p) => p.agent).sort(), ['dsh', 'gemini', 'gpt']);
+  assert.equal((await request(`${url}/release-codex`, 'POST', { agent: 'gpt' })).status, 409);
+  assert.equal((await request(`${url}/release-codex`, 'POST', { agent: 'gemini' })).status, 400);
   assert.deepEqual(await json(approvalModeUrl, 'POST', { mode: 'auto' }), { mode: 'auto' });
   assert.deepEqual((await json('/api/state')).permissions, approvals);
   for (const ask of approvals) {
@@ -200,6 +203,10 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
   assert.deepEqual(harnessRequest, { sessionId: saved.sessions.dsh.slice(4), cwd: harness });
   await json(`${url}/messages`, 'POST', { text: '不会进工作区归档的私聊', dm: 'gpt' });
   await until('私聊完成', async () => (await json('/api/state')).runs.length === 0);
+  assert.equal((await json(`${url}/sessions`)).sessions.gpt.codexWriterHeld, true);
+  assert.deepEqual(await json(`${url}/release-codex`, 'POST', { agent: 'gpt' }), { ok: true });
+  assert.equal((await json(`${url}/sessions`)).sessions.gpt.codexWriterHeld, undefined);
+  assert.equal(JSON.parse(fs.readFileSync(stateFile)).sessions.gpt, saved.sessions.gpt);
   for (const cwd of directories) {
     const archive = fs.readFileSync(path.join(cwd, '.clawchat', 'chats', `${group.id}.md`), 'utf8');
     assert.match(archive, /项目报价\.csv/);
@@ -231,7 +238,25 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
   });
   assert.equal(ordinary.autoApproved, undefined);
 
-  await stop();
+  const autoState = JSON.parse(fs.readFileSync(path.join(home, 'rooms', autoRoom.id, 'state.json')));
+  assert.equal((await json(`/api/rooms/${autoRoom.id}/sessions`)).sessions.gpt.codexWriterHeld, true);
+  const lateBody = JSON.stringify({ text: '@ChatGPT 退出时才发完的消息' });
+  const late = httpRequest(base + `/api/rooms/${another.id}/messages`, {
+    method: 'POST',
+    headers: { 'x-clawchat': '1', 'content-type': 'application/json', 'content-length': Buffer.byteLength(lateBody) },
+  });
+  t.after(() => late.destroy());
+  const response = once(late, 'response').then(([res]) => { res.resume(); return res.statusCode; });
+  await once(late, 'socket');
+  late.write(lateBody.slice(0, 1));
+  await pause();
+  const exiting = stop();
+  await pause();
+  late.end(lateBody.slice(1));
+  assert.equal(await response, 503);
+  await exiting;
+  const shutdownCalls = fs.readFileSync(rpcLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(shutdownCalls.some((m) => m.method === 'fake/closed' && m.params.threadId === autoState.sessions.gpt), '退出之前要等仍持锁的后台关闭');
   fs.writeFileSync(dshLog, JSON.stringify({ ...dsh, model: '["deepseek-official","deepseek-v4-flash"]', effort: 'high' }));
   await start();
   const restarted = await json('/api/state');

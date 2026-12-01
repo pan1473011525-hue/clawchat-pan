@@ -15,6 +15,7 @@ const send = (data) => process.stdout.write(`${JSON.stringify(data)}\n`);
 const reply = (id, result) => send({ id, result });
 const reject = (id, message) => send({ id, error: { code: -32602, message } });
 let sid, turn, timer, approval, text = '', extras = [];
+const finishedTurns = [];
 const event = (method, data) => send({ method, params: { threadId: sid, turnId: turn, ...data } });
 const finish = (status = 'completed') => {
   if (!turn) return;
@@ -23,6 +24,7 @@ const finish = (status = 'completed') => {
   if (status === 'completed' && scenario !== 'no-final') event('item/completed', { item: { type: 'agentMessage', id: 'final', phase: 'final_answer', text: text + extra } });
   const error = scenario === 'context-exceeded' ? { message: '发生错误', codexErrorInfo: 'contextWindowExceeded' } : { message: '假 Codex 这一轮失败' };
   event('turn/completed', { turn: { id: turn, status, items: [], error: status === 'failed' ? error : null } });
+  if (scenario === 'late-old-turn' && status === 'completed') finishedTurns.push({ threadId: sid, turnId: turn });
   turn = null;
 };
 const rl = readline.createInterface({ input: process.stdin });
@@ -76,6 +78,11 @@ rl.on('line', (line) => {
     if (scenario === 'fork-reuses-parent' && m.method === 'thread/fork') sid = p.threadId;
     if (!p.ephemeral && m.method === 'thread/start') fs.writeFileSync(path.join(dir, `${sid}.json`), JSON.stringify(p));
     const saved = m.method === 'thread/resume' ? JSON.parse(fs.readFileSync(path.join(dir, `${p.threadId}.json`), 'utf8')) : p;
+    if (m.method === 'thread/resume' && finishedTurns.length === 2) {
+      const stale = finishedTurns[0];
+      send({ method: 'item/completed', params: { ...stale, item: { id: 'stale', type: 'agentMessage', phase: 'final_answer', text: '迟到的第一轮回复' } } });
+      send({ method: 'turn/completed', params: { threadId: stale.threadId, turn: { id: stale.turnId, status: 'completed' } } });
+    }
     reply(m.id, { thread: { id: sid, projectId: saved.projectId, name: saved.name, historyMode: 'paginated' }, model: p.model || 'gpt-fake', reasoningEffort: 'medium' });
   } else if (m.method === 'turn/start') {
     turn = crypto.randomUUID();
@@ -146,4 +153,11 @@ rl.on('line', (line) => {
     finish('interrupted');
   } else if (m.id !== undefined) reject(m.id, 'unknown method');
 });
-rl.on('close', () => { clearTimeout(timer); });
+rl.on('close', () => {
+  clearTimeout(timer);
+  if (scenario === 'slow-eof' && sid && log) {
+    setTimeout(() => {
+      fs.appendFileSync(log, JSON.stringify({ method: 'fake/closed', params: { threadId: sid } }) + '\n');
+    }, 650);
+  }
+});

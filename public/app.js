@@ -3947,6 +3947,11 @@ function showUpdateRollback(info) {
 }
 
 function setRuns(runs) {
+  const editing = S.editing && $('#dlg-room')?.open && roomById(S.editing);
+  if (editing) {
+    const busy = (list) => list.filter((run) => run.roomId === editing.id && !run.side).map((run) => run.agent).sort().join();
+    if (busy(S.runs) !== busy(runs)) loadSessions(editing);
+  }
   S.runs = runs;
   const keys = new Set(runs.map(liveKey));
   for (const k of [...S.live.keys()]) if (!keys.has(k)) { S.live.delete(k); S.liveDropped.delete(k); }
@@ -6567,11 +6572,15 @@ function fmtTokens(n) {
 }
 
 // 群设置里的「会话（记忆）」：每位记了多少（上下文用了多少、上限多少，ChatGPT 还有存着的图片）、什么时候该换，随时可以手动换
+let sessionListRequest = 0;
 async function loadSessions(room) {
   const box = $('#session-list');
   if (!room) return;
+  const request = ++sessionListRequest;
+  const current = () => request === sessionListRequest && S.editing === room.id;
   try {
     const { sessions } = await api('GET', `/api/rooms/${room.id}/sessions`);
+    if (!current()) return;
     box.innerHTML = room.members
       .map((a) => {
         const s = sessions[a] || {};
@@ -6580,6 +6589,7 @@ async function loadSessions(room) {
         const ctxLevel = ratio >= USAGE_BAD ? 2 : ratio >= USAGE_WARN ? 1 : 0;
         const level = Math.max(ctxLevel, imgLevel);
         const parts = [s.busy ? tr('正在干活') : s.has ? tr('有会话') : tr('还没有会话，下次叫它会新开一个')];
+        if (s.codexWriterHeld) parts.push(tr('ClawChat 持有写锁'));
         if (s.used) {
           const pct = Math.round(ratio * 100);
           parts.push(
@@ -6593,15 +6603,22 @@ async function loadSessions(room) {
         const bar = s.used && s.window
           ? `<span class="usage-bar${ctxLevel > 1 ? ' bad' : ctxLevel ? ' warn' : ''}"><i style="width:${Math.min(100, Math.max(1, ratio * 100)).toFixed(1)}%"></i></span>`
           : '';
-        const openCodex = s.openCodex
-          ? `<small><button type="button" class="link-btn" data-open-codex="${esc(a)}">${tr('在 Codex 中打开')}</button></small>`
-          : '';
+        const codexButtons = [];
+        if (s.openCodex) {
+          const label = s.codexWriterHeld ? tr('在 Codex 中查看') : tr('在 Codex 中打开');
+          codexButtons.push(`<button type="button" class="link-btn" data-open-codex="${esc(a)}">${label}</button>`);
+        }
+        if (s.codexWriterHeld) {
+          codexButtons.push(`<button type="button" class="link-btn" data-release-codex="${esc(a)}"${s.busy ? ' disabled' : ''}>${tr('释放写锁')}</button>`);
+        }
+        const codexActions = codexButtons.length ? `<small>${codexButtons.join(' · ')}</small>` : '';
         return `<div class="list-row top session-row">${avatarHtml(a)}<span class="row-text"><b>${esc(agentName(a))}</b><small class="usage-text${level > 1 ? ' bad' : level ? ' warn' : ''}">${esc(
           advice ? tr('{text}，{advice}', { text: parts.join(' · '), advice }) : parts.join(' · '),
-        )}</small>${bar}<small class="fresh-tip">${esc(FRESH_TIPS[a] || '')}</small>${openCodex}</span><button type="button" class="secondary" data-fresh="${esc(a)}"${s.has || s.busy ? '' : ' disabled'}>${tr('换新会话')}</button></div>`;
+        )}</small>${bar}<small class="fresh-tip">${esc(FRESH_TIPS[a] || '')}</small>${codexActions}</span><button type="button" class="secondary" data-fresh="${esc(a)}"${s.has || s.busy ? '' : ' disabled'}>${tr('换新会话')}</button></div>`;
       })
       .join('');
   } catch (err) {
+    if (!current()) return;
     box.innerHTML = `<div class="list-row"><span class="row-text"><small class="error">${esc(err.message)}</small></span></div>`;
   }
 }
@@ -8164,10 +8181,19 @@ function bind() {
   $('#dlg-room').addEventListener('close', reportDragRegions);
   $('#dlg-room').addEventListener('close', closeTierMenu);
   $('#session-list').addEventListener('click', async (e) => {
-    const button = e.target.closest('[data-open-codex]');
-    if (!button || button.disabled || !S.editing) return;
+    const button = e.target.closest('[data-open-codex], [data-release-codex]');
+    const roomId = S.editing;
+    if (!button || button.disabled || !roomId) return;
+    const { openCodex, releaseCodex } = button.dataset;
     button.disabled = true;
-    try { await api('POST', `/api/rooms/${S.editing}/open-codex`, { agent: button.dataset.openCodex }); }
+    try {
+      const action = releaseCodex ? 'release-codex' : 'open-codex';
+      await api('POST', `/api/rooms/${roomId}/${action}`, { agent: releaseCodex || openCodex });
+      if (releaseCodex) {
+        toast(tr('Codex 写锁已释放'));
+        if (S.editing === roomId) await loadSessions(roomById(roomId));
+      }
+    }
     catch (err) { toast(err.message); }
     finally { button.disabled = false; }
   });

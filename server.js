@@ -49,6 +49,7 @@ const getApprovalMode = () => readConfig().approvalMode === 'auto' ? 'auto' : 'm
 const hub = new Hub(store, {
   tiers: (agent, room) => agentTiers(agent, room),
   approvalMode: getApprovalMode,
+  retainCodex: true,
   run: (id, opts) => (AGENTS[id]?.remote ? joint.host.run(id, opts) : opts.room?.joint ? joint.guarded(opts.room.id, id, opts, opts.messages) : runAgent(id, opts)),
 });
 const wechat = new WeChatBridge({ hub, store, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
@@ -1418,7 +1419,11 @@ async function api(req, res, url, access = 'local') {
       const changedWorkspaces = updated.members.filter((agent) => room.members.includes(agent) && (
         agentWorkspace(room, agent) !== agentWorkspace(updated, agent) || (AGENTS[agent]?.engine === 'dsh' && updated.permission !== room.permission)
       ));
-      for (const a of room.members) if (patch.members && !patch.members.includes(a)) hub.stop(room.id, a);
+      for (const a of room.members) {
+        if (!patch.members || patch.members.includes(a)) continue;
+        hub.stop(room.id, a);
+        hub.releaseCodexWriter(room.id, a);
+      }
       const switched = patch.models
         ? Object.keys(AGENTS).filter((a) => (patch.members || room.members).includes(a) && (patch.models[a] || '') !== (room.models?.[a] || ''))
         : [];
@@ -1438,6 +1443,7 @@ async function api(req, res, url, access = 'local') {
         : [];
       store.updateRoom(room.id, patch);
       if (changedWorkspaces.length) hub.resetSessions(room.id, changedWorkspaces);
+      if (patch.members?.length === 1 && !hub.runs.has(hub.key(room.id, patch.members[0]))) hub.releaseCodexWriter(room.id, patch.members[0]);
       pruneExtraMembers(before);
       // 什么时候生效（「，下一轮开始生效」这样的半句，拼在提示后面）
       const when = (a) => (hub.runs.has(hub.key(room.id, a)) ? tr('，它手上这一轮做完后开始生效') : tr('，下一轮开始生效'));
@@ -1484,6 +1490,7 @@ async function api(req, res, url, access = 'local') {
       const oldSessions = Object.values(store.getState(room.id).sessions);
       hub.stop(room.id);
       store.deleteRoom(room.id);
+      hub.disposeRoomCodexConnections(room.id);
       hub.removeGrok(room); // Grok、Cursor 的记忆目录跟着群一起删
       hub.removeCursor(room);
       hub.removeApiMemory(room);
@@ -1542,6 +1549,7 @@ async function api(req, res, url, access = 'local') {
     }
     if (sub === 'messages' && method === 'POST') {
       const body = await readBody(req);
+      if (hub.closing) return send(res, 503, { error: tr('ClawChat 正在退出，请稍后重试') });
       const text = String(body.text || '').trim();
       const ids = Array.isArray(body.images) ? body.images.slice(0, 20) : [];
       const images = [];
@@ -1666,12 +1674,15 @@ async function api(req, res, url, access = 'local') {
     if (sub === 'sessions' && method === 'GET') {
       const state = store.getState(room.id);
       const sessions = {};
-      const localDesktop = process.platform === 'darwin' && access === 'local' && !room.joint;
+      const local = access === 'local' && !room.joint;
       for (const a of room.members) {
         const id = state.sessions[a] || null;
         const u = id ? await sessionUsage(a, id) : null;
         sessions[a] = { has: !!id, busy: hub.runs.has(hub.key(room.id, a)), images: u?.images || 0, used: u?.used || 0, window: u?.window || 0 };
-        if (localDesktop && AGENTS[a]?.engine === 'codex' && codexDesktopThreadUrl(id)) sessions[a].openCodex = true;
+        if (local && AGENTS[a]?.engine === 'codex') {
+          if (process.platform === 'darwin' && codexDesktopThreadUrl(id)) sessions[a].openCodex = true;
+          if (hub.codexWriterHeld(room.id, a, id)) sessions[a].codexWriterHeld = true;
+        }
       }
       return send(res, 200, { sessions });
     }
@@ -1683,6 +1694,15 @@ async function api(req, res, url, access = 'local') {
       if (!link) return send(res, 404, { error: tr('找不到这条 Codex 会话') });
       const opened = await new Promise((resolve) => execFile('/usr/bin/open', ['-b', 'com.openai.codex', link], { timeout: 5000 }, (err) => resolve(!err)));
       return opened ? send(res, 200, { ok: true }) : send(res, 500, { error: tr('无法打开 Codex 桌面客户端') });
+    }
+    if (sub === 'release-codex' && method === 'POST') {
+      if (access !== 'local' || room.joint) return send(res, 403, { error: tr('请在本机释放 Codex 写锁') });
+      const { agent } = await readBody(req);
+      const current = store.getRoom(room.id);
+      if (!current?.members.includes(agent) || AGENTS[agent]?.engine !== 'codex') return send(res, 400, { error: tr('群里没有这位') });
+      if (hub.runs.has(hub.key(room.id, agent))) return send(res, 409, { error: tr('ChatGPT 正在干活，做完这轮再释放写锁') });
+      if (!await hub.releaseCodexWriter(room.id, agent)) return send(res, 503, { error: tr('Codex 写锁暂未释放，请稍后重试') });
+      return send(res, 200, { ok: true });
     }
     if (sub === 'open-folder' && method === 'POST') {
       openPath(room.cwd);
@@ -2098,14 +2118,23 @@ hub.on('event', (ev) => {
   pendingTimer = setTimeout(restartWhenIdle, 2000);
 });
 
+let shuttingDown = false;
 function shutdown(exitCode) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   clearPendingRestart();
   wechat.close();
   joint.close();
-  hub.shutdown();
+  const released = hub.shutdown();
   for (const res of clients) res.end();
   server.close();
-  setTimeout(() => process.exit(Number.isInteger(exitCode) ? exitCode : 0), 300);
+  setTimeout(async () => {
+    const results = await released;
+    if (results.some((result) => result.status === 'rejected' || !result.value)) {
+      console.warn('[clawchat] 退出前有 Codex 连接未能确认关闭');
+    }
+    process.exit(Number.isInteger(exitCode) ? exitCode : 0);
+  }, 300);
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

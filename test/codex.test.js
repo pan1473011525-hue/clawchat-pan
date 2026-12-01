@@ -194,6 +194,55 @@ test('Codex 桌面标题保留在这轮执行期间手动设置的名称', async
   assert.ok(!logs().some((m) => m.method === 'thread/name/set'));
 });
 
+test('Codex 群聊跨轮持锁：本体复用、过滤旧回合事件、换档和交还后续上原编号', async (t) => {
+  const store = new Store();
+  const group = store.createRoom({ ...room, name: '群聊写锁联调', members: ['gpt', 'claude'], collab: false });
+  const hub = new Hub(store, { retainCodex: true, imageBytes: async () => 0 });
+  t.after(() => hub.shutdown());
+  const session = () => store.getState(group.id).sessions.gpt;
+  const send = async (text, dm) => {
+    hub.postUserMessage(group.id, text, [], dm);
+    await until(() => !hub.runs.size);
+  };
+  clearLog();
+  process.env.FAKE_CODEX_RPC_SCENARIO = 'late-old-turn';
+  await send('@ChatGPT 群聊第一轮');
+  const sid = session();
+  assert.ok(sid);
+  assert.equal(hub.codexWriterHeld(group.id, 'gpt', sid), true);
+  await send('用同一条会话私聊', 'gpt');
+  await send('@ChatGPT 回到群里');
+  assert.equal(session(), sid);
+  assert.equal(hub.codexWriterHeld(group.id, 'gpt', sid), true);
+  const messages = logs();
+  assert.equal(messages.filter((m) => m.method === 'initialize').length, 1);
+  assert.deepEqual(messages.filter((m) => m.method === 'turn/start').map((m) => m.params.threadId), [sid, sid, sid]);
+  const ids = messages.filter((m) => m.id !== undefined).map((m) => m.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(!store.getMessages(group.id).some((m) => m.text.includes('迟到的第一轮回复') || m.steps?.some((step) => step.text.includes('迟到的第一轮回复'))));
+  assert.ok(!messages.some((m) => m.method === 'thread/fork'));
+
+  store.updateRoom(group.id, { models: { gpt: 'gpt-other' } });
+  await send('@ChatGPT 只换模型后继续');
+  assert.equal(session(), sid);
+  assert.equal(logs().filter((m) => m.method === 'initialize').length, 2);
+  assert.equal(logs().findLast((m) => m.method === 'turn/start').params.model, 'gpt-other');
+
+  assert.equal(await hub.releaseCodexWriter(group.id, 'gpt'), true);
+  assert.equal(hub.codexWriterHeld(group.id, 'gpt', sid), false);
+  await send('@ChatGPT 交还后继续');
+  assert.equal(session(), sid);
+  assert.equal(logs().filter((m) => m.method === 'initialize').length, 3);
+  assert.equal(hub.codexWriterHeld(group.id, 'gpt', sid), true);
+
+  assert.equal(hub.resetAgent(group.id, 'gpt', 'self'), 'reset');
+  await send('@ChatGPT 换新会话后的第一条');
+  assert.equal(hub.codexWriterHeld(group.id, 'gpt', sid), false);
+  assert.ok(session() && session() !== sid);
+  assert.equal(hub.codexWriterHeld(group.id, 'gpt', session()), true);
+  assert.ok(!logs().some((m) => m.method === 'thread/fork'));
+});
+
 test('Codex app-server：标准档不继承用户快速档，完全开放和只读权限逐轮明确传入', async () => {
   assert.ok(codexServerArgs(room).includes('features.fast_mode=false'));
   for (const permission of ['full', 'readonly']) {
