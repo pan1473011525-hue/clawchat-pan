@@ -590,7 +590,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return
         }
         if let url = navigationAction.request.url, url.host == "127.0.0.1", url.port == port,
-           url.path.hasPrefix("/api/rooms/"), url.path.contains("/attachments/"), navigationAction.navigationType == .linkActivated {
+           navigationAction.navigationType == .linkActivated,
+           (url.path.hasPrefix("/api/rooms/") && url.path.contains("/attachments/") || url.path.hasPrefix("/api/manager-bot/attachments/")) {
             decisionHandler(.download)
             return
         }

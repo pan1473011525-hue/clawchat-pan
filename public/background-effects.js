@@ -270,7 +270,7 @@ const ChatBackground = (() => {
 
   main.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || canvas.hidden && gradient.hidden || !(event.target instanceof Element)) return;
-    if (!event.target.closest('#scroller, #welcome')) return;
+    if (!event.target.closest('#scroller, #manager-scroller, #welcome')) return;
     if (event.target.closest('button, a, summary, input, textarea, select, [contenteditable], [role="button"], .file-ref')) return;
     flowFor(3500);
     if (canvas.hidden) return;

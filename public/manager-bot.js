@@ -1,10 +1,15 @@
 'use strict';
 
 const MANAGER_CHAT_KEY = 'm:manager-bot';
-const managerUI = { saving: false, sending: false, version: 0, enabled: null, name: '', avatarV: '', last: null, chat: null };
+const MANAGER_API = '/api/manager-bot';
+const managerUI = { saving: false, sending: false, working: false, version: 0, enabled: null, name: '', avatarV: '', last: null, chat: null, attachments: [] };
 
 function managerChatActive() {
   return isLocalHost() && S.current === MANAGER_CHAT_KEY;
+}
+
+function managerIsWorking() {
+  return managerUI.sending || managerUI.working;
 }
 
 function managerPanelOpen() {
@@ -108,7 +113,7 @@ function renderManagerConversation(view, toEnd = false) {
   const open = new Set([...history.querySelectorAll('details[open]')].map((detail) => detail.dataset.request));
   const timeline = [];
   for (const request of view.requests.slice().reverse()) {
-    timeline.push({ text: request.text, at: request.at, user: true, viaWeChat: request.viaWeChat });
+    timeline.push({ text: request.text, at: request.at, user: true, viaWeChat: request.viaWeChat, images: request.images, files: request.files });
     if (request.receipt) timeline.push({ text: request.receipt, at: request.at });
     if (request.reply || !request.receipt || request.state === 'interrupted') {
       timeline.push({ text: request.reply || request.label, at: request.replyAt || request.at, request });
@@ -123,8 +128,9 @@ function renderManagerConversation(view, toEnd = false) {
       ? (message.viaWeChat ? `<span class="manager-chat-caption">${esc(tr('微信'))}</span>` : '')
       : `<div class="msg-name">${esc(managerName())}</div>`;
     const tasks = message.request ? managerTaskList(message.request, open.has(message.request.id)) : '';
+    const text = message.text ? `<div class="bubble">${esc(message.text)}</div>` : '';
     return `${time}<article class="msg manager-message ${message.user ? 'user' : 'agent'}" title="${esc(fmtTime(message.at))}">${avatar}
-      <div class="msg-body">${caption}<div class="bubble">${esc(message.text)}</div>${tasks}</div>
+      <div class="msg-body">${caption}${imagesHtml(MANAGER_API, message.images)}${filesHtml(MANAGER_API, message.files)}${text}${tasks}</div>
     </article>`;
   }).join('');
   setHtml(history, html);
@@ -134,15 +140,19 @@ function renderManagerConversation(view, toEnd = false) {
 
 function updateManagerComposer() {
   const input = $('#manager-input');
+  const attachments = managerUI.attachments;
   input.disabled = managerUI.enabled !== true;
-  $('#manager-submit').disabled = input.disabled || managerUI.sending || !input.value.trim();
+  $('#manager-attach').disabled = input.disabled || managerUI.sending;
+  $('#manager-submit').disabled = input.disabled || managerUI.sending || attachments.some((file) => file.status !== 'done')
+    || (!input.value.trim() && !attachments.length);
   $('#manager-chat-disabled').hidden = managerUI.enabled !== false;
+  if (managerChatActive()) ChatBackground.setWorking(managerIsWorking());
 }
 
 function applyManagerSummary(view) {
   const { enabled, name, avatarV } = view.settings;
   const profileChanged = name !== managerUI.name || avatarV !== managerUI.avatarV;
-  Object.assign(managerUI, { enabled, name, avatarV, last: view.last });
+  Object.assign(managerUI, { enabled, name, avatarV, last: view.last, working: !!view.working });
   updateManagerSidebar();
   updateManagerComposer();
   $('#manager-title').textContent = managerName();
@@ -156,7 +166,7 @@ async function refreshManagerBot({ toEnd = false } = {}) {
   const mode = managerChatActive() ? 'chat' : managerPanelOpen() ? 'settings' : 'preview';
   const version = ++managerUI.version;
   try {
-    const view = await api('GET', '/api/manager-bot?view=' + mode);
+    const view = await api('GET', MANAGER_API + '?view=' + mode);
     if (version !== managerUI.version) return;
     applyManagerSummary(view);
     if (managerPanelOpen() && view.rooms) renderManagerSettings(view);
@@ -182,6 +192,72 @@ async function openManagerConversation({ keepFocus, stayList }) {
   await refreshManagerBot({ toEnd: true });
   const input = $('#manager-input');
   if (managerChatActive() && !keepFocus && !stayList && !isNarrow() && !input.disabled) input.focus();
+}
+
+function renderManagerAttachments() {
+  const files = managerUI.attachments;
+  renderAttachmentTiles($('#manager-attachments'), files);
+  storeSet('clawchat.managerAttachments', JSON.stringify(files.filter((file) => file.status === 'done')
+    .map(({ id, kind, name }) => ({ id, kind, name }))));
+  updateManagerComposer();
+}
+
+function initManagerAttachments(input) {
+  const box = $('#manager-attachments');
+  const picker = $('#manager-file-input');
+  const button = $('#manager-attach');
+  const chat = $('#manager-chat');
+  const overlay = $('#manager-drop-overlay');
+  try {
+    const saved = JSON.parse(storeGet('clawchat.managerAttachments') || '[]');
+    managerUI.attachments = saved.filter((file) => file?.kind === 'file'
+      ? /^[a-f0-9]{24}$/.test(file.id) && typeof file.name === 'string'
+      : /^[a-f0-9]{16}s?\.(png|jpg|gif|webp)$/.test(file?.id))
+      .slice(0, 20)
+      .map((file) => ({ ...file, url: file.kind === 'file' ? '' : `${MANAGER_API}/uploads/${file.id}`, status: 'done' }));
+  } catch {}
+  renderManagerAttachments();
+  const add = (files) => {
+    if (!managerChatActive() || button.disabled) return;
+    const incoming = [...files];
+    if (incoming.length + managerUI.attachments.length > 20) toast(tr('一条消息最多可以添加 20 个附件。'));
+    uploadChatAttachments(incoming, managerUI.attachments, MANAGER_API, renderManagerAttachments);
+    input.focus();
+  };
+  button.onclick = () => picker.click();
+  picker.onchange = () => {
+    add(picker.files);
+    picker.value = '';
+  };
+  box.addEventListener('click', (event) => {
+    const image = event.target.closest('.att img');
+    if (image) return openLightbox(image.src);
+    const remove = event.target.closest('.att-remove');
+    if (!remove || managerUI.sending) return;
+    const [file] = managerUI.attachments.splice(Number(remove.dataset.i), 1);
+    if (file?.url) URL.revokeObjectURL(file.url);
+    renderManagerAttachments();
+  });
+  input.addEventListener('paste', (event) => {
+    if (!event.clipboardData?.files.length) return;
+    if (!event.clipboardData.getData('text/plain')) event.preventDefault();
+    add(event.clipboardData.files);
+  });
+  let dragDepth = 0;
+  chat.addEventListener('dragenter', (event) => {
+    if (button.disabled || ![...(event.dataTransfer?.types || [])].includes('Files')) return;
+    dragDepth++;
+    overlay.hidden = false;
+  });
+  chat.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) overlay.hidden = true;
+  });
+  chat.addEventListener('drop', (event) => {
+    dragDepth = 0;
+    overlay.hidden = true;
+    if (event.dataTransfer?.files.length) add(event.dataTransfer.files);
+  });
 }
 
 function initManagerBot() {
@@ -230,7 +306,7 @@ function initManagerBot() {
     managerUI.saving = true;
     renderManagerEditor();
     try {
-      const view = await api('POST', '/api/manager-bot', patch);
+      const view = await api('POST', MANAGER_API, patch);
       Object.assign(managerUI, { nameDirty: false, routingDirty: false, avatarDraft: undefined });
       applyManagerSummary(view);
       renderManagerSettings(view);
@@ -248,6 +324,7 @@ function initManagerBot() {
   const input = $('#manager-input');
   const composer = $('#manager-message');
   input.value = storeGet('clawchat.managerDraft') || '';
+  if (isLocalHost()) initManagerAttachments(input);
   input.addEventListener('input', () => {
     storeSet('clawchat.managerDraft', input.value);
     updateManagerComposer();
@@ -261,15 +338,21 @@ function initManagerBot() {
     event.preventDefault();
     const draft = input.value;
     const text = draft.trim();
-    if (!managerChatActive() || !text || $('#manager-submit').disabled) return;
+    if (!managerChatActive() || $('#manager-submit').disabled) return;
+    const attachments = managerUI.attachments;
+    const images = attachments.filter((file) => file.kind === 'image').map((file) => file.id);
+    const files = attachments.filter((file) => file.kind === 'file').map((file) => file.id);
     managerUI.sending = true;
     updateManagerComposer();
     try {
-      await api('POST', '/api/manager-bot', { action: 'message', text });
+      await api('POST', MANAGER_API, { action: 'message', text, images, files });
       if (input.value === draft) {
         input.value = '';
         storeSet('clawchat.managerDraft', '');
       }
+      for (const file of attachments) if (file.url) URL.revokeObjectURL(file.url);
+      managerUI.attachments = [];
+      renderManagerAttachments();
       await refreshManagerBot({ toEnd: true });
     } catch (err) {
       toast(err.message);
@@ -280,11 +363,13 @@ function initManagerBot() {
   });
 
   $('#manager-history').addEventListener('click', async (event) => {
+    const image = event.target.closest('img.zoomable');
+    if (image) return openLightbox(image.src);
     const button = event.target.closest('button[data-stop-task]');
     if (!button || button.disabled) return;
     button.disabled = true;
     try {
-      const { reply } = await api('POST', '/api/manager-bot', { action: 'stop', id: button.dataset.stopTask });
+      const { reply } = await api('POST', MANAGER_API, { action: 'stop', id: button.dataset.stopTask });
       toast(reply);
       await refreshManagerBot();
     } catch (err) {

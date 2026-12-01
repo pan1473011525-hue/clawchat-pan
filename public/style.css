@@ -795,6 +795,12 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .av-dsh::before { content: 'H'; font-weight: 650; font-size: 0.72em; }
 html.icon-dsh .av-dsh { background-color: white; background-image: var(--ds-icon, url('/icons/deepseek.png')); background-size: 112% 112%; }
 html.icon-dsh .av-dsh::before { content: none; }
+.av-workbuddy { position: relative; border-radius: 23%; background-color: #cdf1dd; color: #205b45; }
+.av-workbuddy::before {
+  content: ''; position: absolute; inset: 26% 18%; border-radius: 23%;
+  background: radial-gradient(circle at 30% 50%, #d3ffe2 0 12%, transparent 15%),
+    radial-gradient(circle at 70% 50%, #d3ffe2 0 12%, transparent 15%), #28664b;
+}
 .composer-row { display: flex; gap: 8px; align-items: flex-end; }
 .round-btn {
   width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--glass); color: var(--muted);
@@ -938,6 +944,7 @@ img.manager-avatar { object-fit: cover; }
 .manager-task-state { color: var(--muted); }
 .manager-message.agent .msg-body { align-items: flex-start; }
 #manager-composer { padding: 6px var(--chat-inline) 14px; }
+#manager-attachments { max-height: min(24vh, 168px); margin-inline-start: 0; overflow: auto; }
 #manager-composer .hint { text-align: center; }
 #manager-input { color: var(--text); overflow-y: auto; }
 @media (max-width: 600px) {
@@ -1116,7 +1123,7 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
 .error { color: var(--danger); font-size: 12px; margin: 0; }
 .dlg-actions { display: flex; gap: 8px; align-items: center; margin-top: 2px; }
 
-#chat > #drop-overlay {
+#chat > #drop-overlay, #manager-chat > #manager-drop-overlay {
   position: absolute; inset: 8px; background: var(--accent-soft); border: 2px dashed var(--accent); border-radius: 14px;
   display: grid; place-items: center; z-index: 5; pointer-events: none; font-size: 15px; color: var(--accent); font-weight: 600;
 }
@@ -1607,7 +1614,7 @@ dialog.closing::backdrop { animation: fadeOut 0.16s ease forwards; }
 #toast.leaving { animation: toastOut 0.2s var(--ease) forwards; }
 #lightbox:not([hidden]) { animation: fadeIn 0.2s ease; }
 #lightbox.leaving { animation: fadeOut 0.18s ease forwards; }
-#chat > #drop-overlay:not([hidden]) { animation: fadeIn 0.15s ease; }
+#chat > #drop-overlay:not([hidden]), #manager-chat > #manager-drop-overlay:not([hidden]) { animation: fadeIn 0.15s ease; }
 .welcome-card { animation: rise 0.4s var(--ease); }
 
 /* 切换浅色 / 深色：app.js 用视图过渡，新旧两张整页画面交叉淡化 */

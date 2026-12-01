@@ -9,12 +9,12 @@ const REVEAL_LABEL = IS_WIN ? tr('在资源管理器中显示') : tr('在访达�
 // 列举几位时的分隔符：中文用顿号，英文用逗号
 const LIST_SEP = tr('、');
 // 固定成员；AGENT_IDS 还包括多开的（比如 ChatGPT2），按服务端的成员表重算（rebuildMembers）
-const BASE_IDS = ['claude', 'gpt', 'deepseek', 'dsh', 'glm', 'gemini', 'grok', 'cursor', 'api'];
+const BASE_IDS = ['gpt', 'gemini', 'dsh', 'deepseek', 'workbuddy', 'claude', 'glm', 'grok', 'cursor', 'api'];
 let AGENT_IDS = [...BASE_IDS];
 // 多开的那位是谁的几号：头像、配色、程序都跟本体一样。已经删掉的（老消息里还有）按 id 认：gpt2 就是 ChatGPT 的 2 号
 const cloneInfo = (a) => {
   if (S.agents?.[a]) return S.agents[a].base ? { base: S.agents[a].base, n: S.agents[a].n } : null;
-  const m = String(a || '').match(/^(claude|gpt|deepseek|dsh|glm|gemini|grok|cursor|api)([2-9])$/);
+  const m = String(a || '').match(/^(claude|gpt|deepseek|dsh|glm|gemini|grok|cursor|api|workbuddy)([2-9])$/);
   return m ? { base: m[1], n: Number(m[2]) } : null;
 };
 const baseOf = (a) => cloneInfo(a)?.base || a;
@@ -62,7 +62,8 @@ const S = {
   engines: {},
   installing: {}, // 正在安装的程序：engine -> true（安装过程由服务端跑，完成前会推 installing 事件）
   loggingIn: {}, // 正在等登录的程序：engine -> true
-  loginLinks: {}, // 点过登录后官方命令打印出来的登录网址：engine -> { url, code }（浏览器没自动打开时用）
+  loginLinks: {}, // 登录网页打不开时的备用链接
+  workBuddyLoginResults: new Map(), // 完成通知可能先于登录请求返回
   usage: {}, // 订阅额度最近一次的用量（Claude、ChatGPT）
   agents: {},
   jointMembers: {}, // 联合群里对方成员：key -> { name, owner, base, online }
@@ -601,8 +602,8 @@ function agentName(id) {
 
 // 每位用哪个程序；多开的（gpt2）查不到就用本体的
 const byBase = (map) => new Proxy(map, { get: (t, k) => (k in t ? t[k] : t[baseOf(k)]) });
-const AGENT_ENGINE = byBase({ claude: 'claude', gpt: 'codex', deepseek: 'deepseek', dsh: 'dsh', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api' });
-const DEFAULT_HINT = byBase({ claude: tr('跟随 Claude Code 的设置'), gpt: tr('跟随 Codex 的设置'), deepseek: tr('又快又便宜，能看图'), glm: tr('智谱的 GLM'), gemini: tr('跟随当前 CLI 的设置'), grok: tr('跟随 Grok Build 的设置'), cursor: tr('跟随 Cursor CLI 的设置'), api: tr('跟随平台的默认模型') });
+const AGENT_ENGINE = byBase({ claude: 'claude', gpt: 'codex', deepseek: 'deepseek', dsh: 'dsh', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api', workbuddy: 'workbuddy' });
+const DEFAULT_HINT = byBase({ claude: tr('跟随 Claude Code 的设置'), gpt: tr('跟随 Codex 的设置'), deepseek: tr('又快又便宜，能看图'), glm: tr('智谱的 GLM'), gemini: tr('跟随当前 CLI 的设置'), grok: tr('跟随 Grok Build 的设置'), cursor: tr('跟随 Cursor CLI 的设置'), workbuddy: tr('跟随 WorkBuddy Code 的设置'), api: tr('跟随平台的默认模型') });
 // 这几位是自己填 API Key、借 Claude Code 干活的（不是本机装好的命令行）
 const BYOK = { deepseek: true, glm: true };
 // 设置里要填 API Key 的几位（Gemini 的 Key 是可选的：不填就用 Gemini CLI 自己的登录）
@@ -629,7 +630,7 @@ function modelLabel(id) {
 }
 
 // 思考强度：Claude 固定五档；Codex 每个模型支持的不一样（Luna 没有「极限」）
-const EFFORT_LABEL = { low: tr('低'), medium: tr('中'), high: tr('高'), xhigh: tr('超高'), max: tr('最高'), ultra: tr('极限') };
+const EFFORT_LABEL = { none: tr('关闭思考'), enabled: tr('开启'), minimal: tr('极简'), low: tr('低'), medium: tr('中'), high: tr('高'), xhigh: tr('超高'), max: tr('最高'), ultra: tr('极限') };
 const EFFORT_HINT = {
   low: tr('最快，适合简单的事'),
   medium: tr('速度和深度兼顾'),
@@ -650,7 +651,8 @@ function effortSelectHtml(agent, modelId, current, attrs = '') {
   const e = S.engines[AGENT_ENGINE[agent]] || {};
   const list = effortsFor(agent, modelId);
   // 没在设置里指定时，用的是模型自己的默认强度（Codex、DeepSeek 的模型目录里带着）
-  const fallback = e.defaultEffort || e.models?.find((m) => m.id === (modelId || e.defaultModel))?.defaultEffort || '';
+  const selected = modelId || e.defaultModel;
+  const fallback = (selected === e.defaultModel && e.defaultEffort) || e.models?.find((m) => m.id === selected)?.defaultEffort || '';
   const def = fallback ? tr('默认 · {label}', { label: EFFORT_LABEL[fallback] || fallback }) : tr('默认');
   const opts = [{ id: '', name: def, hint: tr('跟随自己的设置') }, ...list.map((id) => ({ id, name: EFFORT_LABEL[id] || id, hint: EFFORT_HINT[id] || '' }))];
   return `<select ${attrs} aria-label="${esc(tr('思考'))}">${opts
@@ -659,7 +661,7 @@ function effortSelectHtml(agent, modelId, current, attrs = '') {
 }
 
 const CUSTOM_MODEL = '__custom__';
-const allowsCustomModel = (agent) => baseOf(agent) !== 'dsh';
+const allowsCustomModel = (agent) => !['dsh', 'workbuddy'].includes(baseOf(agent));
 
 // ---------------- AI 自己换档 ----------------
 // 群设置里每位能换的模型、思考强度上限。服务端用的是 lib/hub.js 的 EFFORT_ORDER；这里按同样的顺序排
@@ -1252,6 +1254,13 @@ function currentConv() {
   return { ...c, room };
 }
 
+// WorkBuddy 单聊也有快捷 @，群里的私聊仍直接写给对方。
+function canMention(conv) {
+  if (!conv || conv.dm) return false;
+  const { members } = conv.room;
+  return members.length > 1 || baseOf(members[0]) === 'workbuddy';
+}
+
 // 这条消息显示在不在这个会话里：AI 之间的私聊只显示在被找的那一位的私聊里
 function inConv(conv, m) {
   if (m.pm) return !!conv.dm && pmHome(m) === conv.dm;
@@ -1395,6 +1404,7 @@ const ENGINE_INFO = [
   { key: 'gemini', name: 'Gemini', agent: 'gemini' },
   { key: 'dsh', name: 'DeepSeek Harness', agent: 'dsh' },
   { key: 'deepseek', name: 'DeepSeek', agent: 'deepseek' },
+  { key: 'workbuddy', name: 'WorkBuddy', agent: 'workbuddy' },
   { key: 'claude', name: 'Claude Code', agent: 'claude' },
   { key: 'glm', name: 'GLM', agent: 'glm' },
   { key: 'grok', name: 'Grok Build', agent: 'grok' },
@@ -1422,6 +1432,11 @@ function engineState(e, key) {
     const v = esc(e.version || tr('已就绪'));
     if (e.loggedIn === false) return `${v} · ${tr('没登录 Grok 账号（在终端运行 grok login）')}`;
     return `${v}${e.apiKeyWarning ? ` · ${tr('API 配置已隔离')}` : ''}`;
+  }
+  if (key === 'workbuddy') {
+    if (!e.path) return tr('请先安装 WorkBuddy Code CLI');
+    const signIn = isLocalHost() ? tr('点击登录，在浏览器授权 WorkBuddy 账号') : tr('请在运行 ClawChat 的电脑上登录 WorkBuddy');
+    return [e.version && esc(e.version), !e.ok && esc(e.error || signIn)].filter(Boolean).join(' · ') || tr('已就绪');
   }
   if (key === 'cursor') {
     // Cursor 也是账号登录：装好、登录以后才有模型列表
@@ -1455,9 +1470,9 @@ const needsClaudeCode = (a) => NEEDS_CLAUDE_CODE.includes(baseOf(a));
 const claudeMissing = () => !!S.engines.claude && !S.engines.claude.path;
 
 // 各家的命令行：装的什么、登录要跑什么命令（登录由服务端在电脑上跑，浏览器会自己打开）
-const INSTALL_NAMES = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI' };
-const LOGIN_NAMES = { codex: 'ChatGPT', grok: 'Grok', cursor: 'Cursor' };
-const CAN_INSTALL = ['claude', 'codex', 'grok', 'cursor'];
+const INSTALL_NAMES = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI', workbuddy: 'WorkBuddy Code CLI' };
+const LOGIN_NAMES = { codex: 'ChatGPT', grok: 'Grok', cursor: 'Cursor', workbuddy: 'WorkBuddy' };
+const CAN_INSTALL = ['claude', 'codex', 'grok', 'cursor', 'workbuddy'];
 // 登录是在电脑上打开浏览器：手机上点了没用，所以只在电脑上显示登录按钮。
 // 判断的是「页面是不是在这台电脑上打开的」（127.0.0.1 / localhost），不按窗口宽度：
 // 手机横过来比 600 宽，但它是经 Tailscale 连进来的，地址不是本机，照样不显示。
@@ -1472,6 +1487,17 @@ function refreshInstallButtons() {
   document.querySelectorAll('[data-install]').forEach((b) => (b.outerHTML = installButtonHtml(b.className, b.dataset.install)));
 }
 
+function acceptLoginResponse(engine, login, engines) {
+  const finished = S.workBuddyLoginResults.get(login?.attemptId);
+  if (finished) {
+    S.workBuddyLoginResults.delete(login.attemptId);
+    return finished;
+  }
+  S.engines = engines || S.engines;
+  if (login?.ok && login.url) S.loginLinks[engine] = { url: login.url, code: login.code || '', attemptId: login.attemptId };
+  return login;
+}
+
 // 帮用户装一个程序：用各家官方的安装脚本，装在用户自己的目录里，不用管理员密码
 async function installEngineUI(engine) {
   const name = INSTALL_NAMES[engine] || engine;
@@ -1482,24 +1508,29 @@ async function installEngineUI(engine) {
   toast(tr('正在安装 {name}（官方的安装程序），大概要一两分钟…', { name }), 8000);
   try {
     const res = await api('POST', '/api/engines/install', { engine });
-    S.engines = res.engines || S.engines;
     // 刚装好、还没登录时服务端会自动打开一次登录页（只在电脑本机上）：像点了「登录」那样把网址接过来
-    const login = res.login;
-    if (res.ok && login?.url) S.loginLinks[engine] = { url: login.url, code: login.code || '' };
-    toast(
-      !res.ok
-        ? tr('{name} 没装上：{output}', { name, output: res.output || tr('未知错误') })
-        : engine === 'claude'
-          ? tr('Claude Code 装好了：DeepSeek、GLM 现在就能干活。要用 Claude 的话，还要在终端运行一次 claude 登录 Claude 账号。')
-          : login?.url
-            ? tr('{name} 装好了，已经在电脑上打开浏览器：登录以后这里会自动变成已就绪。', { name })
-            : login?.ok
-              ? tr('{name} 装好了，登录窗口也打开了：按里面的提示操作就行。', { name })
-              : login
-                ? tr('{name} 装好了，但登录页没能自动打开：{error}。点旁边的「登录」再试一次。', { name, error: login.error || tr('没有说明原因') })
-                : tr('{name} 装好了：点旁边的「登录」，在打开的浏览器里登录一下就能用。', { name }),
-      res.ok ? 9000 : 12000,
-    );
+    const login = acceptLoginResponse(engine, res.ok ? res.login : null, res.engines);
+    let message;
+    if (!res.ok) {
+      message = tr('{name} 没装上：{output}', { name, output: res.output || tr('未知错误') });
+    } else if (engine === 'claude') {
+      message = tr('Claude Code 装好了：DeepSeek、GLM 现在就能干活。要用 Claude 的话，还要在终端运行一次 claude 登录 Claude 账号。');
+    } else if (engine === 'workbuddy' && (S.engines.workbuddy?.ok || (login?.ok && login.done))) {
+      message = tr('{name} 已安装并登录。', { name });
+    } else if (engine === 'workbuddy' && !isLocalHost()) {
+      message = tr('WorkBuddy Code CLI 已安装，请在运行 ClawChat 的电脑上登录 WorkBuddy。');
+    } else if (login?.url && login.opened === false) {
+      message = tr('{name} 装好了，点下方链接打开登录页。', { name });
+    } else if (login?.url) {
+      message = tr('{name} 装好了，已经在电脑上打开浏览器：登录以后这里会自动变成已就绪。', { name });
+    } else if (login?.ok) {
+      message = tr('{name} 装好了，登录窗口也打开了：按里面的提示操作就行。', { name });
+    } else if (login) {
+      message = tr('{name} 装好了，但登录页没能自动打开：{error}。点旁边的「登录」再试一次。', { name, error: login.error || tr('没有说明原因') });
+    } else {
+      message = tr('{name} 装好了：点旁边的「登录」，在打开的浏览器里登录一下就能用。', { name });
+    }
+    toast(message, res.ok ? 9000 : 12000);
   } catch (err) {
     toast(err.message, 8000);
   } finally {
@@ -1520,20 +1551,23 @@ const installClaudeCode = () => installEngineUI('claude');
 async function loginEngineUI(engine) {
   if (S.loggingIn[engine]) return;
   const name = LOGIN_NAMES[engine] || engine;
+  if (engine === 'workbuddy') delete S.loginLinks[engine];
   S.loggingIn[engine] = true;
   renderEngines();
   try {
     const res = await api('POST', '/api/engines/login', { engine });
-    S.engines = res.engines || S.engines;
-    if (res.ok && res.url) {
-      S.loginLinks[engine] = { url: res.url, code: res.code || '' };
-      toast(tr('已经在电脑上打开浏览器：用你的 {name} 账号登录，登完这里会自动变成已就绪。', { name }), 9000);
-    } else if (res.ok && res.done) {
+    const login = acceptLoginResponse(engine, res, res.engines);
+    if (login.ok && login.url) {
+      toast(
+        login.opened === false ? tr('登录页已就绪，点下方链接打开。')
+          : tr('已经在电脑上打开浏览器：用你的 {name} 账号登录，登完这里会自动变成已就绪。', { name }), 9000,
+      );
+    } else if (login.ok && login.done) {
       toast(tr('{name} 登录好了。', { name }), 5000);
-    } else if (res.ok) {
+    } else if (login.ok) {
       toast(tr('已经打开 {name} 的登录窗口，按里面的提示操作就行。', { name }), 9000);
     } else {
-      toast(res.error || tr('登录没有开始，可以再点一次。'), 8000);
+      toast(login.error || tr('登录没有开始，可以再点一次。'), 8000);
     }
   } catch (err) {
     toast(err.message, 8000);
@@ -1630,16 +1664,17 @@ function renderEngines() {
     const e = S.engines[key];
     return `<div class="engine"><span class="dot ${e ? (e.ok ? 'ok' : 'bad') : ''}"></span>${tr('{name}：{state}', { name, state: engineState(e, key) })}</div>`;
   }).join('');
-  const maker = { claude: 'Anthropic', codex: 'OpenAI', deepseek: tr('深度求索 · 借 Claude Code 干活'), dsh: 'DeepSeek · dsh', glm: tr('智谱 · 借 Claude Code 干活'), gemini: `Google · ${S.engines.gemini?.cli === 'agy' ? 'Antigravity' : 'Gemini CLI'}`, grok: 'xAI', cursor: 'Anysphere', api: tr('API 平台 · 借 Claude Code 干活') };
+  const maker = { claude: 'Anthropic', codex: 'OpenAI', deepseek: tr('深度求索 · 借 Claude Code 干活'), dsh: 'DeepSeek · dsh', workbuddy: tr('腾讯 · WorkBuddy Code'), glm: tr('智谱 · 借 Claude Code 干活'), gemini: `Google · ${S.engines.gemini?.cli === 'agy' ? 'Antigravity' : 'Gemini CLI'}`, grok: 'xAI', cursor: 'Anysphere', api: tr('API 平台 · 借 Claude Code 干活') };
   // 登录完成了（或者换了程序）：之前留下的登录网址收起来
   for (const k of Object.keys(S.loginLinks)) {
     const en = S.engines[k];
-    if (!en?.path || en.loggedIn !== false) delete S.loginLinks[k];
+    if (!en?.path || (k === 'workbuddy' ? en.ok : en.loggedIn !== false)) delete S.loginLinks[k];
   }
   $('#set-engines').innerHTML = ENGINE_INFO.map(({ key, name, agent }) => {
     const e = S.engines[key];
     const installed = !!e?.path;
     const loggedOut = installed && e?.loggedIn === false;
+    const needsLogin = installed && (loggedOut || (key === 'workbuddy' && !e.ok));
     const busyLogin = !!S.loggingIn[key];
     const link = S.loginLinks[key];
     const bad = key === 'api'
@@ -1658,7 +1693,7 @@ function renderEngines() {
         ? tr('没找到')
         : loggedOut
           ? tr('没登录')
-          : e?.error
+          : e?.error && key !== 'workbuddy'
             ? tr('版本太旧')
             : tr('还没配好');
     const status = !e
@@ -1673,13 +1708,13 @@ function renderEngines() {
     let action = '';
     if (CAN_INSTALL.includes(key) && !installed) action = installButtonHtml('secondary', key);
     else if (BYOK[key] && !installed) action = installButtonHtml('secondary', 'claude');
-    else if (loggedOut && LOGIN_NAMES[key] && isLocalHost()) action = `<button class="secondary engine-login" data-login="${key}"${busyLogin ? ' disabled' : ''}>${busyLogin ? tr('等待登录…') : tr('登录')}</button>`;
-    else if (installed && !loggedOut && !BYOK[key] && key !== 'api' && key !== 'dsh') action = `<button class="secondary engine-update" data-engine="${key}">${tr('更新')}</button>`;
+    else if (needsLogin && LOGIN_NAMES[key] && isLocalHost()) action = `<button class="secondary engine-login" data-login="${key}"${busyLogin ? ' disabled' : ''}>${busyLogin ? tr('等待登录…') : tr('登录')}</button>`;
+    else if (installed && !loggedOut && !BYOK[key] && key !== 'api' && key !== 'dsh' && (key !== 'workbuddy' || e.ok)) action = `<button class="secondary engine-update" data-engine="${key}">${tr('更新')}</button>`;
     // DeepSeek、GLM、API 借 Claude Code 干活：它们这一行的「更新」更新的就是 Claude Code
     else if ((BYOK[key] || key === 'api') && S.engines.claude?.path) action = `<button class="secondary engine-update" data-engine="claude" title="${esc(tr('{name} 借 Claude Code 干活，更新的就是 Claude Code', { name }))}">${tr('更新')}</button>`;
     // 浏览器没自动打开时：官方命令打印出来的登录网址（有验证码的话一起显示）
-    const extra = link && loggedOut
-      ? `<small class="engine-login-hint">${link.code ? `${tr('验证码 {code} · ', { code: esc(link.code) })}` : ''}<a href="${esc(link.url)}" target="_blank" rel="noopener">${tr('浏览器没打开？点这里')}</a></small>`
+    const extra = link && needsLogin
+      ? `<small class="engine-login-hint">${link.code ? `${tr('验证码 {code} · ', { code: esc(link.code) })}` : ''}<a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${tr('浏览器没打开？点这里')}</a></small>`
       : '';
     return `<div class="list-row">${avatarHtml(agent)}<span class="row-text"><b>${name}</b><small>${maker[key]} · ${engineState(e, key)}</small>${extra}</span>${status}${action}</div>`;
   }).join('');
@@ -1742,8 +1777,9 @@ function renderEngines() {
     const pills = shown.map((o) => `<span class="model-pill" title="${esc(o.description || '')}">${esc(o.name)}</span>`).join('') +
       (opts.length > shown.length ? `<span class="model-pill more" title="${esc(opts.slice(shown.length).map((o) => o.name).join('、'))}">+${opts.length - shown.length}</span>` : '');
     // API 还没填地址和 Key 时模型列表是空的：别显示「默认用 默认」
-    const empty = agent === 'api' && !eng.hasKey;
-    return `<div class="list-row top">${avatarHtml(agent)}<span class="row-text"><b>${agentName(agent)}</b><small>${empty ? tr('还没填接口地址和 API Key') : tr('默认用 {model}', { model: esc(def) })}</small>
+    const empty = agent === 'api' && !eng.hasKey ? tr('还没填接口地址和 API Key')
+      : agent === 'workbuddy' && !opts.length ? tr('连接 WorkBuddy Code 后显示可用模型') : '';
+    return `<div class="list-row top">${avatarHtml(agent)}<span class="row-text"><b>${agentName(agent)}</b><small>${empty || tr('默认用 {model}', { model: esc(def) })}</small>
       ${empty ? '' : `<span class="model-list">${pills}</span>`}</span></div>`;
   }).join('');
   // 欢迎页「和 XX 单聊」：这台电脑上用不了的（没装、没登录、没填 Key）不出现
@@ -1860,6 +1896,7 @@ const USAGE_AGENTS = [
   { agent: 'claude', key: 'claude' },
   { agent: 'gpt', key: 'codex' },
   { agent: 'gemini', key: 'gemini' },
+  { agent: 'workbuddy', key: 'workbuddy' },
   { agent: 'grok', key: 'grok' },
 ];
 let usageMode = storeGet('clawchat.usageMode') === 'used' ? 'used' : 'remaining';
@@ -1914,7 +1951,16 @@ function usageAgo(ms) {
 function usageRowHtml(agent, key) {
   const d = S.usage?.[key];
   const plan = d?.plan ? `<span class="usage-plan">${esc(usagePlanName(d.plan))}</span>` : '';
-  const head = `<div class="list-row top usage-row">${avatarHtml(agent)}<span class="row-text"><span class="usage-name"><b>${esc(agentName(agent))}</b>${plan}</span>`;
+  const name = key === 'workbuddy' && !S.agents[agent] ? 'WorkBuddy' : agentName(agent);
+  const head = `<div class="list-row top usage-row">${avatarHtml(agent)}<span class="row-text"><span class="usage-name"><b>${esc(name)}</b>${plan}</span>`;
+  if (key === 'workbuddy') {
+    const amount = d?.lastTurnCredits;
+    const detail = Number.isFinite(amount)
+      ? tr('最近一轮消耗 {n} 积分', { n: new Intl.NumberFormat(I18N.lang, { maximumFractionDigits: 2 }).format(amount) })
+      : tr('收到 WorkBuddy 的用量后，显示最近一轮积分消耗');
+    const ago = usageAgo(d?.updatedAt);
+    return `${head}<small class="usage-credits">${esc(detail)}</small><small class="usage-updated">${ago ? `${esc(ago)} · ` : ''}<a href="https://www.codebuddy.cn/profile/usage" target="_blank" rel="noopener noreferrer">${tr('账户余额与明细')}</a></small></span></div>`;
+  }
   const credits = d?.credits;
   const windows = (Array.isArray(d?.windows) ? [...d.windows] : []).sort((a, b) => {
     const order = ['five_hour', 'seven_day', 'seven_day_argon', 'five_hour_argon', 'five_hour_3p', 'seven_day_3p', 'seven_day_opus', 'seven_day_sonnet', 'daily', 'monthly'];
@@ -1954,6 +2000,7 @@ function usageRowHtml(agent, key) {
 
 function renderUsage() {
   const connected = USAGE_AGENTS.filter(({ key }) => {
+    if (key === 'workbuddy') return true;
     const engine = S.engines[key];
     return engine?.ok && engine.authMode !== 'api'
       && (key === 'gemini' ? engine.subscriptionConnected === true : engine.loggedIn === true);
@@ -2986,21 +3033,19 @@ function renderShell() {
   entry.hidden = dm || !group;
   // 窄窗口下这些头像收进一个按钮里（CSS 换），顶栏才不会被挤成两行
   entry.innerHTML = group && !dm
-    ? `<span class="muted">${tr('私聊')}</span>${room.members.map((a) => `<button class="dm-btn" data-dm="${esc(a)}" title="${esc(tr('私聊 {name}', { name: agentLabel(a) }))}">${avatarHtml(a)}</button>`).join('')}<button class="dm-btn dm-more" data-dm-menu title="${tr('私聊')}" aria-label="${tr('私聊')}"><span class="dm-stack">${room.members.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="dm-label">${tr('私聊')}</span>${CHEVRON_SVG}${uiIcon('chat', 18, 'dm-icon')}</button>`
+    ? `<span class="muted">${tr('私聊')}</span>${modelOrder.map((a) => `<button class="dm-btn" data-dm="${esc(a)}" title="${esc(tr('私聊 {name}', { name: agentLabel(a) }))}">${avatarHtml(a)}</button>`).join('')}<button class="dm-btn dm-more" data-dm-menu title="${tr('私聊')}" aria-label="${tr('私聊')}"><span class="dm-stack">${modelOrder.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="dm-label">${tr('私聊')}</span>${CHEVRON_SVG}${uiIcon('chat', 18, 'dm-icon')}</button>`
     : '';
-  const hideMentions = archived || !!dm || !group;
+  const hideMentions = !canMention(conv);
   $('#group-tools').hidden = hideMentions;
-  $('#composer-target').hidden = hideMentions;
-  // 手机上的 @ 按钮：只有群聊（两位以上）才有；私聊、单聊藏起来
+  $('#composer-target').hidden = !!dm || !group;
+  // 手机上的 @ 按钮与桌面的快捷 @ 使用同一显示条件。
   $('#btn-at').hidden = hideMentions;
   $('#btn-at').title = tr('提到谁（@）');
   $('#btn-at').setAttribute('aria-label', tr('提到谁'));
   if (hideMentions) closeAtPanel();
-  setHtml($('#mention-all-icons'), room.members.map((a) => avatarHtml(a)).join(''));
-  document.querySelectorAll('[data-mention]').forEach((b) => {
-    const id = b.dataset.who;
-    b.hidden = id ? !room.members.includes(id) : false;
-  });
+  const allIcons = $('#mention-all-icons');
+  allIcons.parentElement.hidden = !!dm || !group;
+  setHtml(allIcons, allIcons.parentElement.hidden ? '' : modelOrder.map((a) => avatarHtml(a)).join(''));
   renderTargets(room, dm);
   const hint = $('#dm-hint');
   hint.hidden = !dm;
@@ -3130,10 +3175,10 @@ function stepHtml(s) {
   return `<li class="step step-${esc(s.kind)}"><span class="step-icon">${STEP_ICON[s.kind] || '·'}</span>${text}</li>`;
 }
 
-function imagesHtml(roomId, images) {
+function imagesHtml(apiRoot, images) {
   if (!images?.length) return '';
   return `<div class="msg-images">${images
-    .map((img) => `<img src="/api/rooms/${esc(roomId)}/uploads/${esc(img.id)}" loading="lazy" alt="${tr('图片')}" class="zoomable">`)
+    .map((img) => `<img src="${apiRoot}/uploads/${encodeURIComponent(img.id)}" loading="lazy" alt="${tr('图片')}" class="zoomable">`)
     .join('')}</div>`;
 }
 
@@ -3205,9 +3250,9 @@ function refreshImageGroups(conv, id) {
   if (S.imageViewer?.roomId === conv.roomId && S.imageViewer.id === id) renderImageViewerControls();
 }
 
-function filesHtml(roomId, files) {
+function filesHtml(apiRoot, files) {
   if (!files?.length) return '';
-  return `<div class="msg-files">${files.map((file) => `<a class="msg-file" href="/api/rooms/${encodeURIComponent(roomId)}/attachments/${encodeURIComponent(file.id)}" download="${esc(file.name)}" title="${esc(file.name)}">${FILE_ICON}<span>${esc(file.name)}</span></a>`).join('')}</div>`;
+  return `<div class="msg-files">${files.map((file) => `<a class="msg-file" href="${apiRoot}/attachments/${encodeURIComponent(file.id)}" download="${esc(file.name)}" title="${esc(file.name)}">${FILE_ICON}<span>${esc(file.name)}</span></a>`).join('')}</div>`;
 }
 
 const FILE_ICON = uiIcon('file', 16);
@@ -3247,6 +3292,7 @@ function quoteHtml(q) {
 }
 
 function messageHtml(roomId, m, prev, conv) {
+  const attachmentRoot = `/api/rooms/${encodeURIComponent(roomId)}`;
   if (m.imageGroup && m.seq !== m.imageGroup.updateSeq) return '';
   const archived = !!conv.room.archivedAt;
   const sep = !prev || m.ts - prev.ts > 5 * 60 * 1000 ? `<div class="time-sep">${fmtTime(m.ts)}</div>` : '';
@@ -3279,7 +3325,7 @@ function messageHtml(roomId, m, prev, conv) {
       const text = m.text ? `<div class="bubble">${mdCached(m.text)}</div>` : '';
       const quote = m.replyTo ? quoteHtml(m.replyTo) : '';
       const actions = `<div class="msg-actions">${copyBtn}${replyBtn}${time}</div>`;
-      return `${sep}<div class="msg user peer-user" data-seq="${m.seq}">${jointPeerAvatar({ peerName: jroom.joint.peerName })}<div class="msg-body"><div class="msg-name">${esc(jroom.joint.peerName || '')}<span class="side-tag joint-tag">${tr('远程')}</span></div>${quote}${imagesHtml(roomId, m.images)}${text}${actions}</div></div>`;
+      return `${sep}<div class="msg user peer-user" data-seq="${m.seq}">${jointPeerAvatar({ peerName: jroom.joint.peerName })}<div class="msg-body"><div class="msg-name">${esc(jroom.joint.peerName || '')}<span class="side-tag joint-tag">${tr('远程')}</span></div>${quote}${imagesHtml(attachmentRoot, m.images)}${text}${actions}</div></div>`;
     }
     if (!archived && S.editMsg?.roomId === roomId && S.editMsg.seq === m.seq) {
       return `${sep}<div class="msg user editing" data-seq="${m.seq}">${userAvatarHtml()}<div class="msg-body"><div class="edit-box">
@@ -3299,7 +3345,7 @@ function messageHtml(roomId, m, prev, conv) {
     const mineName = m.managerTaskId ? `<div class="msg-name">${esc(tr('{name} · 代你派单', { name: managerName() }))}</div>`
       : jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
     const avatar = m.managerTaskId ? managerAvatar(16) : userAvatarHtml();
-    return `${sep}<div class="msg user" data-seq="${m.seq}">${avatar}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${filesHtml(roomId, m.files)}${text}${actions}</div></div>`;
+    return `${sep}<div class="msg user" data-seq="${m.seq}">${avatar}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(attachmentRoot, m.images)}${filesHtml(attachmentRoot, m.files)}${text}${actions}</div></div>`;
   }
   const dur = m.durationMs ? tr('用时 {time}', { time: fmtDur(m.durationMs) }) : '';
   // 过程步骤展开时才画出来（长对话里攒了上千步，一直放在页面上会拖慢整个聊天记录）
@@ -3313,7 +3359,8 @@ function messageHtml(roomId, m, prev, conv) {
   const remoteAgent = S.jointMembers?.[m.from] && !S.jointMembers[m.from].mine;
   const canDm = !conv.dm && conv.room.members.length > 1 && !remoteAgent; // 第一期不能和对方的 AI 私聊
   const avatar = canDm ? `<button class="dm-btn" data-dm="${esc(m.from)}" title="${esc(tr('私聊 {name}', { name: agentLabel(m.from) }))}">${avatarHtml(m.from)}</button>` : avatarHtml(m.from);
-  const modelText = [m.model ? modelLabel(m.model) : '', m.effort ? tr('思考 {level}', { level: EFFORT_LABEL[m.effort] || m.effort }) : ''].filter(Boolean).join(' · ');
+  const reportedModel = S.engines[AGENT_ENGINE[m.from]]?.models?.find((model) => model.id === m.model)?.name;
+  const modelText = [m.model ? reportedModel || modelLabel(m.model) : '', m.effort ? tr('思考 {level}', { level: EFFORT_LABEL[m.effort] || m.effort }) : ''].filter(Boolean).join(' · ');
   const model = modelText ? `<span class="msg-model">${esc(modelText)}</span>` : '';
   const sideTag = (m.side ? `<span class="side-tag" title="${tr('本体当时在群里忙，这条是分身先回的')}">${tr('分身')}</span>` : '') +
     (m.forwardOf !== undefined ? `<span class="side-tag" title="${tr('你把它在私聊里的这段话转到了群里')}">${tr('从私聊转来')}</span>` : '');
@@ -3334,7 +3381,7 @@ function messageHtml(roomId, m, prev, conv) {
     : `${esc(shownFrom)}${S.jointMembers?.[m.from] && !S.jointMembers[m.from].mine ? `<span class="side-tag joint-tag">${tr('远程')}</span>` : ''}`;
   const bubble = m.text ? `<div class="bubble">${mdCached(m.text)}</div>` : '';
   const generated = m.generatedImage && m.images?.length;
-  const visuals = generated ? imageGroupHtml(conv, m) : imagesHtml(roomId, m.images);
+  const visuals = generated ? imageGroupHtml(conv, m) : imagesHtml(attachmentRoot, m.images);
   return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${visuals}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
 }
 
@@ -3662,8 +3709,8 @@ function fitEditor(ta) {
 // 发出去前 cleanMentions 会换回来，没改的话和原文一模一样
 function toTagForm(text) {
   const conv = currentConv();
-  const members = conv && !conv.dm && conv.room.members.length > 1 ? conv.room.members : [];
-  if (!members.length) return text;
+  if (!canMention(conv)) return text;
+  const { members } = conv.room;
   return text.replace(MENTION_TAG_RE, (all, pre, name, sp) =>
     members.includes(MENTION_WHO[name.toLowerCase()]) ? `${pre}@${MENTION_GAP}${name}${sp ? MENTION_SEP : ''}` : all,
   );
@@ -3806,7 +3853,7 @@ function waitingForPermission(run) {
 
 function syncChatEffects(conv = currentConv(), runs = conv ? convRuns(conv) : []) {
   if (!conv) {
-    ChatBackground.setWorking(false);
+    ChatBackground.setWorking(managerChatActive() && managerIsWorking());
     ChatCompanions.update('', []);
     return;
   }
@@ -3822,9 +3869,9 @@ function syncChatEffects(conv = currentConv(), runs = conv ? convRuns(conv) : []
   }
   const members = new Set(conv.dm ? [conv.dm] : conv.room.members);
   for (const id of visibleRuns.keys()) members.add(id);
-  ChatCompanions.update(conv.key, [...members].map(id => {
+  ChatCompanions.update(conv.key, modelAgents(members).map(id => {
     const task = visibleRuns.get(id);
-    const kind = baseOf(id);
+    const kind = baseOf(S.jointMembers?.[id]?.agentId || id);
     return {
       id,
       kind: kind === 'api' ? apiCompanionStyle : kind,
@@ -4857,6 +4904,19 @@ function handleEvent(ev) {
       }
       offerClaudeCode('start');
       break;
+    case 'engine-login-done':
+      if (ev.engine === 'workbuddy') {
+        if (S.loginLinks.workbuddy?.attemptId === ev.attemptId) {
+          delete S.loginLinks.workbuddy;
+          renderEngines();
+          if (ev.ok) toast(tr('{name} 登录好了。', { name: 'WorkBuddy' }));
+          else if (ev.error) toast(ev.error, 8000);
+        } else {
+          S.workBuddyLoginResults.set(ev.attemptId, { ok: ev.ok, done: true, error: ev.error });
+          if (S.workBuddyLoginResults.size > 8) S.workBuddyLoginResults.delete(S.workBuddyLoginResults.keys().next().value);
+        }
+      }
+      break;
     case 'installing':
       S.installing[ev.engine] = !!ev.on;
       refreshInstallButtons();
@@ -4936,19 +4996,22 @@ function imageType(file) {
   return IMAGE_EXT_TYPES[(file.name || '').split('.').pop().toLowerCase()] || '';
 }
 
-function renderAttachments() {
-  const box = $('#attachments');
-  box.hidden = S.attachments.length === 0;
-  box.innerHTML = S.attachments
+function renderAttachmentTiles(box, attachments) {
+  box.hidden = attachments.length === 0;
+  setHtml(box, attachments
     .map(
       (a, i) => `<div class="att ${a.kind === 'file' ? 'att-file ' : ''}${a.status}${a.fresh ? ' enter' : ''}">
         ${a.kind === 'file' ? `<span class="att-file-name" title="${esc(a.name)}">${FILE_ICON}<span>${esc(a.name)}</span></span>` : `<img src="${esc(a.url)}" alt="">`}
         ${a.status === 'uploading' ? `<span class="att-state">${tr('上传中…')}</span>` : a.status === 'error' ? `<span class="att-state" title="${esc(a.error)}">${tr('失败')}</span>` : ''}
-        <button class="att-remove" data-i="${i}" title="${tr('移除')}">×</button>
+        <button type="button" class="att-remove" data-i="${i}" title="${tr('移除')}">×</button>
       </div>`,
     )
-    .join('');
-  for (const a of S.attachments) a.fresh = false; // 进场动画只播一次
+    .join(''));
+  for (const a of attachments) a.fresh = false; // 进场动画只播一次
+}
+
+function renderAttachments() {
+  renderAttachmentTiles($('#attachments'), S.attachments);
   updateSendButton();
   saveAttachDrafts();
   renderVisionHint(); // 挂了图：看看这次要回话的模型能不能看图
@@ -5082,17 +5145,13 @@ async function prepareImage(file) {
   return { body: blob, type: 'image/jpeg' };
 }
 
-function addFiles(files) {
-  const conv = currentConv();
-  if (!conv || conv.room.archivedAt) return;
-  const incoming = [...files];
-  if (conv.room.joint && incoming.some((file) => !imageType(file))) toast(tr('联合群请用「发文件」发送普通附件'));
-  for (const file of incoming.filter((file) => !conv.room.joint || imageType(file)).slice(0, 20 - S.attachments.length)) {
+function uploadChatAttachments(files, attachments, apiRoot, render, roomId) {
+  for (const file of files.slice(0, 20 - attachments.length)) {
     const image = !!imageType(file);
-    const att = { kind: image ? 'image' : 'file', name: file.name, url: image ? URL.createObjectURL(file) : '', status: 'uploading', id: null, error: '', roomId: conv.roomId, fresh: true };
-    S.attachments.push(att);
+    const att = { kind: image ? 'image' : 'file', name: file.name, url: image ? URL.createObjectURL(file) : '', status: 'uploading', id: null, error: '', roomId, fresh: true };
+    attachments.push(att);
     const payload = image ? prepareImage(file) : Promise.resolve({ body: file, type: file.type || 'application/octet-stream' });
-    payload.then(({ body, type }) => fetch(`/api/rooms/${conv.roomId}/${image ? 'uploads' : 'attachments'}`, {
+    payload.then(({ body, type }) => fetch(`${apiRoot}/${image ? 'uploads' : 'attachments'}`, {
       method: 'POST', headers: { 'content-type': type, 'x-clawchat': '1', ...(!image && { 'x-clawchat-filename': encodeURIComponent(file.name) }) }, body,
     }))
       .then(async (res) => {
@@ -5107,9 +5166,18 @@ function addFiles(files) {
         att.error = err.message;
         toast(err.message);
       })
-      .finally(renderAttachments);
+      .finally(render);
   }
-  renderAttachments();
+  render();
+}
+
+function addFiles(files) {
+  const conv = currentConv();
+  if (!conv || conv.room.archivedAt) return;
+  const incoming = [...files];
+  if (conv.room.joint && incoming.some((file) => !imageType(file))) toast(tr('联合群请用「发文件」发送普通附件'));
+  uploadChatAttachments(incoming.filter((file) => !conv.room.joint || imageType(file)), S.attachments,
+    `/api/rooms/${encodeURIComponent(conv.roomId)}`, renderAttachments, conv.roomId);
   $('#input').focus();
 }
 
@@ -5178,7 +5246,7 @@ const MENTION_SEP = '\u2003';
 const cleanMentions = (s) => String(s).replace(new RegExp(`@${MENTION_GAP}`, 'g'), '@').replace(new RegExp(MENTION_SEP, 'g'), ' ');
 // @ 谁认的写法：按成员表生成（多开的 ChatGPT2 也认，长的写法排前面），和 lib/hub.js 的 mentionTables 一致
 const ALL_WORDS = '所有人|全体成员|全体|大家|all|everyone';
-const BASE_ALIASES = { claude: ['claude', '克劳德'], gpt: ['chatgpt', 'gpt', 'codex'], deepseek: ['deepseek', '深度求索'], dsh: ['deepseek harness', 'dsh', 'harness'], glm: ['glm', '智谱'], gemini: ['gemini', '谷歌'], grok: ['grok', '格罗克'], cursor: ['cursor'], api: ['api'] };
+const BASE_ALIASES = { claude: ['claude', '克劳德'], gpt: ['chatgpt', 'gpt', 'codex'], deepseek: ['deepseek', '深度求索'], dsh: ['deepseek harness', 'dsh', 'harness'], glm: ['glm', '智谱'], gemini: ['gemini', '谷歌'], grok: ['grok', '格罗克'], cursor: ['cursor'], api: ['api'], workbuddy: ['workbuddy', 'workbuddy code', 'codebuddy', '腾讯工作搭子'] };
 let MENTION_WHO = Object.create(null);
 let MENTION_SHOW_RE, MENTION_TAIL_RE, MENTION_MSG_RE, MENTION_TAG_RE;
 function buildMentionRes() {
@@ -5200,13 +5268,14 @@ buildMentionRes();
 // 输入框里会显示成标签的 @成员：[{ start, end, who, gap, name }]（画标签、管光标都用这一份，判断一致）
 function mentionTokens(text) {
   const conv = currentConv();
-  const members = conv && !conv.dm && conv.room.members.length > 1 ? [...conv.room.members, ...(conv.room.jointMembers || []).map((m) => m.key)] : [];
-  if (!members.length) return [];
+  if (!canMention(conv)) return [];
+  const { room } = conv;
+  const members = [...room.members, ...(room.jointMembers || []).map((m) => m.key)];
   const out = [];
   for (const m of text.matchAll(MENTION_SHOW_RE)) {
     if (m.index > 0 && /[A-Za-z0-9_.]/.test(text[m.index - 1])) continue; // me@all 这种不算
     const who = MENTION_WHO[m[2].toLowerCase()] || 'all';
-    if (who !== 'all' && !members.includes(who)) continue;
+    if (who === 'all' ? room.members.length < 2 : !members.includes(who)) continue;
     out.push({ start: m.index, end: m.index + m[0].length, who, gap: m[1], name: m[2] });
   }
   return out;
@@ -5303,12 +5372,13 @@ async function sendMessage() {
 // ---------------- 输入 @ 时弹出的成员菜单 ----------------
 
 const BASE_MENTION_ITEMS = [
-  { id: 'claude', label: 'Claude', sub: 'Anthropic', insert: 'Claude', keys: ['claude', '克劳德'] },
   { id: 'gpt', label: 'ChatGPT', sub: 'OpenAI Codex', insert: 'ChatGPT', keys: ['chatgpt', 'gpt', 'codex', 'openai'] },
-  { id: 'deepseek', label: 'DeepSeek', sub: tr('深度求索'), insert: 'DeepSeek', keys: ['deepseek', 'ds', '深度求索', 'shendu'] },
-  { id: 'dsh', label: 'DeepSeek Harness', sub: 'ACP · dsh', insert: 'DeepSeek Harness', keys: ['deepseek harness', 'dsh', 'harness'] },
-  { id: 'glm', label: 'GLM', sub: tr('智谱'), insert: 'GLM', keys: ['glm', '智谱', 'zhipu', 'bigmodel'] },
   { id: 'gemini', label: 'Gemini', sub: 'Google', insert: 'Gemini', keys: ['gemini', '谷歌', 'google'] },
+  { id: 'dsh', label: 'DeepSeek Harness', sub: 'ACP · dsh', insert: 'DeepSeek Harness', keys: ['deepseek harness', 'dsh', 'harness'] },
+  { id: 'deepseek', label: 'DeepSeek', sub: tr('深度求索'), insert: 'DeepSeek', keys: ['deepseek', 'ds', '深度求索', 'shendu'] },
+  { id: 'workbuddy', label: 'WorkBuddy', sub: tr('腾讯 · WorkBuddy Code'), insert: 'WorkBuddy', keys: ['workbuddy', 'workbuddy code', 'codebuddy', '腾讯工作搭子'] },
+  { id: 'claude', label: 'Claude', sub: 'Anthropic', insert: 'Claude', keys: ['claude', '克劳德'] },
+  { id: 'glm', label: 'GLM', sub: tr('智谱'), insert: 'GLM', keys: ['glm', '智谱', 'zhipu', 'bigmodel'] },
   { id: 'grok', label: 'Grok', sub: 'xAI', insert: 'Grok', keys: ['grok', '格罗克', 'xai'] },
   { id: 'cursor', label: 'Cursor', sub: 'Anysphere', insert: 'Cursor', keys: ['cursor'] },
   { id: 'api', label: 'API', sub: tr('API 平台 · 借 Claude Code 干活'), insert: 'API', keys: ['api'] },
@@ -5358,11 +5428,12 @@ function hideMentionMenu() {
 function updateMentionMenu(from) {
   if (fieldOf(from)) S.mentionEl = fieldOf(from);
   const conv = currentConv();
-  const mq = conv && !conv.dm && conv.room.members.length > 1 ? mentionQuery() : null;
+  const mq = canMention(conv) ? mentionQuery() : null;
   if (!mq) return hideMentionMenu();
-  const allowed = new Set([...conv.room.members, ...(conv.room.jointMembers || []).map((m) => m.key)]);
+  const { room } = conv;
+  const allowed = new Set([...room.members, ...(room.jointMembers || []).map((m) => m.key)]);
   const items = MENTION_ITEMS.filter(
-    (it) => (it.id === 'all' || allowed.has(it.id)) && (!mq.q || [it.label.toLowerCase(), ...it.keys].some((k) => k.startsWith(mq.q))),
+    (it) => (it.id === 'all' ? room.members.length > 1 : allowed.has(it.id)) && (!mq.q || [it.label.toLowerCase(), ...it.keys].some((k) => k.startsWith(mq.q))),
   );
   if (!items.length) return hideMentionMenu();
   const keepIndex = S.mention && S.mention.q === mq.q ? S.mention.index : 0;
@@ -5403,8 +5474,8 @@ function placeMentionMenu() {
 // 只换「@」后面那个看不见的空隙，后面紧跟的普通空格换成全角空格；cleanMentions 还原后和粘贴的原文一字不差
 function pastedMentions(text) {
   const conv = currentConv();
-  const members = conv && !conv.dm && conv.room.members.length > 1 ? conv.room.members : [];
-  if (!members.length) return text;
+  if (!canMention(conv)) return text;
+  const { members } = conv.room;
   const names = Object.keys(MENTION_WHO).sort((x, y) => y.length - x.length).map(escRe).join('|');
   let out = '';
   let last = 0;
@@ -5821,10 +5892,13 @@ function closeAtPanel() {
 
 function atPanelHtml() {
   const conv = currentConv();
-  if (!conv) return '';
-  const people = [...conv.room.members, ...(conv.room.jointMembers || []).filter((m) => !m.mine).map((m) => m.key)]
-    .map((a) => `<button type="button" class="at-person" data-at-insert="${esc(jointDisplayFor(conv.room, a))}">${avatarHtml(a)}<span>${esc(jointDisplayFor(conv.room, a))}</span></button>`)
+  if (!canMention(conv)) return '';
+  const { room } = conv;
+  const people = [...modelAgents(room.members), ...(room.jointMembers || []).filter((m) => !m.mine).map((m) => m.key)]
+    .map((a) => `<button type="button" class="at-person" data-at-insert="${esc(jointDisplayFor(room, a))}">${avatarHtml(a)}<span>${esc(jointDisplayFor(room, a))}</span></button>`)
     .join('');
+  const title = `<div class="at-title">${tr('提到谁')}</div>`;
+  if (room.members.length < 2) return `${title}<div class="at-people">${people}</div>`;
   const allPerson = `<button type="button" class="at-person" data-at-all><span class="at-all-avatar">@</span><span>${tr('所有人')}</span></button>`;
   const sel = $('#default-target');
   const options = sel
@@ -5849,7 +5923,7 @@ function atPanelHtml() {
   } else {
     targetSection = `<div class="at-sep"></div><div class="at-title">${tr('不 @ 时发给')}</div><div class="at-targets">${options}</div>`;
   }
-  return `<div class="at-title">${tr('提到谁')}</div><div class="at-people">${people}${allPerson}</div>${targetSection}`;
+  return `${title}<div class="at-people">${people}${allPerson}</div>${targetSection}`;
 }
 
 function fitAtPanel() {
@@ -5865,7 +5939,7 @@ function toggleAtPanel() {
   if (!panel) return;
   if (!panel.hidden) return void (panel.hidden = true);
   const conv = currentConv();
-  if (!conv || conv.dm || conv.room.members.length < 2) return;
+  if (!canMention(conv)) return;
   panel.innerHTML = atPanelHtml();
   panel.hidden = false;
   fitAtPanel();
@@ -6034,7 +6108,8 @@ function effortShortName(agent, modelId, id) {
   if (id) return EFFORT_LABEL[id] || id;
   if (!effortsFor(agent, modelId).length) return '';
   const e = S.engines[AGENT_ENGINE[agent]] || {};
-  const def = e.defaultEffort || e.models?.find((m) => m.id === (modelId || e.defaultModel))?.defaultEffort || '';
+  const selected = modelId || e.defaultModel;
+  const def = (selected === e.defaultModel && e.defaultEffort) || e.models?.find((m) => m.id === selected)?.defaultEffort || '';
   return def ? EFFORT_LABEL[def] || def : '';
 }
 
@@ -7060,9 +7135,12 @@ async function switchModel(agent, id, custom = false) {
 }
 
 function syncMemberFields() {
-  const members = AGENT_IDS.filter((a) => formField(fieldName('member', a)).checked);
+  const creating = !S.editing;
+  const noConfiguredMember = creating && !BASE_IDS.some(configuredRoomMember);
+  const members = AGENT_IDS.filter((a) => formField(fieldName('member', a)).checked && (!creating || configuredRoomMember(a)));
   updateMemberStates();
   if (!$('#clone-picker').hidden) renderClonePicker();
+  $('#btn-clone-add').hidden = noConfiguredMember || !!roomById(S.editing)?.joint;
   // 加入方的「协作」归主持方管，不显示
   $('#group-fields').hidden = members.length < 2 || roomById(S.editing)?.joint?.role === 'guest';
   $('#room-avatar-fields').hidden = members.length < 2 && !roomById(S.editing)?.joint;
@@ -7070,9 +7148,9 @@ function syncMemberFields() {
   for (const a of AGENT_IDS) $(`#field-model-${a}`).hidden = !members.includes(a);
   refreshSpeedField();
   formField('name').placeholder = members.length === 1 ? tr('留空就叫「{name}」', { name: agentLabel(members[0]) }) : tr('比如：今天争取不加班');
-  // 勾了还不能用的成员，提前说一声（不拦着，先建好也行）；没装的直接给「安装」按钮
   const hint = $('#member-hint');
-  hint.innerHTML = compactRoomMembers() ? '' : memberHintHtml(members);
+  hint.innerHTML = noConfiguredMember
+    ? esc(tr('请先在「设置 → 程序与模型」连接成员。')) : compactRoomMembers() ? '' : memberHintHtml(members);
   hint.hidden = !hint.textContent.trim();
   // 自己换档那一块：多开了成员就补一行；勾选变化只切显隐，不重置已经填的值
   if (S.editing && !$('#auto-switch-fields')?.hidden) {
@@ -7110,13 +7188,10 @@ function memberHintHtml(members) {
   return rows.join('<br>');
 }
 
-// 新建聊天时默认勾上能用的成员；一个都不能用（比如还在检测）就勾 Claude 和 GPT。
+// 新建聊天时默认勾上已经配置好的成员。
 // 多开的（ChatGPT2 这类）不默认勾：它们是老板自己加进来的，要用就在群设置里勾上，
 // 不然每建一个群都会多出一位同账号的 AI，不 @ 的时候容易和本体一起开工
-function defaultMembers() {
-  const ready = BASE_IDS.filter(memberReady);
-  return ready.length ? ready : ['claude', 'gpt'];
-}
+const configuredRoomMember = (a) => !!S.engines[AGENT_ENGINE[baseOf(a)]] && memberReady(a);
 
 const compactRoomMembers = () => !!S.editing && !roomById(S.editing)?.joint;
 
@@ -7129,6 +7204,7 @@ function memberIssue(a) {
   if (b === 'gpt') return !E.codex?.path ? tr('没装') : E.codex.error ? tr('要升级 Codex') : E.codex.loggedIn === false ? tr('没登录') : '';
   if (b === 'gemini') return E.gemini?.ok ? '' : E.gemini?.path ? tr('还没配好') : tr('没装');
   if (b === 'dsh') return E.dsh?.ok ? '' : E.dsh?.path ? tr('还没配好') : tr('没装');
+  if (b === 'workbuddy') return E.workbuddy?.ok ? '' : !E.workbuddy?.path ? tr('没装') : E.workbuddy.loggedIn === false ? tr('没登录') : tr('还没配好');
   if (b === 'grok') return !E.grok?.path ? tr('没装') : E.grok.loggedIn === false ? tr('没登录') : E.grok.error ? tr('要升级 Grok') : '';
   if (b === 'cursor') return !E.cursor?.path ? tr('没装') : E.cursor.loggedIn === false ? tr('没登录') : E.cursor.error ? tr('要升级 Cursor') : '';
   if (b === 'api') {
@@ -7144,7 +7220,7 @@ function memberIssue(a) {
   return e.ok ? '' : tr('API Key 不对');
 }
 
-// 群设置只展示已启用且可用的成员，保留暂时掉线成员的勾选值。
+// 新建只展示能用的成员。已有群保留暂时掉线成员的勾选值。
 function updateMemberStates() {
   const compact = compactRoomMembers();
   for (const a of AGENT_IDS) {
@@ -7157,7 +7233,7 @@ function updateMemberStates() {
     if (modelLabel?.nodeType === Node.TEXT_NODE) modelLabel.nodeValue = agentName(a);
     if (!el.dataset.sub) el.dataset.sub = small.textContent;
     const issue = memberIssue(a);
-    el.hidden = compact && (!box.checked || !memberReady(a));
+    el.hidden = S.editing ? compact && (!box.checked || !memberReady(a)) : !configuredRoomMember(a);
     small.textContent = issue || el.dataset.sub;
     el.classList.toggle('unready', !!issue);
     el.title = issue ? tr('{name} 现在用不了：{reason}。可以先勾上建群，装好、登录或填上 Key 之后就能用。', { name: agentName(a), reason: issue }) : '';
@@ -7169,7 +7245,7 @@ function renderClonePicker() {
   const box = $('#clone-picker');
   const compact = compactRoomMembers();
   const available = compact ? AGENT_IDS.filter((a) => memberReady(a) && !formField(fieldName('member', a)).checked) : [];
-  const copies = BASE_IDS.filter((b) => !compact || (memberReady(b) && !available.includes(b)));
+  const copies = BASE_IDS.filter((b) => !S.editing ? configuredRoomMember(b) : !compact || (memberReady(b) && !available.includes(b)));
   box.innerHTML = [
     ...available.map((a) => `<button type="button" class="clone-pick" data-add-member="${esc(a)}">${avatarHtml(a)}<span>${esc(agentName(a))}</span></button>`),
     ...copies.map((b) => `<button type="button" class="clone-pick" data-clone-base="${esc(b)}">${avatarHtml(b)}<span>${esc(compact ? tr('多开 {name}', { name: agentName(b) }) : agentName(b))}</span></button>`),
@@ -7392,7 +7468,7 @@ function openDialog(room, preset = null) {
   $('#btn-pick').disabled = $('#btn-pick-extra').disabled = false;
   S.editing = room ? room.id : null;
   roomTab = 'members';
-  const d = room || { ...S.defaults, name: '', cwd: '', members: preset || defaultMembers() };
+  const d = room || { ...S.defaults, name: '', cwd: '', members: (preset || BASE_IDS).filter(configuredRoomMember) };
   // 联合群里的成员一般用「节点:成员」的 key 存，自己这边的 id 从 jointMembers 里取
   const ownMembers = room?.joint && room.jointMembers?.length ? room.jointMembers.filter((m) => m.mine).map((m) => m.agentId) : d.members;
   const solo = !room?.joint && d.members.length === 1;
@@ -7466,6 +7542,11 @@ function roomFormSnapshot() {
 async function submitDialog(e) {
   e.preventDefault();
   const members = syncMemberFields();
+  if (!S.editing && !members.length) {
+    $('#form-error').textContent = tr('至少要选一位成员');
+    $('#form-error').hidden = false;
+    return;
+  }
   const body = {
     members,
     name: formField('name').value,
@@ -8285,7 +8366,7 @@ function bind() {
       if (!$('#ctx-menu').hidden && $('#ctx-menu').dataset.for === 'dm') return void closeMenus();
       if (conv && !conv.dm) {
         openCtxMenu(
-          conv.room.members.map((a) => ({ label: tr('私聊 {name}', { name: agentLabel(a) }), icon: avatarHtml(a), act: () => openConv(`d:${conv.roomId}:${a}`) })),
+          modelAgents(conv.room.members).map((a) => ({ label: tr('私聊 {name}', { name: agentLabel(a) }), icon: avatarHtml(a), act: () => openConv(`d:${conv.roomId}:${a}`) })),
           Math.round(r.right),
           Math.round(r.bottom + 6),
           'dm',
@@ -9728,7 +9809,6 @@ function syncJointFields(room) {
   $('#cwd-row').hidden = !!joint;
   $('#workspace-fields').hidden = !!joint;
   $('#cwd-hint').hidden = !!joint;
-  $('#btn-clone-add').hidden = !!joint; // 第一期联合群里不开放分身；普通群照常
   // 加入方：群名、成员、协作这些由主持方管，这边改了也存不上，干脆灰掉，免得以为改上了
   const guest = joint?.role === 'guest';
   formField('name').disabled = guest;

@@ -273,6 +273,30 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
   await json(`${url}/messages`, 'POST', { text: '@DeepSeek Harness 重开应用后的追问' });
   await until('恢复原生 Harness 会话', async () => JSON.parse(fs.readFileSync(dshLog)).turns.some((turn) => turn.includes('重开应用后的追问')));
   assert.equal(JSON.parse(fs.readFileSync(stateFile)).sessions.dsh, saved.sessions.dsh);
+
+  const managerUrl = '/api/manager-bot';
+  await json(managerUrl, 'POST', { action: 'settings', enabled: true, agent: 'gpt', grants: [] });
+  assert.equal((await request(managerUrl, 'POST', { action: 'message', files: [file.id] })).status, 400);
+  const managerFile = await (await request(`${managerUrl}/attachments`, 'POST', bytes, {
+    'content-type': 'text/csv', 'x-clawchat-filename': encodeURIComponent('总管报价.csv'),
+  })).json();
+  const managerImage = await (await request(`${managerUrl}/uploads`, 'POST', png, { 'content-type': 'image/png' })).json();
+  const storedImage = await request(`${managerUrl}/uploads/${managerImage.id}`);
+  assert.equal(storedImage.status, 200);
+  assert.equal(storedImage.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await storedImage.arrayBuffer()), png);
+  const storedFile = await request(`${managerUrl}/attachments/${managerFile.id}`);
+  assert.match(storedFile.headers.get('content-disposition'), /^attachment;/);
+  assert.deepEqual(Buffer.from(await storedFile.arrayBuffer()), bytes);
+  const sent = await json(managerUrl, 'POST', { action: 'message', files: [managerFile.id], images: [managerImage.id] });
+  await until('总管处理了单独发送的附件', async () => {
+    const { requests } = await json(`${managerUrl}?view=chat`);
+    return requests.find((entry) => entry.id === sent.id && entry.state === 'done');
+  });
+  const turns = fs.readFileSync(rpcLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const attachmentTurn = turns.find((call) => call.method === 'turn/start' && call.params.input.some((item) =>
+    item.type === 'localImage' && item.path.endsWith(managerImage.id)));
+  assert.ok(attachmentTurn?.params.input.some((item) => item.type === 'text' && item.text.includes('附件测试,3')));
   const resumed = JSON.parse(fs.readFileSync(dshLog));
   assert.equal(resumed.model, '["deepseek-official","deepseek-flash"]');
   assert.equal(resumed.effort, 'max');
