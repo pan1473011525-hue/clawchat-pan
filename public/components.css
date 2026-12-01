@@ -400,7 +400,7 @@
 #dlg-settings .agent-name-row > .row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
+  gap: var(--settings-action-gap, 8px);
   min-width: 0;
   align-items: center;
 }
@@ -408,10 +408,22 @@
 #dlg-settings .agent-name-row :is(input, .secondary) { height: var(--settings-control-height); }
 #dlg-settings .agent-name-row .secondary { min-width: 4.25rem; white-space: nowrap; }
 
+/* Penpot「设置 · 我的资料按钮」中标注的是最小宽度，较长的译文可按内容展开。 */
+#user-profile { --profile-action-min-width: 68px; --settings-action-gap: 9px; }
+#dlg-settings #user-profile .secondary {
+  inline-size: max-content;
+  min-inline-size: var(--profile-action-min-width);
+  block-size: var(--settings-control-height);
+  flex: none;
+  white-space: nowrap;
+}
+#btn-user-avatar-upload { --profile-action-min-width: 106px; }
 #dlg-settings .user-avatar-row { flex-wrap: wrap; }
 #user-avatar-preview .avatar { width: 38px; height: 38px; }
-.user-avatar-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
-#dlg-settings .user-avatar-actions button { min-height: var(--settings-control-height); }
+.user-avatar-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: var(--settings-action-gap); margin-inline-start: auto;
+}
 .user-profile-status:empty { display: none; }
 
 /* 群头像的预览、上传和预设选择。 */
