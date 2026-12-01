@@ -49,11 +49,18 @@ rl.on('line', (line) => {
     projects[p.idempotencyKey] = project;
     fs.writeFileSync(file, JSON.stringify(projects));
     reply(m.id, { project });
-  } else if (m.method === 'thread/metadata/update') {
+  } else if (['thread/read', 'thread/name/set', 'thread/metadata/update'].includes(m.method)) {
     const file = path.join(dir, `${p.threadId}.json`);
-    const thread = { ...JSON.parse(fs.readFileSync(file, 'utf8')), projectId: p.projectId };
+    if (!fs.existsSync(file)) return reject(m.id, 'session not found');
+    const thread = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (m.method === 'thread/read') return reply(m.id, { thread: { ...thread, id: p.threadId } });
+    if (m.method === 'thread/name/set' && scenario === 'name-unavailable') {
+      return send({ id: m.id, error: { code: -32601, message: 'unknown method' } });
+    }
+    if (m.method === 'thread/name/set') thread.name = p.name;
+    else thread.projectId = p.projectId;
     fs.writeFileSync(file, JSON.stringify(thread));
-    reply(m.id, { thread: { ...thread, id: p.threadId } });
+    reply(m.id, m.method === 'thread/name/set' ? {} : { thread: { ...thread, id: p.threadId } });
   }
   // 文件夹档建会话前会读实际生效的配置，确认 MCP 全关了。
   // FAKE_CODEX_RPC_SCENARIO=mcp-still-on 时假装还有一个开着的 MCP，用来测「拒绝开工」
@@ -68,8 +75,8 @@ rl.on('line', (line) => {
     if (scenario === 'wrong-session') sid = `fake-codex-${crypto.randomUUID()}`;
     if (scenario === 'fork-reuses-parent' && m.method === 'thread/fork') sid = p.threadId;
     if (!p.ephemeral && m.method === 'thread/start') fs.writeFileSync(path.join(dir, `${sid}.json`), JSON.stringify(p));
-    const projectId = m.method === 'thread/resume' ? JSON.parse(fs.readFileSync(path.join(dir, `${p.threadId}.json`), 'utf8')).projectId : p.projectId;
-    reply(m.id, { thread: { id: sid, projectId, historyMode: 'paginated' }, model: p.model || 'gpt-fake', reasoningEffort: 'medium' });
+    const saved = m.method === 'thread/resume' ? JSON.parse(fs.readFileSync(path.join(dir, `${p.threadId}.json`), 'utf8')) : p;
+    reply(m.id, { thread: { id: sid, projectId: saved.projectId, name: saved.name, historyMode: 'paginated' }, model: p.model || 'gpt-fake', reasoningEffort: 'medium' });
   } else if (m.method === 'turn/start') {
     turn = crypto.randomUUID();
     extras = [];

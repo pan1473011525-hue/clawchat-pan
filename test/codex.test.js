@@ -132,6 +132,68 @@ test('Codex app-server：同一回合接收多次插话和图片，最终只交�
   assert.equal('developerInstructions' in resume, false);
 });
 
+test('Codex 桌面标题用实际点到它的群聊任务，续聊保留已命名的标题', async () => {
+  const store = new Store();
+  const group = store.createRoom({ ...room, name: '白雪公主故事', members: ['gpt', 'claude'], collab: false });
+  const hub = new Hub(store, { imageBytes: async () => 0 });
+  clearLog();
+  hub.postUserMessage(group.id, '给 ChatGPT 的私聊内容', [], 'gpt');
+  await until(() => !hub.runs.size);
+  const sid = store.getState(group.id).sessions.gpt;
+  assert.ok(sid);
+  assert.ok(!logs().some((m) => m.method === 'thread/name/set'));
+
+  clearLog();
+  hub.postUserMessage(group.id, '@ChatGPT，核对 P1 四张资产\n按参考图检查');
+  await until(() => !hub.runs.size);
+  const messages = logs();
+  const setName = messages.findIndex((m) => m.method === 'thread/name/set');
+  assert.ok(setName > messages.findIndex((m) => m.method === 'turn/start'));
+  assert.deepEqual(messages[setName].params, { threadId: sid, name: '白雪公主故事｜核对 P1 四张资产 按参考图检查' });
+  assert.match(messages.find((m) => m.method === 'turn/start').params.input[0].text, /^\[群聊新消息\]/);
+
+  clearLog();
+  hub.postUserMessage(group.id, '@ChatGPT 补一张横版预览');
+  await until(() => !hub.runs.size);
+  assert.equal(store.getState(group.id).sessions.gpt, sid);
+  assert.ok(!logs().some((m) => m.method === 'thread/name/set'));
+});
+
+test('Codex 桌面标题只在成功后保存，旧版不支持改名时仍交付回复', async () => {
+  const opts = { desktopWorkspace: room.cwd, desktopTitle: '测试群｜第一条任务' };
+  clearLog();
+  process.env.FAKE_CODEX_RPC_SCENARIO = 'fail-turn';
+  assert.equal((await start(opts).done).ok, false);
+  assert.ok(!logs().some((m) => m.method === 'thread/name/set'));
+
+  clearLog();
+  process.env.FAKE_CODEX_RPC_SCENARIO = 'name-unavailable';
+  const result = await start(opts).done;
+  assert.equal(result.ok, true);
+  assert.match(result.text, /做完了/);
+  assert.equal(logs().find((m) => m.method === 'thread/name/set').params.name, opts.desktopTitle);
+});
+
+test('Codex 桌面标题保留在这轮执行期间手动设置的名称', async () => {
+  clearLog();
+  const manualName = '用户手动改名';
+  const threadFile = (id) => path.join(process.env.CLAWCHAT_HOME, 'fake-codex', `${id}.json`);
+  const result = await start({
+    prompt: '审批测试', desktopWorkspace: room.cwd, desktopTitle: '测试群｜第一条任务',
+    onApproval() {
+      const turn = logs().find((m) => m.method === 'turn/start');
+      const file = threadFile(turn.params.threadId);
+      const thread = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ ...thread, name: manualName }));
+      return false;
+    },
+  }).done;
+  assert.equal(result.ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(threadFile(result.session), 'utf8')).name, manualName);
+  assert.ok(logs().some((m) => m.method === 'thread/read'));
+  assert.ok(!logs().some((m) => m.method === 'thread/name/set'));
+});
+
 test('Codex app-server：标准档不继承用户快速档，完全开放和只读权限逐轮明确传入', async () => {
   assert.ok(codexServerArgs(room).includes('features.fast_mode=false'));
   for (const permission of ['full', 'readonly']) {
