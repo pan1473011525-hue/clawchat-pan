@@ -59,11 +59,12 @@ function checkEnv(agent, env) {
 }
 
 test('AI 环境：未知凭据、注入入口和别家的令牌默认不继承，保留跨平台运行环境', () => {
-  const source = { Path: '/bin', SystemRoot: 'C:\\Windows', HOME: '/home/test', NODE_OPTIONS: '--require bad',
+  const source = { Path: '/bin', OS: 'Windows_NT', SystemRoot: 'C:\\Windows', HOME: '/home/test', NODE_OPTIONS: '--require bad',
     CLAWCHAT_API_KEY: 'fake', UNKNOWN_COMPANY_TOKEN: 'fake', FAKE_UNKNOWN_KEY: 'fake', CLAUDE_CODE_OAUTH_TOKEN: 'fake' };
   for (const engine of ['claude', 'codex', 'gemini', 'agy', 'grok', 'cursor', 'deepseek', 'dsh', 'glm', 'api']) {
     const env = agentEnv(engine, source);
     assert.equal(env.Path, '/bin');
+    assert.equal(env.OS, 'Windows_NT');
     assert.equal(env.SystemRoot, 'C:\\Windows');
     for (const key of ['NODE_OPTIONS', 'CLAWCHAT_API_KEY', 'UNKNOWN_COMPANY_TOKEN', 'FAKE_UNKNOWN_KEY']) assert.equal(env[key], undefined);
     if (engine !== 'claude') assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
