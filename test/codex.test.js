@@ -6,6 +6,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { findWindowsDesktopCodex, isWindowsDesktopCodex } from '../lib/desktop-codex.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-codex-rpc-'));
 const fake = path.join(root, 'bin');
@@ -62,6 +63,35 @@ test('Windows 从桌面启动时兼顾内置 Node、最新的用户 Path 和 Cod
   const beforeInstall = { ...env, PATH: `${runtime};${system};${npm.toUpperCase()}` };
   assert.deepEqual(windowsAgentPath(beforeInstall, home, `${system};${native};${npm}`).split(';').slice(0, 4), [runtime, system, native, npm]);
   assert.deepEqual(windowsAgentPath(beforeInstall, home, `${system};${native}`).split(';').slice(0, 3), [runtime, system, native]);
+});
+
+test('Windows 商店版 Codex：从用户目录发现 CLI，跳过暂存目录和不能启动 app-server 的版本', async () => {
+  const local = path.join(root, '商店版数据');
+  const bin = path.join(local, 'OpenAI', 'Codex', 'bin');
+  const version = 'codex-cli 0.171.0-alpha.13.2';
+  const fixture = (dir, timestamp) => {
+    const file = path.join(bin, dir, 'codex.exe');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '假的 CLI 文件');
+    fs.utimesSync(file, timestamp, timestamp);
+    return file;
+  };
+  const current = fixture('05cc0fd428644ef0', 1780000000);
+  const broken = fixture('097af0664a0022e1', 1780000001);
+  fixture('.staging-097af0664a0022e1', 1780000002);
+  const probes = [];
+  const run = async (file, args) => {
+    probes.push([file, args]);
+    if (args[0] === '--version') return { ok: true, stdout: `${version}\r\n` };
+    return { ok: file === current, stdout: '' };
+  };
+  assert.deepEqual(await findWindowsDesktopCodex(local, run), { path: current, version });
+  assert.equal(isWindowsDesktopCodex(current, local), true);
+  assert.equal(isWindowsDesktopCodex(path.join(local, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'), local), false);
+  assert.deepEqual(probes, [
+    [broken, ['--version']], [broken, ['app-server', '--help']],
+    [current, ['--version']], [current, ['app-server', '--help']],
+  ]);
 });
 
 test('Codex app-server：同一回合接收多次插话和图片，最终只交回一次；保存并精确续接旧会话', async () => {
