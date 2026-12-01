@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = (s) => document.querySelector(s);
-const STEP_ICON = { run: '$', edit: '✎', read: '📄', search: '🔍', web: '🌐', say: '💬', think: '💭', todo: '☑', task: '🤖', tool: '🔧', compact: '🗜' };
+const STEP_ICON = { run: '$', edit: '✎', read: '📄', search: '🔍', web: '🌐', say: '💬', think: '💭', todo: '☑', task: '🤖', tool: '🔧', compact: '🗜', imagegen: '🖼️' };
 const PERM_LABEL = { project: tr('项目内放手干'), full: tr('完全放开'), readonly: tr('只读讨论') };
 const IS_WIN = document.documentElement.classList.contains('win');
 // 「在访达中显示」这类：Windows 上叫资源管理器
@@ -37,6 +37,10 @@ const S = {
   newBelow: 0, // 往上翻着的时候来了几条新消息（标在「回到最新」按钮上）
   pinned: true, // 是不是贴着最底下（消息列表变高时继续贴着；自己往上翻、跳到某条消息时就不贴了）
   messages: new Map(), // 会话 key（g:群 / d:群:成员）-> message[]，每个会话各存各取，私聊不会被群消息挤掉
+  imageGroups: new Map(), // 群和图组编号 -> 各版本的消息（可以分散在多页）
+  imageSelections: new Map(), // 每个出图气泡当前选中的成品
+  imageViewer: null,
+  imageReplyDrafts: new Map(), // 切换聊天时保留未发出的图位及版本
   bounds: new Map(), // 会话 key -> { first, last, hasEarlier, hasLater }：这个会话已经取到哪一段
   clearGen: new Map(), // roomId -> 清空过几次：清空之前发出去的取消息请求回来时，按代次丢掉（这个群里所有会话一起作废）
   loadingEarlier: new Set(), // 正在问服务器要更早的一段（连着点、滚动触发两次时别重复取）
@@ -2887,6 +2891,74 @@ function imagesHtml(roomId, images) {
     .join('')}</div>`;
 }
 
+const imageGroupKey = (roomId, id) => `${roomId}:${id}`;
+const generatedImageUrl = (roomId, m) => `/api/rooms/${encodeURIComponent(roomId)}/uploads/${encodeURIComponent(m.images[0].id)}`;
+
+function rememberImageGroups(roomId, messages) {
+  for (const m of messages) {
+    if (!m.imageGroup || !m.images?.length) continue;
+    const key = imageGroupKey(roomId, m.imageGroup.id);
+    if (!S.imageGroups.has(key)) S.imageGroups.set(key, new Map());
+    S.imageGroups.get(key).set(m.seq, m);
+  }
+}
+
+function savedGroupImages(roomId, id) {
+  return [...(S.imageGroups.get(imageGroupKey(roomId, id))?.values() || [])]
+    .sort((a, b) => a.imageGroup.slot - b.imageGroup.slot || a.imageGroup.version - b.imageGroup.version);
+}
+
+const canActOnImage = (conv, m) => conv && !conv.room.joint && !m.pm && conv.room.members.includes(m.from)
+  && inConv(conv, m) && (!conv.dm || m.from === conv.dm);
+
+function imageRailHtml(roomId, images, selected) {
+  return images.map((m) => `<button type="button" class="image-rail-pick" data-image-pick="${m.seq}"
+    aria-pressed="${m.seq === selected}" aria-label="${esc(tr('第 {slot} 张 · V{version}', m.imageGroup))}">
+    <img src="${generatedImageUrl(roomId, m)}" alt="" loading="lazy"></button>`).join('');
+}
+
+function imageGroupContent(roomId, m) {
+  // 每条图片消息只展示该轮确认保存的成品。修订记录有自己的消息位置。
+  const saved = m.imageGroup ? savedGroupImages(roomId, m.imageGroup.id).filter((ref) => ref.imageGroup.updateSeq === m.seq) : [];
+  const images = saved.length ? saved : [m];
+  const key = m.imageGroup && imageGroupKey(roomId, `${m.imageGroup.id}:${m.seq}`);
+  const main = images.find((ref) => ref.seq === S.imageSelections.get(key)) || images[0];
+  if (key) S.imageSelections.set(key, main.seq);
+  const rail = images.length > 1 ? `<div class="image-rail" role="group" aria-label="${esc(tr('选择图片'))}">${imageRailHtml(roomId, images, main.seq)}</div>` : '';
+  return `<div class="image-bubble${rail ? ' has-image-rail' : ''}">
+    <button class="image-hero" type="button" data-image-open="${main.seq}" aria-label="${esc(tr('查看大图'))}">
+      <img src="${generatedImageUrl(roomId, main)}" alt="" loading="lazy">
+    </button>${rail}</div>`;
+}
+
+function imageGroupHtml(conv, m) {
+  const group = m.imageGroup ? ` data-image-group="${esc(m.imageGroup.id)}"` : '';
+  return `<div${group} data-image-message="${m.seq}">${imageGroupContent(conv.roomId, m)}</div>`;
+}
+
+function sizeImageHero(hero, image) {
+  if (image.naturalWidth && image.naturalHeight) {
+    hero.style.setProperty('--image-ratio', image.naturalWidth / image.naturalHeight);
+  }
+}
+
+function refreshImageGroups(conv, id) {
+  for (const card of document.querySelectorAll('#messages [data-image-group]')) {
+    if (card.dataset.imageGroup !== id) continue;
+    const m = S.imageGroups.get(imageGroupKey(conv.roomId, card.dataset.imageGroup))?.get(Number(card.dataset.imageMessage));
+    if (!m) continue;
+    const focus = document.activeElement;
+    const keep = card.contains(focus) && [...focus.attributes].find((attr) =>
+      attr.name === 'data-image-pick' || attr.name === 'data-image-open');
+    const scroll = card.querySelector('.image-rail')?.scrollTop || 0;
+    setHtml(card, imageGroupContent(conv.roomId, m));
+    const rail = card.querySelector('.image-rail');
+    if (rail) rail.scrollTop = scroll;
+    if (keep && !focus.isConnected) card.querySelector(`[${keep.name}="${CSS.escape(keep.value)}"]`)?.focus({ preventScroll: true });
+  }
+  if (S.imageViewer?.roomId === conv.roomId && S.imageViewer.id === id) renderImageViewerControls();
+}
+
 function filesHtml(roomId, files) {
   if (!files?.length) return '';
   return `<div class="msg-files">${files.map((file) => `<a class="msg-file" href="/api/rooms/${encodeURIComponent(roomId)}/attachments/${encodeURIComponent(file.id)}" download="${esc(file.name)}" title="${esc(file.name)}">${FILE_ICON}<span>${esc(file.name)}</span></a>`).join('')}</div>`;
@@ -2924,10 +2996,12 @@ function snippet(m) {
 
 // 引用：回复别人的消息时，气泡上方带一小段原话，点一下跳回原消息
 function quoteHtml(q) {
-  return `<button class="quote" data-jump="${q.seq}" title="${tr('跳到原消息')}"><b>${esc(whoLabel(q.from))}</b><span>${esc(plainSnippet(q.text, 140))}</span></button>`;
+  const imageGroup = q.imageGroupId ? ` data-image-quote="${esc(q.imageGroupId)}"` : '';
+  return `<button class="quote" data-jump="${q.seq}"${imageGroup} title="${tr('跳到原消息')}"><b>${esc(whoLabel(q.from))}</b><span>${esc(plainSnippet(q.text, 140))}</span></button>`;
 }
 
 function messageHtml(roomId, m, prev, conv) {
+  if (m.imageGroup && m.seq !== m.imageGroup.updateSeq) return '';
   const sep = !prev || m.ts - prev.ts > 5 * 60 * 1000 ? `<div class="time-sep">${fmtTime(m.ts)}</div>` : '';
   if (m.from === 'system') {
     const forwarded = m.action?.type === 'forward' && isForwarded(roomId, m.action.seq);
@@ -2999,16 +3073,19 @@ function messageHtml(roomId, m, prev, conv) {
     : '';
   // 私聊里的回复：可以转到群里（转过的就不再显示）
   const forwardBtn = m.dm && m.text && conv.room.members.length > 1 && !isForwarded(roomId, m.seq) ? act(`data-forward="${m.seq}"`, tr('发到群里'), FORWARD_ICON) : '';
-  const actions = `<div class="msg-actions">${copyBtn}${speakBtn}${forwardBtn}${replyBtn}${time}</div>`;
+  const imageActions = m.imageGroup && canActOnImage(conv, m)
+    ? act('data-image-edit', tr('修改这张'), EDIT_ICON) + act('data-image-extend', tr('继续出图'), uiIcon('plus', 16)) : '';
+  const actions = `<div class="msg-actions">${copyBtn}${speakBtn}${forwardBtn}${replyBtn}${imageActions}${time}</div>`;
   // AI 之间的私聊：标明谁私下发给谁、什么时候发的
   const jr = roomById(roomId);
   const shownFrom = jr?.joint ? m.fromName || jointDisplayFor(jr, m.from) : agentLabel(m.from);
   const who = m.pm
     ? `${esc(agentLabel(m.from))}<span class="pm-arrow">→</span>${esc(agentLabel(m.pm))}<span class="side-tag pm-tag" title="${tr('它们之间的私聊，群里其他成员看不到')}">${tr('AI 私聊')}</span><span class="pm-time">${esc(fmtPmTime(m.ts))}</span>`
     : `${esc(shownFrom)}${S.jointMembers?.[m.from] && !S.jointMembers[m.from].mine ? `<span class="side-tag joint-tag">${tr('远程')}</span>` : ''}`;
-  return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${imagesHtml(roomId, m.images)}<div class="bubble">${mdCached(
-    m.text,
-  )}</div><div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
+  const bubble = m.text ? `<div class="bubble">${mdCached(m.text)}</div>` : '';
+  const generated = m.generatedImage && m.images?.length;
+  const visuals = generated ? imageGroupHtml(conv, m) : imagesHtml(roomId, m.images);
+  return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${visuals}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
 }
 
 function convMessages(conv) {
@@ -3080,6 +3157,7 @@ async function loadEarlier(upTo = null) {
     const older = Array.isArray(res) ? res : res.messages || [];
     if (S.current !== conv.key) return; // 等的这会儿已经点去别的聊天了
     if ((S.clearGen.get(conv.roomId) || 0) !== gen) return; // 等的这会儿清空了：这些旧消息不要了
+    rememberImageGroups(conv.roomId, res.imageGroups || older);
     if (older.length) {
       b.first = older[0].seq;
       b.last = b.last === null ? older[older.length - 1].seq : b.last;
@@ -3366,6 +3444,7 @@ async function sendEdit() {
       files: (m.files || []).map((file) => file.id),
       dm: conv.dm || undefined,
       replyTo: m.replyTo?.seq,
+      imageAction: m.imageAction,
       editOf: m.seq,
     });
   } catch (err) {
@@ -3665,12 +3744,15 @@ function renderLive() {
       // 干活时也显示用的哪个模型、思考强度（和做完的回复同一个样子；跟随默认的显示默认的那个）
       const effortName = effortShortName(r.agent, r.model || '', r.effort || '');
       const liveModel = [modelShortName(r.agent, r.model || ''), effortName ? tr('思考 {level}', { level: effortName }) : ''].filter(Boolean).join(' · ');
-      const status = waitingForPermission(r) ? tr('等待你授权') : r.side
+      const waiting = waitingForPermission(r);
+      const imageStartedAt = waiting ? null : r.imageStartedAt;
+      const elapsedFrom = imageStartedAt || r.startedAt;
+      const status = waiting ? tr('等待你授权') : r.side
         ? (groupSide ? tr('本体在私聊里忙，分身先来回一句') : r.peer ? tr('正在回复 {name}', { name: agentName(r.peer) }) : tr('正在回复你'))
-        : compacting(key) ? tr('正在整理记忆') : tr('正在干活');
+        : imageStartedAt ? tr('正在生图') : compacting(key) ? tr('正在整理记忆') : tr('正在干活');
       return `<div class="msg agent live from-${esc(baseOf(r.agent))}${enter}" data-live-card="${esc(key)}">${avatarHtml(r.agent)}<div class="msg-body"><div class="msg-name">${esc(agentLabel(r.agent))}${sideTag}${liveModel ? `<span class="msg-model">${esc(liveModel)}</span>` : ''}</div>
         <div class="bubble"><div class="live-head"><span class="typing"><i></i><i></i><i></i></span>
-        <span>${esc(status)} · <span class="elapsed" data-start="${r.startedAt}">${fmtDur(Date.now() - r.startedAt)}</span></span>
+        <span>${esc(status)} · <span class="elapsed" data-start="${elapsedFrom}">${fmtDur(Date.now() - elapsedFrom)}</span></span>
         ${toggle}${
           r.side ? '' : `<button class="live-fresh-mini" data-agent="${esc(r.agent)}" title="${tr('会话太重、卡住时用：结束这一轮，换个新会话重来')}">${tr('换新会话')}</button>`
         }<button class="live-stop" data-agent="${esc(r.agent)}" data-only="${r.side ? 'side' : 'main'}">${tr('停止')}</button></div>
@@ -3927,6 +4009,7 @@ async function loadMessages(conv) {
     const res = await api('GET', `/api/rooms/${conv.roomId}/messages?limit=${MSG_PAGE}&conv=${encodeURIComponent(convTag(conv))}`);
     const messages = Array.isArray(res) ? res : res.messages || []; // 服务端不认识分页参数时会发来全部（老版本）
     if ((S.clearGen.get(conv.roomId) || 0) !== gen) return true; // 等的这会儿清空了：空的就是对的
+    rememberImageGroups(conv.roomId, res.imageGroups || messages);
     const merged = mergeMessages(conv.key, [...messages, ...(S.early.get(conv.key) || [])]);
     S.early.delete(conv.key);
     S.messages.set(conv.key, merged);
@@ -3952,6 +4035,7 @@ async function ensureSeqLoaded(seq) {
     const around = Array.isArray(res) ? res : res.messages || [];
     if (!around.length || S.current !== conv.key) return false;
     if ((S.clearGen.get(conv.roomId) || 0) !== gen) return false; // 等的这会儿清空了：旧消息不要了
+    rememberImageGroups(conv.roomId, res.imageGroups || around);
     // 整段换掉：和原来那段之间隔着没取下来的消息，混在一起会跳号
     const map = new Map(around.map((m) => [m.seq, m]));
     S.messages.set(conv.key, [...map.values()].sort((a, b) => a.seq - b.seq));
@@ -3976,6 +4060,7 @@ async function loadLatestWindow() {
     const latest = Array.isArray(res) ? res : res.messages || [];
     if (!latest.length || S.current !== conv.key) return false;
     if ((S.clearGen.get(conv.roomId) || 0) !== gen) return false;
+    rememberImageGroups(conv.roomId, res.imageGroups || latest);
     // 等的时候真正收到的新消息（比原来最后一条还新）：留着，别被这一页盖掉
     const arrived = (S.messages.get(conv.key) || []).filter((m) => m.seq > tail);
     const merged = new Map([...latest, ...arrived].map((m) => [m.seq, m]));
@@ -4151,6 +4236,7 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
     saveDraft(S.current);
     stashAttachments(S.current); // 还没发出去的图片跟着这个会话收起来，切回来时还在
     closeAtPanel();
+    if (S.replyTo?.imageAction) S.imageReplyDrafts.set(S.current, S.replyTo);
     cancelReply();
     S.editMsg = null; // 正在改的消息是别的会话的，别带过去
   }
@@ -4168,6 +4254,12 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   renderShell();
   if (!S.messages.has(c.key)) $('#messages').innerHTML = '';
   if (!(await loadMessages(c)) || S.current !== key) return;
+  const imageDraft = switching && !S.replyTo && S.imageReplyDrafts.get(key);
+  if (imageDraft) {
+    const m = S.imageGroups.get(imageGroupKey(c.roomId, imageDraft.imageGroupId))?.get(imageDraft.seq);
+    if (m) startReplyTo(m, imageDraft.imageAction, false);
+    S.imageReplyDrafts.delete(key);
+  }
   if (c.dm) primeGroupMessages(c.roomId); // 私聊里的「发到群里」要看群里有没有这段，顺手把群里的消息取一份
   if (currentConv()) renderTargets(currentConv().room, currentConv().dm); // 消息读到了，才知道「上一位」是谁
   renderMessages();
@@ -4231,7 +4323,7 @@ function replyAgentOf(conv) {
 
 // 回复期间输入框里 @ 了谁：@所有人算 all，其余按成员列出来
 function replyMentions(conv) {
-  if (!conv || conv.dm || (conv.room.members.length < 2 && !conv.room.joint)) return { all: false, named: [] };
+  if (!conv || conv.dm || S.replyTo?.imageAction || (conv.room.members.length < 2 && !conv.room.joint)) return { all: false, named: [] };
   const tokens = mentionTokens($('#input').value || '');
   return {
     all: tokens.some((t) => t.who === 'all'),
@@ -4309,6 +4401,12 @@ function renderTargets(room, dm) {
 }
 
 function onMessage(roomId, m) {
+  const conv = currentConv();
+  if (m.imageGroup) {
+    rememberImageGroups(roomId, [m]);
+    if (conv?.roomId === roomId && inConv(conv, m)) refreshImageGroups(conv, m.imageGroup.id);
+    if (m.seq !== m.imageGroup.updateSeq) return;
+  }
   if (m.from === 'gpt' || (m.from === 'system' && m.action?.type === 'fresh')) refreshSessionImages(roomId);
   const key = convOf(roomId, m); // 这条属于哪个会话：群、某人跟老板的私聊、或者两位 AI 之间的私聊
   const list = S.messages.get(key);
@@ -4320,7 +4418,6 @@ function onMessage(roomId, m) {
     if (!S.early.has(key)) S.early.set(key, []);
     S.early.get(key).push(m);
   }
-  const conv = currentConv();
   if (conv && conv.roomId === roomId && !m.dm && !m.pm && conv.room.members.includes(m.from)) renderTargets(conv.room, conv.dm);
   if (list && conv && conv.roomId === roomId && inConv(conv, m)) {
     const near = nearBottom() || m.from === 'user';
@@ -4442,7 +4539,11 @@ function handleEvent(ev) {
         S.early.delete(k);
         S.loadingEarlier.delete(k);
       }
+      for (const key of S.imageReplyDrafts.keys()) if (parseKey(key)?.roomId === ev.roomId) S.imageReplyDrafts.delete(key);
       S.clearGen.set(ev.roomId, (S.clearGen.get(ev.roomId) || 0) + 1); // 清空前发出去的取消息请求，回来也不要了
+      for (const key of S.imageGroups.keys()) if (key.startsWith(`${ev.roomId}:`)) S.imageGroups.delete(key);
+      for (const key of S.imageSelections.keys()) if (key.startsWith(`${ev.roomId}:`)) S.imageSelections.delete(key);
+      if (S.imageViewer?.roomId === ev.roomId) closeLightbox();
       dropRoomAttachments(ev.roomId);
       const cur = currentConv();
       if (cur && cur.roomId === ev.roomId) S.messages.set(cur.key, []); // 正在看的不是被清的这个群时，别动它
@@ -4531,6 +4632,8 @@ function connect() {
     try {
       applyState(await api('GET', '/api/state'));
       S.messages.clear();
+      S.imageGroups.clear();
+      if (S.imageViewer) closeLightbox(false);
       S.bounds.clear();
       S.early.clear();
       for (const r of S.rooms) S.clearGen.set(r.id, (S.clearGen.get(r.id) || 0) + 1);
@@ -4574,6 +4677,7 @@ function renderAttachments() {
 function composeTargets(conv) {
   const room = conv.room;
   if (conv.dm) return [conv.dm];
+  if (S.replyTo?.imageAction) return [S.replyTo.from];
   const remote = (room.jointMembers || []).filter((m) => !m.mine).map((m) => m.key);
   if (room.members.length === 1 && !room.joint) return [...room.members];
   const tokens = mentionTokens($('#input').value || '');
@@ -4886,7 +4990,11 @@ async function sendMessage() {
     if (!mentionKeys.includes(k)) mentionKeys.push(k);
   }
   try {
-    await api('POST', `/api/rooms/${conv.roomId}/messages`, { text, images: sent.filter((a) => a.kind !== 'file').map((a) => a.id), files: sent.filter((a) => a.kind === 'file').map((a) => a.id), dm: conv.dm || undefined, replyTo: reply?.seq, ...(mentionKeys.length ? { mentions: mentionKeys } : {}) });
+    await api('POST', `/api/rooms/${conv.roomId}/messages`, {
+      text, images: sent.filter((a) => a.kind !== 'file').map((a) => a.id),
+      files: sent.filter((a) => a.kind === 'file').map((a) => a.id), dm: conv.dm || undefined,
+      replyTo: reply?.seq, imageAction: reply?.imageAction, ...(mentionKeys.length ? { mentions: mentionKeys } : {}),
+    });
     for (const a of kept) URL.revokeObjectURL(a.url);
   } catch (err) {
     // 没发出去：字放回原来那个会话（这期间可能已经切到别的会话了）
@@ -4902,7 +5010,10 @@ async function sendMessage() {
     el.value = raw;
     S.attachments = kept;
     renderAttachments();
-    if (reply) startReply(reply.seq);
+    if (reply?.imageAction) {
+      const m = S.imageGroups.get(imageGroupKey(conv.roomId, reply.imageGroupId))?.get(reply.seq);
+      if (m) startReplyTo(m, reply.imageAction);
+    } else if (reply) startReply(reply.seq);
     autoGrow();
     toast(err.message);
   }
@@ -5156,15 +5267,22 @@ function selectMentionOnBackspace(e) {
 function startReply(seq) {
   const conv = currentConv();
   const m = conv && findMessage(seq); // 消息缓存是按会话存的，用 conv.roomId 找不到
-  if (!m) return;
-  S.replyTo = { seq: m.seq, from: m.from };
-  $('#reply-who').textContent = tr('回复 {name}', { name: whoLabel(m.from) });
-  $('#reply-snippet').textContent = snippet(m);
+  if (m) startReplyTo(m);
+}
+
+function startReplyTo(m, imageAction = null, focus = true) {
+  const conv = currentConv();
+  if (!conv || (imageAction && !canActOnImage(conv, m))) return;
+  S.replyTo = { seq: m.seq, from: m.from, ...(imageAction ? { imageAction, imageGroupId: m.imageGroup.id } : {}) };
+  $('#reply-who').textContent = imageAction === 'revise' ? tr('修改这张')
+    : imageAction === 'extend' ? tr('继续出图') : tr('回复 {name}', { name: whoLabel(m.from) });
+  $('#reply-snippet').textContent = imageAction === 'revise' ? tr('第 {slot} 张 · V{version}', m.imageGroup)
+    : imageAction === 'extend' ? tr('在同一组添加新图') : snippet(m);
   // 回复某位 AI：只有它会回答（又 @ 了别人的话，就按 @ 的来）
   const solo = conv.dm || conv.room.members.length < 2;
   $('#reply-hint').textContent = m.from !== 'user' && !solo ? tr('只有 {name} 会回复', { name: agentName(m.from) }) : '';
   $('#reply-bar').hidden = false;
-  $('#input').focus();
+  if (focus) $('#input').focus();
   syncReplyTargets(); // 回复某一位时，输入框提示和「不 @ 时」那一处跟着变
   renderVisionHint(); // 回复某一位时，这条只会发给它：图片提醒跟着换
 }
@@ -7156,6 +7274,13 @@ async function deleteRoom() {
 // opts.name：给「保存」用的文件名（手机上看电脑里的图才有）；opts.check：加载失败时去问原因
 function openLightbox(src, opts = {}) {
   const box = $('#lightbox');
+  if (!opts.imageGroup) {
+    S.imageViewer = null;
+    $('#lightbox-gallery').hidden = true;
+    $('#lightbox-image-rail').hidden = true;
+    box.classList.remove('has-image-rail');
+  }
+  box.classList.toggle('has-image-group', !!opts.imageGroup);
   const img = box.querySelector('img');
   let wait = box.querySelector('.lb-loading');
   let save = box.querySelector('.lb-save');
@@ -7195,75 +7320,248 @@ function openLightbox(src, opts = {}) {
   reportDragRegions();
 }
 
-// 大图双指放大、放大后单指拖动、双击放大或复原（手机上整页不能缩放，只能在这里自己做）
+async function openImageViewer(id, seq) {
+  const conv = currentConv();
+  if (!conv) return;
+  let records = savedGroupImages(conv.roomId, id);
+  const origin = records[0]?.imageGroup.anchorSeq;
+  // 只加载了较晚的改版消息时，补齐旧图组，无需切走当前聊天。
+  const lookup = records.some((m) => m.seq === origin) && records.some((m) => m.seq === seq) ? null : origin ?? seq;
+  if (lookup !== null) {
+    const gen = S.clearGen.get(conv.roomId) || 0;
+    try {
+      const res = await api('GET', `/api/rooms/${conv.roomId}/messages?limit=1&conv=${encodeURIComponent(convTag(conv))}&around=${lookup}`);
+      if (S.current !== conv.key || (S.clearGen.get(conv.roomId) || 0) !== gen) return;
+      rememberImageGroups(conv.roomId, res.imageGroups || []);
+      records = savedGroupImages(conv.roomId, id);
+    } catch (err) {
+      toast(err.message);
+      return;
+    }
+  }
+  const chosen = records.find((m) => m.seq === seq);
+  if (!chosen || !inConv(conv, chosen)) return;
+  const focus = S.imageViewer?.focus || document.activeElement;
+  S.imageViewer = { roomId: conv.roomId, id, seq: chosen.seq, focus };
+  showImageViewerImage(chosen);
+  $('#lightbox-gallery').querySelector('[data-image-view-close]')?.focus({ preventScroll: true });
+}
+
+function imageViewerSelection() {
+  if (!S.imageViewer) return {};
+  const { roomId, id, seq } = S.imageViewer;
+  const records = savedGroupImages(roomId, id);
+  const m = records.find((record) => record.seq === seq);
+  if (!m) return {};
+  return { m, versions: records.filter((record) => record.imageGroup.slot === m.imageGroup.slot),
+    images: records.filter((record) => record.imageGroup.updateSeq === m.imageGroup.updateSeq) };
+}
+
+function showImageViewerImage(m) {
+  S.imageViewer.seq = m.seq;
+  openLightbox(generatedImageUrl(S.imageViewer.roomId, m), { imageGroup: true, name: m.images[0].id });
+  renderImageViewerControls(true);
+}
+
+function renderImageViewerControls(revealSelection = false) {
+  const { m, versions, images } = imageViewerSelection();
+  if (!m) return;
+  const box = $('#lightbox-gallery');
+  const rail = $('#lightbox-image-rail');
+  rail.setAttribute('aria-label', tr('选择图片'));
+  const focus = document.activeElement;
+  const focusedPick = rail.contains(focus) && focus.dataset.imagePick;
+  const scroll = rail.scrollTop;
+  rail.hidden = images.length < 2;
+  $('#lightbox').classList.toggle('has-image-rail', !rail.hidden);
+  setHtml(rail, rail.hidden ? '' : imageRailHtml(S.imageViewer.roomId, images, m.seq));
+  if (!rail.hidden) {
+    rail.scrollTop = scroll;
+    const pick = rail.querySelector(`[data-image-pick="${m.seq}"]`);
+    if (revealSelection && pick) {
+      const bounds = rail.getBoundingClientRect();
+      const selected = pick.getBoundingClientRect();
+      if (selected.top < bounds.top) rail.scrollTop += selected.top - bounds.top - 3;
+      else if (selected.bottom > bounds.bottom) rail.scrollTop += selected.bottom - bounds.bottom + 3;
+    }
+    if (focusedPick && !focus.isConnected) rail.querySelector(`[data-image-pick="${CSS.escape(focusedPick)}"]`)?.focus({ preventScroll: true });
+  }
+  const control = box.contains(focus) && [...focus.attributes].find((attr) => attr.name.startsWith('data-image-view-'));
+  const pos = images.findIndex((record) => record.seq === m.seq);
+  const arrow = (offset, icon, label, disabled) => `<button type="button" class="image-view-arrow" data-image-view-step="${offset}"
+    title="${esc(label)}" aria-label="${esc(label)}"${disabled ? ' disabled' : ''}>${uiIcon(icon, 16)}</button>`;
+  const versionsHtml = versions.length > 1 ? `<select data-image-view-version aria-label="${esc(tr('图片版本'))}">${versions
+    .map((version) => `<option value="${version.seq}"${version.seq === m.seq ? ' selected' : ''}>V${version.imageGroup.version}</option>`).join('')}</select>`
+    : `<span class="image-view-version">V${m.imageGroup.version}</span>`;
+  setHtml(box, `${arrow(-1, 'chevron-left', tr('上一张'), pos <= 0)}
+    <span class="image-view-position" aria-live="polite">${esc(tr('第 {slot} 张', m.imageGroup))}</span>
+    ${arrow(1, 'chevron-right', tr('下一张'), pos === images.length - 1)}
+    ${versionsHtml}${canActOnImage(currentConv(), m) ? `<button type="button" data-image-view-revise>${tr('修改这张')}</button>` : ''}
+    <button type="button" class="image-view-close" data-image-view-close aria-label="${esc(tr('关闭'))}">${uiIcon('x', 15)}</button>`);
+  box.hidden = false;
+  if (control && !focus.isConnected) {
+    const next = box.querySelector(`[${control.name}="${CSS.escape(control.value)}"]`);
+    (next?.disabled ? box.querySelector('[data-image-view-close]') : next)?.focus({ preventScroll: true });
+  }
+}
+
+function stepImageViewer(offset) {
+  const { m, images } = imageViewerSelection();
+  if (!m) return;
+  const index = images.findIndex((image) => image.seq === m.seq);
+  const next = images[index + offset];
+  if (next) showImageViewerImage(next);
+}
+
+// 按手势中心缩放大图，拖动只在已放大的范围内平移。
 const lbZoom = (() => {
-  const pts = new Map();
-  let scale = 1, x = 0, y = 0, start = null, moved = false, lastTap = 0;
-  const img = () => $('#lightbox img');
-  const apply = () => { img().style.transform = scale === 1 ? '' : `translate(${x}px, ${y}px) scale(${scale})`; };
-  const reset = () => { scale = 1; x = 0; y = 0; pts.clear(); start = null; apply(); };
-  const dist = ([a, b]) => Math.hypot(a.x - b.x, a.y - b.y);
-  const mid = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const points = new Map();
+  const box = () => $('#lightbox');
+  const img = () => box().firstElementChild;
+  const usable = () => !box().hidden && !img().hidden && img().naturalWidth > 0;
+  const onControl = (e) => e.target.closest?.('.lb-save, #lightbox-gallery, #lightbox-image-rail');
+  const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+  const point = (e) => ({ x: e.clientX, y: e.clientY });
+  let scale = 1, x = 0, y = 0, drag = null, gesture = null, moved = false, lastTap = 0, tapTimer;
+
+  function apply(next, offsetX, offsetY) {
+    scale = next;
+    const maxX = img().offsetWidth * (scale - 1) / 2;
+    const maxY = img().offsetHeight * (scale - 1) / 2;
+    x = clamp(offsetX, -maxX, maxX);
+    y = clamp(offsetY, -maxY, maxY);
+    img().style.transform = scale === 1 ? '' : `translate(${x}px, ${y}px) scale(${scale})`;
+    box().classList.toggle('zoomed', scale > 1);
+  }
+
+  function zoomAt(next, origin, at = origin, base = { scale, x, y }) {
+    const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = img();
+    const cx = offsetLeft + offsetWidth / 2;
+    const cy = offsetTop + offsetHeight / 2;
+    const zoom = clamp(next, 1, 6);
+    const factor = zoom / base.scale;
+    apply(zoom, at.x - cx - (origin.x - cx - base.x) * factor, at.y - cy - (origin.y - cy - base.y) * factor);
+  }
+
+  function onImage(e) {
+    const { left, top, right, bottom } = img().getBoundingClientRect();
+    return {
+      x: clamp(e.clientX ?? (left + right) / 2, left, right),
+      y: clamp(e.clientY ?? (top + bottom) / 2, top, bottom),
+    };
+  }
+
+  function cancelTap() {
+    lastTap = 0;
+    clearTimeout(tapTimer);
+  }
+
+  function clearInput() {
+    points.clear();
+    drag = gesture = null;
+    moved = false;
+    cancelTap();
+    box().classList.remove('dragging');
+  }
+
+  function reset() {
+    clearInput();
+    apply(1, 0, 0);
+  }
+
+  function pointerCenter() {
+    const [a, b] = points.values();
+    return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) }
+      : { ...a, distance: 0 };
+  }
+
   function down(e) {
-    if (e.target.closest('.lb-save')) return;
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.size === 1) moved = false;
-    const list = [...pts.values()];
-    start = { scale, x, y, d: list.length > 1 ? dist(list) : 0, m: list.length > 1 ? mid(list) : list[0] };
-    $('#lightbox').classList.add('gesturing');
+    if (e.button !== 0 || onControl(e) || !usable() || points.size >= 2) return;
+    if (!points.size) moved = false;
+    points.set(e.pointerId, point(e));
+    drag = { scale, x, y, center: pointerCenter() };
+    if (points.size === 2) { moved = true; cancelTap(); }
+    if (e.isTrusted) e.target.setPointerCapture(e.pointerId);
   }
+
   function move(e) {
-    if (!pts.has(e.pointerId)) return;
-    const p = pts.get(e.pointerId);
-    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) moved = true;
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const list = [...pts.values()];
-    if (list.length > 1 && start.d) {
-      const m = mid(list);
-      scale = Math.min(6, Math.max(1, start.scale * (dist(list) / start.d)));
-      x = start.x + (m.x - start.m.x);
-      y = start.y + (m.y - start.m.y);
-    } else if (scale > 1) {
-      x = start.x + (e.clientX - start.m.x);
-      y = start.y + (e.clientY - start.m.y);
+    if (!points.has(e.pointerId)) return;
+    points.set(e.pointerId, point(e));
+    const center = pointerCenter();
+    const dx = center.x - drag.center.x;
+    const dy = center.y - drag.center.y;
+    if (Math.hypot(dx, dy) > 5 && !moved) { moved = true; cancelTap(); }
+    if (points.size === 2) {
+      zoomAt(drag.scale * center.distance / Math.max(1, drag.center.distance), drag.center, center, drag);
+    } else if (scale > 1 && moved) {
+      box().classList.add('dragging');
+      apply(scale, drag.x + dx, drag.y + dy);
     }
-    apply();
   }
+
   function up(e) {
-    if (!pts.delete(e.pointerId)) return;
-    const list = [...pts.values()];
-    if (list.length) start = { scale, x, y, d: list.length > 1 ? dist(list) : 0, m: list.length > 1 ? mid(list) : list[0] };
-    else {
-      $('#lightbox').classList.remove('gesturing');
-      if (scale < 1.05) { scale = 1; x = 0; y = 0; apply(); }
+    if (!points.delete(e.pointerId)) return;
+    drag = points.size ? { scale, x, y, center: pointerCenter() } : null;
+    if (!drag) box().classList.remove('dragging');
+  }
+
+  // Chromium 的触控板捏合也会走带 Ctrl 的滚轮事件。
+  function wheel(e) {
+    if (!e.metaKey && !e.ctrlKey) return;
+    e.preventDefault();
+    if (!usable() || gesture || points.size || onControl(e) || !e.deltaY) return;
+    cancelTap();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box().clientHeight : 1;
+    const delta = clamp(e.deltaY * unit, -240, 240);
+    zoomAt(scale * Math.exp(-delta / 240), onImage(e));
+  }
+
+  // Mac WebKit 把触控板捏合送成原生手势。触屏已有两根指针时继续走指针逻辑。
+  function trackpad(e) {
+    if (box().hidden) return;
+    e.preventDefault();
+    if (e.type === 'gestureend') { gesture = null; return; }
+    if (e.type === 'gesturestart') {
+      if (!usable() || points.size || onControl(e)) return;
+      cancelTap();
+      gesture = { scale, x, y, origin: onImage(e) };
+    } else if (gesture && Number.isFinite(e.scale) && e.scale > 0) {
+      zoomAt(gesture.scale * e.scale, gesture.origin, gesture.origin, gesture);
     }
   }
+
   // 点一下：没在拖、没放大就关掉；双击：放大 / 复原
   function tap(e) {
-    if (e.target.closest('.lb-save')) return;
+    if (onControl(e)) return;
     if (moved) return void (moved = false);
-    const now = Date.now();
-    if (now - lastTap < 300 && e.target.tagName === 'IMG') {
-      lastTap = 0;
-      clearTimeout(tap.timer);
-      if (scale > 1) { scale = 1; x = 0; y = 0; } else scale = 2.5;
-      return apply();
+    const onPhoto = e.target === img();
+    const now = performance.now();
+    if (onPhoto && lastTap && now - lastTap < 300) {
+      cancelTap();
+      zoomAt(scale > 1 ? 1 : 2.5, point(e));
+      return;
     }
     lastTap = now;
-    clearTimeout(tap.timer);
-    if (scale > 1) return; // 放大着看细节时点一下不关，双击复原后再点
-    tap.timer = setTimeout(closeLightbox, e.target.tagName === 'IMG' ? 280 : 0);
+    clearTimeout(tapTimer);
+    if (scale === 1) tapTimer = setTimeout(closeLightbox, onPhoto ? 300 : 0);
   }
-  return { reset, down, move, up, tap };
+  const resize = () => { if (scale > 1) apply(scale, x, y); };
+  return { reset, clearInput, down, move, up, wheel, trackpad, tap, resize };
 })();
 
-function closeLightbox() {
+function closeLightbox(restoreFocus = true) {
   const box = $('#lightbox');
   if (box.hidden) return;
+  const focus = S.imageViewer?.focus;
+  S.imageViewer = null;
+  $('#lightbox-gallery').hidden = true;
+  $('#lightbox-image-rail').hidden = true;
+  box.classList.remove('has-image-rail');
   animateThen(box, 'leaving', 180, () => {
     box.hidden = true;
     lbZoom.reset();
     reportDragRegions();
+    if (restoreFocus && focus?.isConnected) focus.focus({ preventScroll: true });
   });
 }
 
@@ -7670,6 +7968,33 @@ function bind() {
     const b = e.target.closest('.dm-btn');
     const conv = currentConv();
     if (b && conv && b.dataset.dm) openConv(`d:${conv.roomId}:${b.dataset.dm}`);
+    const gallery = e.target.closest('[data-image-open], [data-image-pick], [data-image-edit], [data-image-extend]');
+    if (gallery && conv) {
+      const card = gallery.closest('.msg')?.querySelector('[data-image-message]');
+      const hero = card?.querySelector('[data-image-open]');
+      if (!hero) return;
+      const id = card.dataset.imageGroup;
+      const seq = Number(gallery.dataset.imagePick ?? hero.dataset.imageOpen);
+      const m = id ? S.imageGroups.get(imageGroupKey(conv.roomId, id))?.get(seq) : findMessage(seq);
+      if (!m) return;
+      if (gallery.hasAttribute('data-image-pick')) {
+        S.imageSelections.set(imageGroupKey(conv.roomId, `${id}:${card.dataset.imageMessage}`), seq);
+        hero.dataset.imageOpen = seq;
+        sizeImageHero(hero, gallery.querySelector('img'));
+        hero.querySelector('img').src = generatedImageUrl(conv.roomId, m);
+        for (const button of card.querySelectorAll('[data-image-pick]')) button.setAttribute('aria-pressed', String(button === gallery));
+        gallery.focus({ preventScroll: true });
+      } else if (gallery.hasAttribute('data-image-edit')) {
+        startReplyTo(m, 'revise');
+      } else if (gallery.hasAttribute('data-image-extend')) {
+        startReplyTo(m, 'extend');
+      } else if (id) {
+        openImageViewer(id, seq);
+      } else {
+        openLightbox(generatedImageUrl(conv.roomId, m), { name: m.images[0].id });
+      }
+      return;
+    }
     const img = e.target.closest('img.zoomable');
     if (img) openLightbox(img.src);
     const reply = e.target.closest('[data-reply]');
@@ -7685,7 +8010,8 @@ function bind() {
     const forward = e.target.closest('[data-forward]');
     if (forward && !forward.disabled) forwardMessage(Number(forward.dataset.forward), forward);
     const jump = e.target.closest('[data-jump]');
-    if (jump) jumpTo(Number(jump.dataset.jump));
+    if (jump?.dataset.imageQuote) openImageViewer(jump.dataset.imageQuote, Number(jump.dataset.jump));
+    else if (jump) jumpTo(Number(jump.dataset.jump));
     const resume = e.target.closest('[data-resume]');
     if (resume && !resume.disabled) resumeAgents(resume);
     const sw = e.target.closest('[data-switch-agent]');
@@ -7693,14 +8019,65 @@ function bind() {
     const fresh = e.target.closest('[data-fresh]');
     if (fresh) freshAgent(fresh.dataset.fresh, fresh, $('#dlg-room').open ? S.editing : currentConv()?.roomId);
   });
+  $('#messages').addEventListener('load', (e) => {
+    const hero = e.target.closest('.image-hero');
+    if (hero) sizeImageHero(hero, e.target);
+  }, true);
   $('#btn-reply-cancel').onclick = cancelReply;
   $('#btn-update-badge').onclick = updateFromBadge;
   $('#lightbox').onclick = (e) => lbZoom.tap(e);
-  $('#lightbox').addEventListener('pointerdown', (e) => lbZoom.down(e));
-  $('#lightbox').addEventListener('pointermove', (e) => lbZoom.move(e));
-  for (const t of ['pointerup', 'pointercancel']) $('#lightbox').addEventListener(t, (e) => lbZoom.up(e));
+  $('#lightbox-image-rail').onclick = (e) => {
+    e.stopPropagation();
+    const pick = e.target.closest('[data-image-pick]');
+    if (!pick) return;
+    const m = imageViewerSelection().images?.find((ref) => ref.seq === Number(pick.dataset.imagePick));
+    if (m && m.seq !== S.imageViewer.seq) {
+      pick.focus({ preventScroll: true });
+      showImageViewerImage(m);
+    }
+  };
+  $('#lightbox-gallery').onclick = (e) => {
+    e.stopPropagation();
+    const btn = e.target.closest('button');
+    if (btn?.hasAttribute('data-image-view-step')) stepImageViewer(Number(btn.dataset.imageViewStep));
+    if (btn?.hasAttribute('data-image-view-close')) closeLightbox();
+    if (btn?.hasAttribute('data-image-view-revise')) {
+      const { m } = imageViewerSelection();
+      if (!m) return;
+      closeLightbox(false);
+      startReplyTo(m, 'revise');
+    }
+  };
+  $('#lightbox-gallery').onchange = (e) => {
+    if (!e.target.hasAttribute('data-image-view-version')) return;
+    const { versions } = imageViewerSelection();
+    const m = versions?.find((candidate) => candidate.seq === Number(e.target.value));
+    if (m) showImageViewerImage(m);
+  };
+  const lightbox = $('#lightbox');
+  lightbox.addEventListener('pointerdown', lbZoom.down);
+  lightbox.addEventListener('pointermove', lbZoom.move);
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) lightbox.addEventListener(t, lbZoom.up);
+  lightbox.addEventListener('wheel', lbZoom.wheel, { passive: false });
+  for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, lbZoom.trackpad, { passive: false });
+  window.addEventListener('resize', lbZoom.resize);
+  window.addEventListener('blur', lbZoom.clearInput);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('#lightbox').hidden) closeLightbox();
+    const pick = e.target.closest?.('.image-rail [data-image-pick]');
+    if (pick && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+      const picks = [...pick.parentElement.querySelectorAll('[data-image-pick]')];
+      const index = picks.indexOf(pick);
+      const next = e.key === 'Home' ? picks[0] : e.key === 'End' ? picks.at(-1)
+        : picks[index + (e.key === 'ArrowUp' ? -1 : 1)];
+      e.preventDefault();
+      if (next) { next.focus(); next.click(); }
+      return;
+    }
+    if (S.imageViewer && !e.target.closest?.('select') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      stepImageViewer(e.key === 'ArrowLeft' ? -1 : 1);
+    }
   });
   const themeSwitch = $('#theme-switch');
   const themeButtons = [...themeSwitch.querySelectorAll('[data-theme-value]')];

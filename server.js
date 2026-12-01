@@ -23,6 +23,7 @@ import { WeChatBridge } from './lib/wechat.js';
 import { attachmentName, attachmentPath, readAttachment, saveAttachment } from './lib/attachments.js';
 import { agentWorkspace, archiveGroupMessage, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
+import { imageGroupRecords } from './lib/image-groups.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -1507,20 +1508,23 @@ async function api(req, res, url, access = 'local') {
       const convOf = (m) => (m.dm ? `d:${m.dm}` : m.pm ? `d:${m.pmIn || m.pm}` : 'g');
       const all = store.getMessages(room.id).filter((m) => !m.lost && (!conv || convOf(m) === conv));
       if (!q.has('limit') && !q.has('before') && !q.has('around')) return send(res, 200, { messages: all });
+      const rows = all.filter((m) => !m.imageGroup || m.seq === m.imageGroup.updateSeq);
       const limit = Math.min(1000, Math.max(1, Math.round(Number(q.get('limit'))) || 150));
       const at = (seq) => {
-        const i = all.findIndex((m) => m.seq >= seq);
-        return i < 0 ? all.length : i;
+        const i = rows.findIndex((m) => m.seq >= seq);
+        return i < 0 ? rows.length : i;
       };
       let start;
       let end;
       if (q.has('around')) {
-        const i = at(Number(q.get('around')));
+        const seq = Number(q.get('around'));
+        const source = all.find((m) => m.seq === seq);
+        const i = at(source?.imageGroup?.updateSeq ?? seq);
         start = Math.max(0, i - Math.floor(limit / 2));
-        end = Math.min(all.length, start + limit);
+        end = Math.min(rows.length, start + limit);
         start = Math.max(0, end - limit);
       } else {
-        end = q.has('before') ? at(Number(q.get('before'))) : all.length;
+        end = q.has('before') ? at(Number(q.get('before'))) : rows.length;
         start = Math.max(0, end - limit);
       }
       const light = (m) => {
@@ -1528,7 +1532,8 @@ async function api(req, res, url, access = 'local') {
         const { steps, ...rest } = m;
         return { ...rest, stepCount: steps.length };
       };
-      return send(res, 200, { messages: all.slice(start, end).map(light), hasEarlier: start > 0, hasLater: end < all.length });
+      const page = rows.slice(start, end);
+      return send(res, 200, { messages: page.map(light), imageGroups: imageGroupRecords(all, page), hasEarlier: start > 0, hasLater: end < rows.length });
     }
     // 清空聊天记录（forget：连 AI 的记忆也清掉）
     if (sub === 'clear' && method === 'POST') {
@@ -1552,11 +1557,22 @@ async function api(req, res, url, access = 'local') {
       const dm = AGENTS[body.dm] && room.members.includes(body.dm) ? body.dm : null;
       // 回复：只能回复同一个会话里的消息（群里回群里的，私聊里回私聊的），存一段原话摘要
       let replyTo = null;
+      let replyTarget;
       if (body.replyTo !== undefined && body.replyTo !== null) {
         const target = store.getMessages(room.id)[Number(body.replyTo)];
         const sameConv = target && (target.pm ? !!dm && (target.pmIn || target.pm) === dm : (target.dm || null) === (room.members.length > 1 ? dm : null));
         if (!target || target.from === 'system' || !sameConv) return send(res, 400, { error: tr('要回复的消息找不到了') });
-        replyTo = { seq: target.seq, from: target.from, text: (target.text || target.files?.[0]?.name || (target.images?.length ? tr('[图片]') : '')).slice(0, 140) };
+        replyTarget = target;
+        const imageQuote = target.imageGroup && tr('第 {slot} 张 · V{version}', target.imageGroup);
+        replyTo = { seq: target.seq, from: target.from, text: (target.text || target.files?.[0]?.name || imageQuote || (target.images?.length ? tr('[图片]') : '')).slice(0, 140),
+          ...(target.imageGroup ? { imageGroupId: target.imageGroup.id } : {}) };
+      }
+      const imageAction = body.imageAction ?? null;
+      if (imageAction !== null && (!['revise', 'extend'].includes(imageAction) || room.joint || !replyTarget?.imageGroup
+        || replyTarget.pm || !room.members.includes(replyTarget.from) || AGENTS[replyTarget.from]?.engine !== 'codex' || (dm && dm !== replyTarget.from)
+        || (imageAction === 'revise' && (!UPLOAD_NAME_RE.test(replyTarget.images?.[0]?.id || '')
+          || !fs.existsSync(path.join(store.uploadsDir(room.id), replyTarget.images[0].id)))))) {
+        return send(res, 400, { error: tr('要操作的图片找不到了') });
       }
       // 编辑：老板改了自己之前的一条消息，作为新消息发出去，并注明改的是哪条（大家已经看过原来那条了，没法真的改掉）
       let editOf = null;
@@ -1568,7 +1584,7 @@ async function api(req, res, url, access = 'local') {
       }
       // 联合群（主持方）：界面传来的完整成员 key 换成本机的成员 id（自己这边的是简单 id，对方的就是完整 key）
       const mentions = room.joint && Array.isArray(body.mentions) ? body.mentions.map((k) => joint.localMember(room, k)).filter(Boolean) : null;
-      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, mentions, files);
+      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, mentions, files, '', imageAction);
       return send(res, 200, { ok: true });
     }
     if (sub === 'uploads' && !parts[3] && method === 'POST') return send(res, 201, await saveUpload(room, req));

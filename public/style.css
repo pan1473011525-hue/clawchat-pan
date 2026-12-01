@@ -620,11 +620,44 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .msg-images img {
   max-width: 240px; max-height: 240px; border-radius: 16px; cursor: zoom-in; display: block; background: var(--fill); object-fit: cover;
 }
+.msg.image-message > .msg-body { width: min(100%, 694px); }
+.image-bubble {
+  --image-gap: 10px; --image-rail-width: clamp(48px, 8vw, 76px);
+  display: flex; align-items: flex-start; gap: var(--image-gap); container-type: size;
+  block-size: clamp(176px, min(43vw, 56vh), 445px);
+}
+.image-hero {
+  --image-max-width: 100cqw; --image-ratio: 1;
+  flex: none; inline-size: min(var(--image-max-width), calc(100cqh * var(--image-ratio)));
+  block-size: min(100cqh, calc(var(--image-max-width) / var(--image-ratio)));
+  padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: transparent; cursor: zoom-in;
+  transition: inline-size 0.2s var(--ease), block-size 0.2s var(--ease);
+}
+.has-image-rail > .image-hero { --image-max-width: calc(100cqw - var(--image-rail-width) - var(--image-gap)); }
+/* 过渡时让整张照片贴住按钮右边缘，缩略图就能全程跟着照片。 */
+.image-hero img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: right top; }
+.image-bubble > .image-rail { flex: none; inline-size: var(--image-rail-width); max-block-size: 100%; }
+.image-rail {
+  display: flex; flex-direction: column; gap: 5px; min-height: 0; padding: 1px 2px;
+  overflow: hidden auto; overscroll-behavior-y: contain; scrollbar-width: thin; touch-action: pan-y;
+}
+.image-rail-pick {
+  flex: none; inline-size: 100%; min-block-size: 0; aspect-ratio: 1; padding: 3px; border: 0; border-radius: 9px;
+  background: transparent; cursor: pointer;
+}
+.image-rail-pick img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 6px; background: var(--fill); }
+.image-rail-pick:hover { background: var(--fill); }
+.image-rail-pick[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.image-rail-pick:focus-visible, .image-hero:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.image-rail-pick[aria-pressed="false"]:focus-visible { outline-style: dashed; }
+@media (max-width: 560px) {
+  .image-bubble { block-size: clamp(170px, 56vw, 270px); }
+}
 #lightbox {
   position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); display: grid; place-items: center; z-index: 20; cursor: zoom-out;
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
 }
-#lightbox img { max-width: 92vw; max-height: 92vh; border-radius: 10px; box-shadow: var(--shadow); }
+#lightbox > img { max-width: 92vw; max-height: 92vh; border-radius: 10px; box-shadow: var(--shadow); }
 
 /* 气泡里的 Markdown */
 .bubble p { margin: 0 0 0.68em; }
@@ -1274,6 +1307,7 @@ dialog.prefs {
 .msg-actions { display: flex; align-items: center; gap: 1px; height: 26px; margin-top: 2px; opacity: 0; transition: opacity 0.12s; }
 .msg.user .msg-actions { justify-content: flex-end; }
 .msg:hover .msg-actions, .msg-actions:focus-within { opacity: 1; }
+@media (pointer: coarse) { .msg.image-message .msg-actions { opacity: 1; } }
 .msg-actions .msg-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 6px; white-space: nowrap; }
 .act-btn {
   width: 26px; height: 26px; border: 0; padding: 0; border-radius: 7px; background: none; color: var(--muted);
@@ -1504,7 +1538,6 @@ dialog.closing::backdrop { animation: fadeOut 0.16s ease forwards; }
 #toast:not([hidden]) { animation: toastIn 0.26s var(--spring); }
 #toast.leaving { animation: toastOut 0.2s var(--ease) forwards; }
 #lightbox:not([hidden]) { animation: fadeIn 0.2s ease; }
-#lightbox:not([hidden]) img { animation: popIn 0.28s var(--spring); }
 #lightbox.leaving { animation: fadeOut 0.18s ease forwards; }
 #chat > #drop-overlay:not([hidden]) { animation: fadeIn 0.15s ease; }
 .welcome-card { animation: rise 0.4s var(--ease); }
@@ -2124,15 +2157,44 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   width: 76px; height: 76px; object-fit: cover; border-radius: 14px; cursor: zoom-in; display: block;
   background: var(--glass); box-shadow: var(--glass-edge), var(--glass-shadow);
 }
-/* 大图：手机上整页不能缩放，双指放大由脚本接管 */
-#lightbox { touch-action: none; overscroll-behavior: contain; }
-#lightbox img { transform-origin: center; transition: transform 0.2s var(--spring, ease); will-change: transform; }
-#lightbox.gesturing img { transition: none; }
+/* 大图放大后可拖动，缩略图与操作栏固定在上方。 */
+#lightbox { overflow: hidden; overscroll-behavior: contain; }
+#lightbox > img { touch-action: none; -webkit-user-select: none; user-select: none; }
+#lightbox.zoomed > img { cursor: grab; }
+#lightbox.dragging > img { cursor: grabbing; }
 #lightbox .lb-loading { position: absolute; color: rgba(255, 255, 255, 0.75); font-size: 14px; letter-spacing: 0.02em; }
 #lightbox .lb-save {
-  position: absolute; top: calc(env(safe-area-inset-top, 0px) + 14px); right: 14px;
+  position: absolute; z-index: 2; top: calc(env(safe-area-inset-top, 0px) + 14px); right: 14px;
   padding: 8px 16px; border-radius: 999px; font-size: 14px; color: #fff; text-decoration: none; cursor: pointer;
   background: rgba(255, 255, 255, 0.14); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35), inset 0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 4px 18px rgba(0, 0, 0, 0.3);
 }
 #lightbox .lb-save:active { transform: scale(0.96); }
+#lightbox.has-image-group > img { max-height: calc(100vh - 126px); max-height: calc(100dvh - 126px); }
+#lightbox.has-image-rail {
+  grid-template-columns: minmax(0, 1fr) clamp(48px, 9vw, 82px);
+  gap: clamp(6px, 2vw, 18px); padding: 60px clamp(7px, 3vw, 42px) 76px;
+}
+#lightbox.has-image-rail > img { grid-column: 1; grid-row: 1; max-width: 100%; }
+#lightbox-image-rail {
+  grid-column: 2; grid-row: 1; z-index: 1; align-self: center; width: 100%; max-height: min(66vh, 560px); max-height: min(66dvh, 560px);
+  border-radius: 10px; padding: 3px; background: var(--glass); box-shadow: var(--glass-edge); cursor: default;
+}
+#lightbox-gallery {
+  position: absolute; z-index: 2; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; justify-content: center; gap: 3px; max-width: calc(100% - 20px);
+  padding: 4px; border-radius: 12px; background: var(--glass-strong); color: var(--text); cursor: default;
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-edge);
+}
+#lightbox-gallery button, #lightbox-gallery select {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 30px; min-height: 34px;
+  border: 0; border-radius: 7px; padding: 0 6px; background: transparent; font: inherit; color: inherit; white-space: nowrap; cursor: pointer;
+}
+#lightbox-gallery button:hover:not(:disabled), #lightbox-gallery select:hover { background: var(--glass); }
+#lightbox-gallery button:disabled { opacity: 0.35; cursor: default; }
+#lightbox-gallery :is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.image-view-position, .image-view-version, #lightbox-gallery button, #lightbox-gallery select { font-size: 12px; }
+.image-view-position, .image-view-version { padding: 0 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) {
+  #lightbox-gallery button, #lightbox-gallery select { min-height: 42px; }
+}
