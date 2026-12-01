@@ -2936,6 +2936,12 @@ function imageGroupHtml(conv, m) {
   return `<div${group} data-image-message="${m.seq}">${imageGroupContent(conv.roomId, m)}</div>`;
 }
 
+function sizeImageHero(hero, image) {
+  if (image.naturalWidth && image.naturalHeight) {
+    hero.style.setProperty('--image-ratio', image.naturalWidth / image.naturalHeight);
+  }
+}
+
 function refreshImageGroups(conv, id) {
   for (const card of document.querySelectorAll('#messages [data-image-group]')) {
     if (card.dataset.imageGroup !== id) continue;
@@ -7407,66 +7413,140 @@ function stepImageViewer(offset) {
   if (next) showImageViewerImage(next);
 }
 
-// 大图双指放大、放大后单指拖动、双击放大或复原（手机上整页不能缩放，只能在这里自己做）
+// 按手势中心缩放大图，拖动只在已放大的范围内平移。
 const lbZoom = (() => {
-  const pts = new Map();
-  let scale = 1, x = 0, y = 0, start = null, moved = false, lastTap = 0;
-  const img = () => $('#lightbox img');
-  const apply = () => { img().style.transform = scale === 1 ? '' : `translate(${x}px, ${y}px) scale(${scale})`; };
-  const reset = () => { scale = 1; x = 0; y = 0; pts.clear(); start = null; apply(); };
-  const dist = ([a, b]) => Math.hypot(a.x - b.x, a.y - b.y);
-  const mid = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const points = new Map();
+  const box = () => $('#lightbox');
+  const img = () => box().firstElementChild;
+  const usable = () => !box().hidden && !img().hidden && img().naturalWidth > 0;
+  const onControl = (e) => e.target.closest?.('.lb-save, #lightbox-gallery, #lightbox-image-rail');
+  const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+  const point = (e) => ({ x: e.clientX, y: e.clientY });
+  let scale = 1, x = 0, y = 0, drag = null, gesture = null, moved = false, lastTap = 0, tapTimer;
+
+  function apply(next, offsetX, offsetY) {
+    scale = next;
+    const maxX = img().offsetWidth * (scale - 1) / 2;
+    const maxY = img().offsetHeight * (scale - 1) / 2;
+    x = clamp(offsetX, -maxX, maxX);
+    y = clamp(offsetY, -maxY, maxY);
+    img().style.transform = scale === 1 ? '' : `translate(${x}px, ${y}px) scale(${scale})`;
+    box().classList.toggle('zoomed', scale > 1);
+  }
+
+  function zoomAt(next, origin, at = origin, base = { scale, x, y }) {
+    const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = img();
+    const cx = offsetLeft + offsetWidth / 2;
+    const cy = offsetTop + offsetHeight / 2;
+    const zoom = clamp(next, 1, 6);
+    const factor = zoom / base.scale;
+    apply(zoom, at.x - cx - (origin.x - cx - base.x) * factor, at.y - cy - (origin.y - cy - base.y) * factor);
+  }
+
+  function onImage(e) {
+    const { left, top, right, bottom } = img().getBoundingClientRect();
+    return {
+      x: clamp(e.clientX ?? (left + right) / 2, left, right),
+      y: clamp(e.clientY ?? (top + bottom) / 2, top, bottom),
+    };
+  }
+
+  function cancelTap() {
+    lastTap = 0;
+    clearTimeout(tapTimer);
+  }
+
+  function clearInput() {
+    points.clear();
+    drag = gesture = null;
+    moved = false;
+    cancelTap();
+    box().classList.remove('dragging');
+  }
+
+  function reset() {
+    clearInput();
+    apply(1, 0, 0);
+  }
+
+  function pointerCenter() {
+    const [a, b] = points.values();
+    return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) }
+      : { ...a, distance: 0 };
+  }
+
   function down(e) {
-    if (e.target.closest('.lb-save, #lightbox-gallery, #lightbox-image-rail')) return;
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.size === 1) moved = false;
-    const list = [...pts.values()];
-    start = { scale, x, y, d: list.length > 1 ? dist(list) : 0, m: list.length > 1 ? mid(list) : list[0] };
-    $('#lightbox').classList.add('gesturing');
+    if (e.button !== 0 || onControl(e) || !usable() || points.size >= 2) return;
+    if (!points.size) moved = false;
+    points.set(e.pointerId, point(e));
+    drag = { scale, x, y, center: pointerCenter() };
+    if (points.size === 2) { moved = true; cancelTap(); }
+    if (e.isTrusted) e.target.setPointerCapture(e.pointerId);
   }
+
   function move(e) {
-    if (!pts.has(e.pointerId)) return;
-    const p = pts.get(e.pointerId);
-    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) moved = true;
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const list = [...pts.values()];
-    if (list.length > 1 && start.d) {
-      const m = mid(list);
-      scale = Math.min(6, Math.max(1, start.scale * (dist(list) / start.d)));
-      x = start.x + (m.x - start.m.x);
-      y = start.y + (m.y - start.m.y);
-    } else if (scale > 1) {
-      x = start.x + (e.clientX - start.m.x);
-      y = start.y + (e.clientY - start.m.y);
+    if (!points.has(e.pointerId)) return;
+    points.set(e.pointerId, point(e));
+    const center = pointerCenter();
+    const dx = center.x - drag.center.x;
+    const dy = center.y - drag.center.y;
+    if (Math.hypot(dx, dy) > 5 && !moved) { moved = true; cancelTap(); }
+    if (points.size === 2) {
+      zoomAt(drag.scale * center.distance / Math.max(1, drag.center.distance), drag.center, center, drag);
+    } else if (scale > 1 && moved) {
+      box().classList.add('dragging');
+      apply(scale, drag.x + dx, drag.y + dy);
     }
-    apply();
   }
+
   function up(e) {
-    if (!pts.delete(e.pointerId)) return;
-    const list = [...pts.values()];
-    if (list.length) start = { scale, x, y, d: list.length > 1 ? dist(list) : 0, m: list.length > 1 ? mid(list) : list[0] };
-    else {
-      $('#lightbox').classList.remove('gesturing');
-      if (scale < 1.05) { scale = 1; x = 0; y = 0; apply(); }
+    if (!points.delete(e.pointerId)) return;
+    drag = points.size ? { scale, x, y, center: pointerCenter() } : null;
+    if (!drag) box().classList.remove('dragging');
+  }
+
+  // Chromium 的触控板捏合也会走带 Ctrl 的滚轮事件。
+  function wheel(e) {
+    if (!e.metaKey && !e.ctrlKey) return;
+    e.preventDefault();
+    if (!usable() || gesture || points.size || onControl(e) || !e.deltaY) return;
+    cancelTap();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box().clientHeight : 1;
+    const delta = clamp(e.deltaY * unit, -240, 240);
+    zoomAt(scale * Math.exp(-delta / 240), onImage(e));
+  }
+
+  // Mac WebKit 把触控板捏合送成原生手势。触屏已有两根指针时继续走指针逻辑。
+  function trackpad(e) {
+    if (box().hidden) return;
+    e.preventDefault();
+    if (e.type === 'gestureend') { gesture = null; return; }
+    if (e.type === 'gesturestart') {
+      if (!usable() || points.size || onControl(e)) return;
+      cancelTap();
+      gesture = { scale, x, y, origin: onImage(e) };
+    } else if (gesture && Number.isFinite(e.scale) && e.scale > 0) {
+      zoomAt(gesture.scale * e.scale, gesture.origin, gesture.origin, gesture);
     }
   }
+
   // 点一下：没在拖、没放大就关掉；双击：放大 / 复原
   function tap(e) {
-    if (e.target.closest('.lb-save, #lightbox-gallery, #lightbox-image-rail')) return;
+    if (onControl(e)) return;
     if (moved) return void (moved = false);
-    const now = Date.now();
-    if (now - lastTap < 300 && e.target.tagName === 'IMG') {
-      lastTap = 0;
-      clearTimeout(tap.timer);
-      if (scale > 1) { scale = 1; x = 0; y = 0; } else scale = 2.5;
-      return apply();
+    const onPhoto = e.target === img();
+    const now = performance.now();
+    if (onPhoto && lastTap && now - lastTap < 300) {
+      cancelTap();
+      zoomAt(scale > 1 ? 1 : 2.5, point(e));
+      return;
     }
     lastTap = now;
-    clearTimeout(tap.timer);
-    if (scale > 1) return; // 放大着看细节时点一下不关，双击复原后再点
-    tap.timer = setTimeout(closeLightbox, e.target.tagName === 'IMG' ? 280 : 0);
+    clearTimeout(tapTimer);
+    if (scale === 1) tapTimer = setTimeout(closeLightbox, onPhoto ? 300 : 0);
   }
-  return { reset, down, move, up, tap };
+  const resize = () => { if (scale > 1) apply(scale, x, y); };
+  return { reset, clearInput, down, move, up, wheel, trackpad, tap, resize };
 })();
 
 function closeLightbox(restoreFocus = true) {
@@ -7900,6 +7980,7 @@ function bind() {
       if (gallery.hasAttribute('data-image-pick')) {
         S.imageSelections.set(imageGroupKey(conv.roomId, `${id}:${card.dataset.imageMessage}`), seq);
         hero.dataset.imageOpen = seq;
+        sizeImageHero(hero, gallery.querySelector('img'));
         hero.querySelector('img').src = generatedImageUrl(conv.roomId, m);
         for (const button of card.querySelectorAll('[data-image-pick]')) button.setAttribute('aria-pressed', String(button === gallery));
         gallery.focus({ preventScroll: true });
@@ -7938,6 +8019,10 @@ function bind() {
     const fresh = e.target.closest('[data-fresh]');
     if (fresh) freshAgent(fresh.dataset.fresh, fresh, $('#dlg-room').open ? S.editing : currentConv()?.roomId);
   });
+  $('#messages').addEventListener('load', (e) => {
+    const hero = e.target.closest('.image-hero');
+    if (hero) sizeImageHero(hero, e.target);
+  }, true);
   $('#btn-reply-cancel').onclick = cancelReply;
   $('#btn-update-badge').onclick = updateFromBadge;
   $('#lightbox').onclick = (e) => lbZoom.tap(e);
@@ -7969,9 +8054,14 @@ function bind() {
     const m = versions?.find((candidate) => candidate.seq === Number(e.target.value));
     if (m) showImageViewerImage(m);
   };
-  $('#lightbox').addEventListener('pointerdown', (e) => lbZoom.down(e));
-  $('#lightbox').addEventListener('pointermove', (e) => lbZoom.move(e));
-  for (const t of ['pointerup', 'pointercancel']) $('#lightbox').addEventListener(t, (e) => lbZoom.up(e));
+  const lightbox = $('#lightbox');
+  lightbox.addEventListener('pointerdown', lbZoom.down);
+  lightbox.addEventListener('pointermove', lbZoom.move);
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) lightbox.addEventListener(t, lbZoom.up);
+  lightbox.addEventListener('wheel', lbZoom.wheel, { passive: false });
+  for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, lbZoom.trackpad, { passive: false });
+  window.addEventListener('resize', lbZoom.resize);
+  window.addEventListener('blur', lbZoom.clearInput);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('#lightbox').hidden) closeLightbox();
     const pick = e.target.closest?.('.image-rail [data-image-pick]');
