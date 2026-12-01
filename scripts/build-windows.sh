@@ -31,7 +31,7 @@ trap 'rm -rf "$WORK"' EXIT
 PAYLOAD="$WORK/app"
 
 echo "→ 编译 Windows x64 启动器"
-mkdir -p "$PAYLOAD/runtime/node_modules" "$PAYLOAD/windows"
+mkdir -p "$PAYLOAD/runtime/node_modules" "$PAYLOAD/windows" "$PAYLOAD/scripts"
 (
   cd "$ROOT/windows"
   "$WINDOWS_WINDRES" -i launcher.rc -O coff -o "$WORK/launcher-icon.o"
@@ -49,6 +49,7 @@ cp "$NODE_DIST/node.exe" "$NODE_DIST/LICENSE" "$NODE_DIST/npm.cmd" "$NODE_DIST/n
 cp -R "$NODE_DIST/node_modules/npm" "$PAYLOAD/runtime/node_modules/"
 cp "$ROOT/server.js" "$ROOT/package.json" "$PAYLOAD/"
 cp "$ROOT/windows/launch.js" "$ROOT/windows/restart.js" "$PAYLOAD/windows/"
+cp "$ROOT/scripts/finish-release.mjs" "$PAYLOAD/scripts/"
 for directory in lib integrations public; do
   rsync -r --exclude=.DS_Store --exclude='/fonts/anthropic-*.woff2' \
     --exclude='/icons/' --exclude='/app-icon.png' "$ROOT/$directory/" "$PAYLOAD/$directory/"

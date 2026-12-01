@@ -1185,6 +1185,7 @@ dialog.prefs {
 .update-status .ok-text { color: var(--green); font-weight: 500; }
 .update-status .ok-text::before { content: "✓ "; }
 .update-status .new-text { color: var(--accent); font-weight: 500; }
+.release-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 .update-changes { margin: 0; padding: 2px 0; list-style: none; display: grid; max-height: 320px; overflow-y: auto; }
 .update-changes li { display: grid; gap: 3px; padding: 9px 0; min-width: 0; }
 .update-changes li + li { border-top: 0.5px solid var(--line); }

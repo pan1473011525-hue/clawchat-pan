@@ -11,6 +11,7 @@ import { Hub, dmRoom, EFFORT_ORDER } from './lib/hub.js';
 import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, setMemberName, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
 import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/providers.js';
 import { appInfo, bundledBuild, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
+import { discardInstaller, launchInstaller, prepareInstaller } from './lib/install-release.js';
 import { tr, setLang, getLang, dictScript } from './lib/i18n.js';
 import { requestAccess, remoteInfo, setRemote, initRemote, repairRemote, publicHost, decodeLogin } from './lib/remote.js';
 import { squareIcon } from './lib/icon-fix.js';
@@ -1133,11 +1134,19 @@ async function api(req, res, url, access = 'local') {
     // when：'idle' 等大家这一轮都干完再重启；不传就马上重启（正在干的活重启后自动接着做）
     // 等大家干完再更新的：先不拉新代码（免得页面先换成新的、服务还是旧的），干完了再拉、再重启
     if (method === 'POST' && parts[1] === 'update') {
-      if (bundledBuild) return send(res, 200, await pullUpdate());
-      const { when } = await readBody(req);
+      const { when, version } = await readBody(req);
+      if (bundledBuild) {
+        if (access !== 'local') return send(res, 403, { error: 'forbidden' });
+        return send(res, 200, await installReleaseUpdate(when, version));
+      }
       if (when === 'idle' && !allIdle()) return send(res, 200, { ok: true, waiting: waitForIdle('update') });
       const result = await pullUpdate();
-      if (result.ok && result.updated) restartNow();
+      if (result.ok && result.updated) {
+        if (when === 'idle' && !allIdle()) {
+          return send(res, 200, { ...result, waiting: waitForIdle('restart'), waitKind: 'restart' });
+        }
+        restartNow();
+      }
       return send(res, 200, result);
     }
     if (method === 'POST' && parts[1] === 'restart') {
@@ -1147,7 +1156,8 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, { ok: true });
     }
     if (method === 'POST' && parts[1] === 'restart-cancel') {
-      pendingRestart = false;
+      if (pendingInstaller && access !== 'local') return send(res, 403, { error: 'forbidden' });
+      clearPendingRestart();
       hub.emit('event', { type: 'restart-pending', waiting: false });
       return send(res, 200, { ok: true });
     }
@@ -1791,6 +1801,9 @@ const server = http.createServer(async (req, res) => {
     // 只接受本机地址访问，防止别的网页借浏览器调用这个服务；打开了手机访问的话，老板自己 Tailscale 账号的设备也能进来
     const access = requestAccess(req, PORT);
     if (!access) return send(res, 403, { error: 'forbidden' });
+    if (releaseHandoff && req.method !== 'GET' && req.method !== 'HEAD') {
+      return send(res, 409, { error: tr('ClawChat 正在安装更新，请稍候') });
+    }
     // 联合群：对方的 ClawChat 只能走 /joint/v1/；别的一律不给（老板本人的手机、本机照旧）
     if (url.pathname.startsWith('/joint/v1/')) {
       const login = joint.peerLogin(req, access, decodeLogin);
@@ -1952,10 +1965,56 @@ async function refreshEngines(force = false) {
 // （空下来后再等两秒：一位干完、下一位被叫醒之间有一小段空当）
 let pendingRestart = false;
 let pendingTimer = null;
+let pendingInstaller = null;
+let installingRelease = false;
+let releaseHandoff = false;
 const allIdle = () => !hub.runs.size && !hub.sideRuns.size;
 
-function restartNow() {
+function clearPendingRestart() {
+  clearTimeout(pendingTimer);
   pendingRestart = false;
+  discardInstaller(pendingInstaller);
+  pendingInstaller = null;
+}
+
+async function installReleaseUpdate(when, version) {
+  if (installingRelease || hub.restarting) return { ok: false, error: tr('ClawChat 正在安装更新，请稍候') };
+  installingRelease = true;
+  let plan;
+  try {
+    if (pendingInstaller && (!version || pendingInstaller.version === version)) {
+      plan = pendingInstaller;
+      pendingInstaller = null;
+    } else {
+      const update = await checkUpdate();
+      if (!update.ok) return update;
+      if (!update.release || update.release.version !== version) {
+        return { ok: false, error: tr('请重新检查更新并确认要安装的版本') };
+      }
+      plan = await prepareInstaller(update.release, { dataDir: DATA_DIR, port: PORT });
+    }
+    clearPendingRestart();
+    if (when === 'idle' && !allIdle()) {
+      pendingInstaller = plan;
+      return { ok: true, waiting: waitForIdle('update') };
+    }
+    releaseHandoff = true;
+    await launchInstaller(plan);
+    hub.restarting = true;
+    hub.emit('event', { type: 'restarting' });
+    setTimeout(() => shutdown(IS_WIN ? 0 : 76), 300);
+    return { ok: true, updated: true };
+  } catch (err) {
+    releaseHandoff = false;
+    discardInstaller(plan);
+    return { ok: false, error: err.message };
+  } finally {
+    installingRelease = false;
+  }
+}
+
+function restartNow() {
+  clearPendingRestart();
   hub.restarting = true;
   hub.emit('event', { type: 'restarting' });
   scheduleRestart(shutdown);
@@ -1970,11 +2029,21 @@ function waitForIdle(kind) {
 async function restartWhenIdle() {
   const kind = pendingRestart;
   if (!kind || !allIdle()) return;
+  if (kind === 'update' && pendingInstaller) {
+    if (installingRelease) return;
+    const result = await installReleaseUpdate('idle', pendingInstaller.version);
+    if (!result.ok) hub.emit('event', { type: 'restart-pending', waiting: false, error: result.error });
+    return;
+  }
   if (kind === 'update') {
     pendingRestart = false;
     const result = await pullUpdate().catch((err) => ({ ok: false, error: err.message }));
     if (!result.ok || !result.updated) {
       hub.emit('event', { type: 'restart-pending', waiting: false, error: result.ok ? tr('已经是最新版了') : result.error || tr('更新失败') });
+      return;
+    }
+    if (!allIdle()) {
+      waitForIdle('restart');
       return;
     }
   }
@@ -2001,6 +2070,7 @@ hub.on('event', (ev) => {
 });
 
 function shutdown(exitCode) {
+  clearPendingRestart();
   wechat.close();
   joint.close();
   hub.shutdown();

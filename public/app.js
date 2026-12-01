@@ -6029,15 +6029,16 @@ function busyText(busy) {
 }
 
 // restartOnly：新版本已经下载好，只差重启；否则先拉新代码再重启
-async function startRestart(restartOnly, when) {
+async function startRestart(restartOnly, when, version) {
   if (restartOnly) {
     const r = await api('POST', '/api/app/restart', { when });
     if (r.waiting) return setRestartPending('restart');
   } else {
-    if (when !== 'idle') toast(tr('正在从 GitHub 拉取最新代码…'), 20000);
-    const r = await api('POST', '/api/app/update', { when });
+    if (version) $('#update-status').textContent = tr('正在下载并校验安装包…');
+    else if (when !== 'idle') toast(tr('正在从 GitHub 拉取最新代码…'), 20000);
+    const r = await api('POST', '/api/app/update', { when, version });
     if (!r.ok) throw new Error(r.error);
-    if (r.waiting) return setRestartPending('update');
+    if (r.waiting) return setRestartPending(r.waitKind || 'update');
     if (!r.updated) return toast(tr('已经是最新版'));
   }
   showRestarting();
@@ -6047,6 +6048,7 @@ async function updateFromBadge() {
   if (S.restartPending) return askCancelPending();
   const res = S.update;
   if (!res) return;
+  if (res.release) return openSettings('update');
   if (res.dirty) return toast(tr('本地有没提交的改动，先处理掉才能升级'), 5000);
   const restartOnly = !res.behind && res.needsRestart;
   const busy = busyNames();
@@ -6133,21 +6135,28 @@ function changeItemHtml(c) {
 }
 
 // 检查更新：show=true 时把结果显示在设置页里；启动时也会悄悄查一次，有新版就在「设置」上亮个小点
+let lastInstallFailure = 0;
 async function checkForUpdate(show = false) {
   const status = $('#update-status');
   const list = $('#update-changes');
   const box = $('#update-changes-box');
   const btn = $('#btn-do-update');
+  const download = $('#release-download');
   if (show) {
     status.textContent = tr('正在检查…');
     box.hidden = true;
     btn.hidden = true;
+    download.hidden = true;
   }
   let res;
   try {
     res = await api('POST', '/api/app/check-update');
   } catch (err) {
     res = { ok: false, error: err.message };
+  }
+  if (res.failedAt > lastInstallFailure) {
+    lastInstallFailure = res.failedAt;
+    toast(tr('安装更新失败。可以在软件更新中重试，详情见数据目录中的 update.log。'), 6500);
   }
   setUpdateDot(res.ok && (res.behind > 0 || res.needsRestart), res);
   if (!show) return;
@@ -6162,6 +6171,23 @@ async function checkForUpdate(show = false) {
     btn.disabled = false;
     btn.textContent = tr('立即重启');
     btn.dataset.mode = 'restart';
+    return;
+  }
+  if (res.release) {
+    const { version, name, notes, url } = res.release;
+    status.textContent = tr('有新版本 {version} 可以升级', { version }) + ' · ' + name;
+    const note = document.createElement('li');
+    note.className = 'release-notes';
+    note.textContent = notes;
+    list.replaceChildren(note);
+    box.hidden = !notes;
+    download.href = url;
+    download.hidden = false;
+    btn.textContent = tr('安装更新');
+    btn.dataset.mode = 'release';
+    btn.hidden = !isLocalHost();
+    btn.disabled = installingRelease;
+    if (S.restartPending) setRestartPending(S.restartPending, '', true);
     return;
   }
   btn.textContent = tr('立即升级');
@@ -6179,9 +6205,34 @@ async function checkForUpdate(show = false) {
   if (res.dirty) status.insertAdjacentHTML('beforeend', `<br><span class="error">${tr('本地有没提交的改动，先处理掉才能升级。')}</span>`);
 }
 
+let installingRelease = false;
+async function confirmReleaseUpdate(release, btn, busy) {
+  if (installingRelease || btn.disabled) return;
+  if (S.restartPending) return askCancelPending();
+  const message = tr('将下载并校验 {name}，然后安装和重启。聊天记录、会话和配置会保留。', { name: release.name });
+  const ok = await askConfirm({
+    title: tr('安装 ClawChat {version}', { version: release.version }),
+    text: busy.length ? message + '\n\n' + busyText(busy) : message,
+    ok: busy.length ? tr('等干完再重启') : tr('安装并重启'),
+    alt: busy.length ? tr('现在安装并重启') : '',
+  });
+  if (!ok) return;
+  installingRelease = true;
+  btn.disabled = true;
+  try {
+    await startRestart(false, ok === 'alt' ? 'now' : 'idle', release.version);
+  } catch (err) {
+    $('#update-status').textContent = err.message;
+  } finally {
+    installingRelease = false;
+    btn.disabled = false;
+  }
+}
+
 async function doUpdate() {
   const btn = $('#btn-do-update');
   const busy = busyNames();
+  if (btn.dataset.mode === 'release' && S.update?.release) return confirmReleaseUpdate(S.update.release, btn, busy);
   let when = 'now';
   if (busy.length) {
     const ok = await askConfirm({ title: tr('{names} 正在干活', { names: busy.join(LIST_SEP) }), text: busyText(busy), ok: tr('等干完再重启'), alt: tr('现在重启') });
@@ -6229,7 +6280,7 @@ async function doUpdate() {
 
 // 升级后服务会重启：在应用里会自动重开窗口；在浏览器里等服务回来就刷新
 function showRestarting() {
-  $('#update-status').textContent = tr('升级好了，正在重启，稍等十几秒…');
+  $('#update-status').textContent = tr('ClawChat 正在重启升级…');
   toast(tr('ClawChat 正在重启升级…'), 20000);
   if (hasNative()) return;
   const wait = setInterval(async () => {

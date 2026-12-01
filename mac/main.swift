@@ -286,13 +286,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         env["CLAWCHAT_APP"] = "1" // 告诉服务它在应用里运行：在线升级后由脚本重新打包并重开应用
         if let bundledBuild {
             env["CLAWCHAT_BUNDLED_BUILD"] = bundledBuild
+            env["CLAWCHAT_MAC_BUNDLE"] = Bundle.main.bundleURL.path
+            env["CLAWCHAT_MAC_PID"] = String(ProcessInfo.processInfo.processIdentifier)
             env["PATH"] = node.deletingLastPathComponent().path + ":" + (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
             p.terminationHandler = { [weak self] child in
-                guard child.terminationReason == .exit && child.terminationStatus == 75 else { return }
+                guard child.terminationReason == .exit, [75, 76].contains(child.terminationStatus) else { return }
                 DispatchQueue.main.async {
                     guard let self, !self.quitting, self.server === child else { return }
                     self.server = nil
-                    self.connectServer()
+                    if child.terminationStatus == 76 { NSApp.terminate(nil) }
+                    else { self.connectServer() }
                 }
             }
         }

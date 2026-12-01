@@ -69,7 +69,7 @@ if [[ -n "${CLAWCHAT_LOCAL_ICON_DIR:-}" ]]; then
   mkdir -p "$BACKEND/public/icons"
   /usr/bin/rsync -r --include='*.png' --exclude='*' "$CLAWCHAT_LOCAL_ICON_DIR/" "$BACKEND/public/icons/"
 fi
-cp -X "$ROOT/scripts/build-apk.sh" "$ROOT/scripts/connect-harness-desktop.mjs" "$BACKEND/scripts/"
+cp -X "$ROOT/scripts/build-apk.sh" "$ROOT/scripts/connect-harness-desktop.mjs" "$ROOT/scripts/finish-release.mjs" "$BACKEND/scripts/"
 cp -X "$WORK/ClawChat.iconset/icon_256x256.png" "$BACKEND/public/app-icon.png"
 VERSION="$("$BIN/node" -p 'require(process.argv[1]).version' "$BACKEND/package.json")"
 BUILD_ID="$(uuidgen)"
@@ -105,7 +105,7 @@ ClawChat 覆盖安装
 
 验证 Codex 和 DeepSeek Harness 的桌面工作区时，在「设置 → 程序与模型」中选择「连接桌面工作区…」。
 接入微信时，在「设置 → 通用 → 微信」选择聊天，再用手机微信扫码确认。
-本包适用于 Apple 芯片 Mac，系统需要 macOS 13.5 或更新版本。此后通过新 DMG 更新。
+本包适用于 Apple 芯片 Mac，系统需要 macOS 13.5 或更新版本。此后可在「设置 → 软件更新」检查和安装正式版本。
 INSTRUCTIONS
 
 echo "→ 使用现有 ClawChat 证书签名"

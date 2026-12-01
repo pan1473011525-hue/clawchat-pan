@@ -1,11 +1,11 @@
 # ClawChat Pan
 
-ClawChat Pan 0.7.95 由 Pan 在 Lenka0605 的 ClawChat 0.7.95 上开发，保留上游作者和提交历史。界面的棱镜配色和动效参考了 RMvdesi 的 Obsidian Prism。 [ClawChat 上游](https://github.com/Lenka0605/ClawChat/tree/655048da78da78abc032325cbc83cb61f5da9a70) · [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)
+ClawChat Pan 由 Pan 在 Lenka0605 的 ClawChat 0.7.95 上开发，保留上游作者和提交历史。界面的棱镜配色和动效参考了 RMvdesi 的 Obsidian Prism。 [ClawChat 上游](https://github.com/Lenka0605/ClawChat/tree/655048da78da78abc032325cbc83cb61f5da9a70) · [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)
 
 本地 AI 群聊：你、Claude（Claude Code）、ChatGPT（Codex）、DeepSeek、GLM（智谱）、Gemini（Google）、Grok（xAI）、Cursor（Anysphere），还有你自己接进来的 API（任何 OpenAI 兼容平台），在一个群里一起在你的项目文件夹里干活。
 
 - ClawChat 服务、项目资料和聊天记录保存在本机。模型请求发往选定的提供方，微信消息通过用户绑定的 iLink 连接收发。
-- 提供 Apple 芯片 Mac 的 0.7.95 安装包和适用于 Windows 的源码安装脚本。本次实机验收使用 Apple 芯片 Mac。
+- 正式安装包支持 Apple 芯片 Mac 和 Windows x64。两个平台使用同一版本号，从同一个 GitHub Releases 渠道检查更新。 [ClawChat Pan Releases](https://github.com/pan1473011525-hue/clawchat-pan/releases)
 - 源码运行需要 Node.js 22+ 和所选 Agent 的命令行程序。DeepSeek、GLM 和自定义 API 共用 Claude Code，DeepSeek Harness 则通过本机 `dsh` 接入。可以在「设置 → 程序与模型」检查程序版本和登录状态。
 
 ## Pan 0.7.95 的新增与调整
@@ -36,24 +36,13 @@ Sarasa 字体附带 SIL Open Font License。源码版也可在本机打包时提
 
 ![外观主题和聊天动效设置](docs/screenshots/appearance.png)
 
-## 在 Windows 上安装（给同事看的）
+## 在 Windows 上安装
 
-1. 在 GitHub 页面点绿色的 **Code → Download ZIP**，下载后解压。
-2. 把解压出来的 `ClawChat` 文件夹放到一个**以后不会挪动**的地方，比如 `D:\ClawChat`。
-3. 双击文件夹里的 **`Install-Windows.cmd`**。如果弹出「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。
-4. 安装程序会一步步问你，按回车就是默认选项。它会：
-   - 装好 Node.js 和 Git（用 Windows 自带的 winget，中途可能弹出管理员授权，点「是」）；
-   - 装好 Claude Code（Claude、DeepSeek、GLM 都靠它干活；只用 DeepSeek 或 GLM 的话不用登录 Claude 账号）；
-   - 问你要不要装 Codex（群里的 ChatGPT，要有 ChatGPT 账号，不用的话直接回车跳过）；
-   - 问你要不要装 Antigravity CLI（用 Google 个人订阅），或 Gemini CLI（用独立计费的 API Key）；
-   - 接上 GitHub，以后可以一键在线升级；
-   - 在桌面和开始菜单放一个 **ClawChat** 图标，然后打开它。
-5. 用 DeepSeek / GLM：去 [platform.deepseek.com](https://platform.deepseek.com/api_keys)（DeepSeek，要先充值一点余额）或 [bigmodel.cn](https://bigmodel.cn/)（GLM）创建一个 API Key，然后在 ClawChat 左下角点「设置 → 程序与模型」，填进对应那一栏，点保存。Gemini 的用法见下面的「Gemini（Google）」。
-6. 新建聊天，勾上想要的成员，就可以开始了。
+1. 下载与正式版本对应的 ClawChat Pan Windows x64 安装程序。需要 Intel 或 AMD 的 64 位 Windows 10 或 Windows 11。 [下载 Windows 安装包](https://github.com/pan1473011525-hue/clawchat-pan/releases/latest)
+2. 双击安装程序。安装包已内置 Node.js，安装到当前用户的本地应用目录，并在桌面和开始菜单创建 ClawChat 快捷方式。
+3. 打开「设置 → 程序与模型」安装所需的 Agent 并登录。DeepSeek 和 GLM 共用 Claude Code，并在 ClawChat 中填写各自的 API Key。
 
-以后双击桌面上的 **ClawChat** 就能打开。关掉窗口它会在后台接着干活；要彻底退出，在「设置 → 通用」里点「退出 ClawChat」。有新版本时「设置」上会亮一个小红点，到「软件更新」里点「立即升级」就行。
-
-> 仓库是私有的话，同事的 GitHub 账号要先被加进仓库（Settings → Collaborators），才能下载和在线升级。
+关掉窗口后，任务可以在后台继续。需要退出时，在「设置 → 通用」点「退出 ClawChat」。可以在 Windows 的「已安装的应用」中卸载 ClawChat。聊天和设置保存在用户目录的 `.clawchat` 下，覆盖安装和卸载均保留它们。
 
 Windows 上和 Mac 的几处不同：
 
@@ -63,11 +52,16 @@ Windows 上和 Mac 的几处不同：
 
 ## 打开（Mac）
 
-在 Apple 芯片 Mac 上打开 0.7.95 DMG，将 ClawChat 拖到「应用程序」。覆盖安装继续使用 `~/.clawchat` 中的聊天和配置。独立 DMG 通过下一版 DMG 更新。
+在 Apple 芯片 Mac 上打开 DMG，将 ClawChat 拖到「应用程序」。0.7.95 DMG 用户请先退出 ClawChat，再用 0.7.96 DMG 手动覆盖一次。覆盖安装沿用 `~/.clawchat` 中的聊天、会话和配置。 [下载 Mac 安装包](https://github.com/pan1473011525-hue/clawchat-pan/releases/latest)
 
 双击「应用程序」里的 **ClawChat**。关掉窗口不会退出，大家可以在后台继续干活；按 ⌘Q 才是真正退出，正在干的活也会一起停掉。
 
 不想用应用窗口的话，也可以在这个文件夹里运行 `npm start`，然后用浏览器打开 http://127.0.0.1:7317 。
+
+## 更新 ClawChat
+
+- **独立安装包**。从 0.7.96 起，在「设置 → 软件更新」可查看正式版本、更新说明和适用的安装包。可以下载安装包，或在确认后使用「安装更新」。ClawChat 会先验证项目发布签名，再核对下载文件的 SHA-256。有任务时可以选择等这一轮完成后再安装和重启。
+- **源码安装版**。在同一页检查 `origin/main`，确认后拉取代码并重启。源码的 `origin` 使用 ClawChat Pan 的 GitHub 仓库。 [clawchat-pan](https://github.com/pan1473011525-hue/clawchat-pan)
 
 ## 怎么用
 
@@ -154,7 +148,7 @@ ChatGPT（Codex）每看一张图，包括它自己刚做出来的图，都会�
 - 退出时还在干活的那一轮：如果是你点了更新或重启，重新打开后它会自动接着做（先看看做到哪了），群里会说一声；如果是退出了应用（⌘Q、关机），下次打开会提示「被打断了」，附一个「让它接着做」按钮。
 - 有 AI 在干活时点更新或重启，会先问你：可以选「等干完再重启」，它们这一轮都干完后自动重启（左下角的按钮会变浅、外面一圈在转，点它可以马上重启或者不重启了）；也可以「现在重启」，重启后自动接着做。
 - ClawChat 意外退出（崩溃、强制退出、断电）时还在干的那一轮，下次打开也会提示「被打断了」，附「让它接着做」按钮，没做完的消息不会被当成已经看过。
-- 在线升级后如果新版本 90 秒内没能启动，会自动退回原来的版本，打开后提示你升级没成功（程序目录里有你自己没提交的改动时不会自动退回）。
+- 源码版在线升级后如果新版本 90 秒内没能启动，会自动退回原来的版本，打开后提示你升级没成功（程序目录里有你自己没提交的改动时不会自动退回）。
 - 上下文快满时，Claude、DeepSeek、GLM 会自动整理（压缩）记忆，要一两分钟、中间没有别的动静。这时干活气泡上写的是「正在整理记忆」，过程里也会说明，不会被当成卡住。
 - 出错的那一轮不算处理过，下次叫到它时，会把没处理的消息重新交给它。
 - **上下文满了**：Claude Code 和 Codex 快满时会自己压缩，一般不用管。万一还是报「上下文满了」，ClawChat 会自动给它换一个新会话，带上最近 40 条聊天记录接着干，并在群里说一声；更早的完整记录会写成一个文件给它看，里面只有它本来就能看到的内容（群聊 + 它自己和你的私聊），其他成员和你的私聊不在里面。换了新会话还超的话，多半是这次一下子发了太多内容，会提示你分几次发。
@@ -179,7 +173,7 @@ ChatGPT（Codex）每看一张图，包括它自己刚做出来的图，都会�
 
 个人订阅使用 **Antigravity CLI（`agy`，1.4.10 或更新）**。Google 已在 2026 年 6 月 18 日停止为个人免费账号、Google AI Pro 和 Ultra 提供 Gemini CLI 的 Google 登录服务。[官方停用公告](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)
 
-1. macOS / Linux 按[官方安装说明](https://antigravity.google/docs/getting-started/?tab=cli)安装：`curl -fsSL https://antigravity.google/cli/install.sh | bash`。Windows 安装程序也可选装。
+1. macOS / Linux 按[官方安装说明](https://antigravity.google/docs/getting-started/?tab=cli)安装：`curl -fsSL https://antigravity.google/cli/install.sh | bash`。Windows 可按同一官方说明安装。
 2. 在终端运行 `agy`，登录购买订阅的同一个 Google 账号，完成首次设置，然后退出。已安装但低于 1.4.10 的版本，先运行 `agy update` 更新，再刷新 ClawChat 程序列表。
 3. ClawChat 的 Gemini API Key 留空，同时不要设置 `GEMINI_API_KEY` 环境变量；刷新程序列表，新建聊天时勾上 Gemini。已有群可以在群设置里添加。用 `@Gemini` 或 `@谷歌` 点名。
 
@@ -298,7 +292,7 @@ ChatGPT（Codex）每看一张图，包括它自己刚做出来的图，都会�
 - **通用**里可以调整外观、字号和语言，查看聊天记录存放位置。拖动「聊天与侧栏字号」滑块可同时调整群名和消息正文，范围为 10–20 px，默认为 13 px。棱镜提供黑曜深色、暖炭深色、日光水晶和暖雪花石。「棱镜自动」随系统切换黑曜深色和日光水晶。各主题的侧栏、菜单、按钮和输入区都使用主题色响应鼠标。棱镜主题可以用「环境光」调整或关闭跟随高光，还能调整点缀色和圆角。系统开启「减少动态效果」时使用静态反馈。[Obsidian Prism](https://github.com/RMvdesi/obsidian-prism#visual-overview)
 - **聊天动效**在「设置 → 通用」独立开启「矩阵字符波」「流动渐变」和「像素伙伴」。点击聊天背景会扩散出数字和字母，渐变在交互和工作时缓慢流动。输入框上沿的伙伴可以拖动或叠放，正在执行任务的成员会亮起小屏幕。开关在所有主题间共用，闲置时动效停帧，窗口隐藏时释放画布。系统开启「减少动态效果」时使用静态提示。
 - **程序与模型**：Claude Code、Codex、Grok Build、Cursor CLI、Antigravity CLI / Gemini CLI 的版本和「更新」按钮；没装的点「安装」，装了没登录的点「登录」（会在电脑上打开浏览器）。DeepSeek、GLM、Gemini 的 API Key，API 那一节的接口地址和 Key，以及现在能用的所有模型。
-- **更新**。独立安装版通过新的 DMG 更新。源码版从已关联的 GitHub 仓库拉取更新，重新打包并重启。Mac 源码构建沿用本机签名，以便保留系统对应用的授权。
+- **软件更新**。安装包从 GitHub Releases 更新，源码版从 `origin/main` 拉取。Mac 源码构建沿用本机签名，以便保留系统对应用的授权。
 
 菜单栏里的「ClawChat → 检查更新…」也可以直接检查。
 
@@ -345,6 +339,6 @@ npm run app     # 重新生成 ClawChat.app
 - `lib/agents.js`：驱动 `claude -p --output-format stream-json` 和 `codex exec --json`，用 `--resume` / `exec resume` 续上会话；DeepSeek、GLM 也走 `claude -p`，只是换了接口、Key 和配置目录（见 `lib/providers.js`）；Gemini 在 `lib/gemini.js`（API）和 `lib/antigravity.js`（订阅）
 - `public/`：界面
 - `mac/`：原生外壳（WKWebView）和图标。图标原图是 `mac/icon-art.png`，换图后运行一次 `swift mac/make-icon.swift --windows`，更新网页、安卓和 Windows 使用的图标
-- `windows/`：Windows 的安装脚本（`install.ps1`，由根目录的 `Install-Windows.cmd` 启动）、启动器（`launch.js`：起后台服务、用 Edge 应用模式开窗口）和图标。`install.ps1` 要存成带 BOM 的 UTF-8，`ClawChat.vbs` 要存成 UTF-16，不然中文会乱码
+- `windows/`：Windows 安装程序、启动器和图标。用 `bash scripts/build-windows.sh` 构建独立安装包。
 
 移动这个项目文件夹之后，要重新运行一次 `npm run app`，因为应用里记录的是项目的绝对路径。
