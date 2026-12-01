@@ -8,13 +8,13 @@ const IS_WIN = document.documentElement.classList.contains('win');
 const REVEAL_LABEL = IS_WIN ? tr('在资源管理器中显示') : tr('在访达中显示');
 // 列举几位时的分隔符：中文用顿号，英文用逗号
 const LIST_SEP = tr('、');
-// 五位固定成员；AGENT_IDS 还包括多开的（比如 ChatGPT2），按服务端的成员表重算（rebuildMembers）
-const BASE_IDS = ['claude', 'gpt', 'deepseek', 'glm', 'gemini', 'grok', 'cursor', 'api'];
+// 固定成员；AGENT_IDS 还包括多开的（比如 ChatGPT2），按服务端的成员表重算（rebuildMembers）
+const BASE_IDS = ['claude', 'gpt', 'deepseek', 'dsh', 'glm', 'gemini', 'grok', 'cursor', 'api'];
 let AGENT_IDS = [...BASE_IDS];
 // 多开的那位是谁的几号：头像、配色、程序都跟本体一样。已经删掉的（老消息里还有）按 id 认：gpt2 就是 ChatGPT 的 2 号
 const cloneInfo = (a) => {
   if (S.agents?.[a]) return S.agents[a].base ? { base: S.agents[a].base, n: S.agents[a].n } : null;
-  const m = String(a || '').match(/^(claude|gpt|deepseek|glm|gemini|grok|cursor|api)([2-9])$/);
+  const m = String(a || '').match(/^(claude|gpt|deepseek|dsh|glm|gemini|grok|cursor|api)([2-9])$/);
   return m ? { base: m[1], n: Number(m[2]) } : null;
 };
 const baseOf = (a) => cloneInfo(a)?.base || a;
@@ -26,6 +26,7 @@ const IMAGE_EXT_TYPES = { heic: 'image/heic', heif: 'image/heif', png: 'image/pn
 // 会话：每个群/单聊是 g:<roomId>；群里和某位的私聊是 d:<roomId>:<agent>
 const S = {
   rooms: [],
+  permissions: new Map(),
   current: null, // 当前会话 key
   drafts: {}, // 会话 key -> 还没发出去的字（启动时从本机读）
   openSteps: new Set(), // 展开着的「过程」：roomId:seq（重画后保持展开）
@@ -79,6 +80,10 @@ function storeSet(k, v) {
   } catch {}
 }
 
+const API_COMPANION_KEY = 'clawchat.apiCompanionStyle';
+const savedApiCompanion = storeGet(API_COMPANION_KEY);
+let apiCompanionStyle = CompanionSprites.apiStyles.find(({ kind }) => kind === savedApiCompanion)?.kind || 'api';
+
 async function api(method, url, body) {
   const res = await fetch(url, {
     method,
@@ -121,37 +126,35 @@ function syncLang(lang, manual = false) {
   return api('POST', '/api/lang', { lang, manual });
 }
 
-// ---------------- 外观（浅色 / 深色 / 跟随系统） ----------------
-
-function currentTheme() {
-  const t = storeGet('clawchat.theme');
-  return t === 'light' || t === 'dark' ? t : 'system';
-}
+// ---------------- 外观 ----------------
 
 function applyTheme(mode) {
   const root = document.documentElement;
-  const set = () => {
-    if (mode === 'light' || mode === 'dark') root.dataset.theme = mode;
-    else delete root.dataset.theme;
-    const meta = $('#theme-color');
-    if (meta) meta.setAttribute('content', root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches) ? '#1c1c1e' : '#f2f2f4');
-  };
+  const changed = Appearance.mode !== mode;
+  const scheme = Appearance.select(mode);
   // 用「视图过渡」淡过去：只对新旧两张整页画面做一次交叉淡化，交给显卡合成，很流畅
   // （以前是让页面上每个元素各自做颜色过渡，元素一多就掉帧）。老系统不支持就直接切换
   // 过渡拍下的画面里没有背景模糊效果，半透明的顶栏、输入框会露出后面的字，所以过渡期间先把玻璃换成实色
-  if (applyTheme.ready && document.startViewTransition && !reduceMotion()) {
+  if (changed && document.startViewTransition && !reduceMotion()) {
     root.classList.add('theme-swap');
-    document.startViewTransition(set).finished.finally(() => root.classList.remove('theme-swap'));
-  } else set();
-  applyTheme.ready = true;
-  storeSet('clawchat.theme', mode);
-  native({ type: 'theme', value: mode }); // 让窗口的毛玻璃和系统控件也跟着变
-  document.querySelectorAll('#theme-switch [data-theme-value]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.themeValue === mode)));
+    const transition = document.startViewTransition(Appearance.paint);
+    applyTheme.transition = transition;
+    transition.finished.catch(() => {}).finally(() => {
+      if (applyTheme.transition === transition) root.classList.remove('theme-swap');
+    });
+  } else Appearance.paint();
+  native({ type: 'theme', value: scheme });
+  $('#prism-options').hidden = !mode.startsWith('prism');
+  for (const button of document.querySelectorAll('#theme-switch [data-theme-value]')) {
+    const selected = button.dataset.themeValue === mode;
+    button.setAttribute('aria-checked', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
 }
 
 // 官方头像（打包时从本机官方应用里取的、启动时从 DeepSeek 官方 GitHub 下载的）在不在：
 // 在就给 <html> 加上 icon-gpt 这样的标记，CSS 用它把头像底色换成透明 / 白色，不然图标圆角外会露出一圈深色底
-const ICON_FILE = { claude: 'claude', gpt: 'gpt', deepseek: 'deepseek', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api' };
+const ICON_FILE = { claude: 'claude', gpt: 'gpt', deepseek: 'deepseek', dsh: 'deepseek', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api' };
 function detectIcons(bust = '') {
   for (const a of BASE_IDS) {
     const img = new Image();
@@ -174,7 +177,6 @@ function trackChrome() {
   const ro = new ResizeObserver(sync);
   ro.observe($('#room-head'));
   ro.observe($('#composer'));
-  new ResizeObserver(() => requestAnimationFrame(fitTools)).observe(document.querySelector('.composer-tools'));
 }
 
 // ---------------- 文件路径：悬停看缩略图，点击在访达中显示 ----------------
@@ -591,7 +593,7 @@ function agentName(id) {
 
 // 每位用哪个程序；多开的（gpt2）查不到就用本体的
 const byBase = (map) => new Proxy(map, { get: (t, k) => (k in t ? t[k] : t[baseOf(k)]) });
-const AGENT_ENGINE = byBase({ claude: 'claude', gpt: 'codex', deepseek: 'deepseek', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api' });
+const AGENT_ENGINE = byBase({ claude: 'claude', gpt: 'codex', deepseek: 'deepseek', dsh: 'dsh', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api' });
 const DEFAULT_HINT = byBase({ claude: tr('跟随 Claude Code 的设置'), gpt: tr('跟随 Codex 的设置'), deepseek: tr('又快又便宜，能看图'), glm: tr('智谱的 GLM'), gemini: tr('跟随当前 CLI 的设置'), grok: tr('跟随 Grok Build 的设置'), cursor: tr('跟随 Cursor CLI 的设置'), api: tr('跟随平台的默认模型') });
 // 这几位是自己填 API Key、借 Claude Code 干活的（不是本机装好的命令行）
 const BYOK = { deepseek: true, glm: true };
@@ -632,6 +634,7 @@ const EFFORT_HINT = {
 function effortsFor(agent, modelId) {
   const e = S.engines[AGENT_ENGINE[agent]] || {};
   if (baseOf(agent) === 'claude') return e.efforts || [];
+  if (baseOf(agent) === 'dsh') modelId = e.defaultModel;
   return e.models?.find((m) => m.id === (modelId || e.defaultModel))?.efforts || [];
 }
 
@@ -642,12 +645,13 @@ function effortSelectHtml(agent, modelId, current, attrs = '') {
   const fallback = e.defaultEffort || e.models?.find((m) => m.id === (modelId || e.defaultModel))?.defaultEffort || '';
   const def = fallback ? tr('默认 · {label}', { label: EFFORT_LABEL[fallback] || fallback }) : tr('默认');
   const opts = [{ id: '', name: def, hint: tr('跟随自己的设置') }, ...list.map((id) => ({ id, name: EFFORT_LABEL[id] || id, hint: EFFORT_HINT[id] || '' }))];
-  return `<select ${attrs}>${opts
+  return `<select ${attrs} aria-label="${esc(tr('思考'))}">${opts
     .map((o) => `<option value="${esc(o.id)}"${o.id === (current || '') ? ' selected' : ''} title="${esc(o.hint)}">${esc(o.name)}</option>`)
     .join('')}</select>`;
 }
 
 const CUSTOM_MODEL = '__custom__';
+const allowsCustomModel = (agent) => baseOf(agent) !== 'dsh';
 
 // ---------------- AI 自己换档 ----------------
 // 群设置里每位能换的模型、思考强度上限。服务端用的是 lib/hub.js 的 EFFORT_ORDER；这里按同样的顺序排
@@ -667,6 +671,7 @@ function tierModels(agent, limit) {
   const known = (e.models || [])
     .filter((m) => m.id && m.id !== 'auto')
     .map((m) => ({ id: m.id, name: m.name || m.id, group: m.group || '', description: m.description || '' }));
+  if (!allowsCustomModel(agent)) return known;
   const have = new Set(known.map((m) => m.id));
   const extra = (Array.isArray(limit?.models) ? limit.models : [])
     .filter((id) => !have.has(id))
@@ -873,9 +878,7 @@ function renderAutoSwitch(room) {
     const btn = e.target.closest('[data-tier-pick]');
     if (btn) openTierMenu(btn);
   };
-  $('#auto-tier-list').onchange = () => fitSelects();
   syncAutoOn();
-  fitSelects();
 }
 
 // 读取一行当前的值：undefined 表示这一行没有模型列表，保存时保持原样；null 表示这位不用记（Grok）
@@ -922,7 +925,13 @@ function autoSwitchFormState() {
 // ---------------- GPT 快速模式 ----------------
 // Codex 的 Fast：官方文档（developers.openai.com/codex/speed）写的是按标准速度的 2.5 倍消耗订阅额度，另买的点数按 2 倍。
 // 返回这个模型快多少倍（模型目录里写着「2x speed」这样的说明，没写倍数就是空字符串）；不支持快速模式返回 null
-const BOLT_SVG = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M13.2 2.5 5.4 13.1c-.3.4 0 .9.5.9h5l-1.1 7.2c-.1.6.6.9 1 .4l7.8-10.6c.3-.4 0-.9-.5-.9h-5l1.1-7.2c.1-.6-.6-.9-1-.4z"/></svg>';
+// 功能图标共用一套矢量图形。尺寸由使用这个图标的控件决定。
+function uiIcon(name, size, classes = '') {
+  const className = classes ? `ui-icon ${classes}` : 'ui-icon';
+  return `<svg class="${className}" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#${name}"/></svg>`;
+}
+
+const BOLT_SVG = uiIcon('bolt', 13);
 function fastSpeed(agent, modelId) {
   if (baseOf(agent) !== 'gpt') return null;
   const e = S.engines.codex || {};
@@ -940,35 +949,58 @@ function confirmFast(speed) {
   });
 }
 
-// 通用的确认弹窗：点确认返回 true，取消、按 Esc 都返回 false
-// 确认框：点主按钮返回 true，点 alt（第二个选择，可以不给）返回 'alt'，取消返回 false
-function askConfirm({ title, text, ok, alt = '' }) {
+// 主按钮返回 true，第二个选择返回 'alt'，取消或按 Esc 返回 false。
+function askConfirm({ title, text, ok, alt = '', destructive = false }) {
   const dlg = $('#dlg-confirm');
+  if (dlg.open) return Promise.resolve(false);
+  const okBtn = $('#btn-confirm-ok');
+  const altBtn = $('#btn-confirm-alt');
+  const cancelBtn = $('#btn-confirm-cancel');
+  const countdown = $('#confirm-cooldown');
   $('#confirm-title').textContent = title;
   $('#confirm-text').textContent = text;
-  $('#btn-confirm-ok').textContent = ok;
-  const altBtn = $('#btn-confirm-alt');
+  okBtn.textContent = ok;
   altBtn.hidden = !alt;
   altBtn.textContent = alt;
+  countdown.hidden = !destructive;
+  dlg.toggleAttribute('data-destructive', destructive);
+  for (const button of [okBtn, altBtn]) {
+    button.classList.toggle('danger-text', destructive);
+    button.disabled = destructive;
+  }
+
+  const availableAt = performance.now() + (destructive ? 5000 : 0);
+  let timer = 0;
   let answer = false;
-  $('#btn-confirm-ok').onclick = (e) => {
-    e.preventDefault();
-    answer = true;
+  const tick = () => {
+    const wait = Math.max(0, availableAt - performance.now());
+    const seconds = Math.ceil(wait / 1000);
+    okBtn.disabled = altBtn.disabled = seconds > 0;
+    countdown.textContent = seconds ? tr('{n} 秒后可确认', { n: seconds }) : tr('可以确认');
+    if (seconds) timer = setTimeout(tick, wait - (seconds - 1) * 1000);
+  };
+  const confirm = (choice) => {
+    if (!dlg.open || dlg.classList.contains('closing') || performance.now() < availableAt) return;
+    answer = choice;
     closeDialog(dlg);
   };
-  altBtn.onclick = () => {
-    answer = 'alt';
-    closeDialog(dlg);
+  dlg.querySelector('form').onsubmit = (event) => {
+    event.preventDefault();
+    confirm(true);
   };
-  $('#btn-confirm-cancel').onclick = () => closeDialog(dlg);
-  dlg.showModal();
-  reportDragRegions();
-  return new Promise((resolve) =>
+  altBtn.onclick = () => confirm('alt');
+  cancelBtn.onclick = () => closeDialog(dlg);
+  if (destructive) tick();
+  return new Promise((resolve) => {
     dlg.addEventListener('close', () => {
+      clearTimeout(timer);
       reportDragRegions();
       resolve(answer);
-    }, { once: true }),
-  );
+    }, { once: true });
+    dlg.showModal();
+    if (destructive) cancelBtn.focus({ preventScroll: true });
+    reportDragRegions();
+  });
 }
 
 // 带一个输入框的小弹窗（新建 / 重命名收纳组）：点确定返回输入的文字，取消、Esc 返回 null
@@ -1001,16 +1033,17 @@ function askText({ title, label, value = '', ok }) {
 function modelSelectHtml(agent, current, attrs = '', allowCustom = false) {
   const opts = modelOptions(agent);
   // 列表外的（手动填过的新模型）也显示出来
-  const extra = current && !opts.some((o) => o.id === current) ? [{ id: current, name: tr('{name}（自定义）', { name: current }) }] : [];
-  const custom = allowCustom ? `<option value="${CUSTOM_MODEL}">${tr('自定义模型…')}</option>` : '';
+  const canCustomize = allowsCustomModel(agent);
+  const extra = canCustomize && current && !opts.some((o) => o.id === current) ? [{ id: current, name: tr('{name}（自定义）', { name: current }) }] : [];
+  const custom = canCustomize && allowCustom ? `<option value="${CUSTOM_MODEL}">${tr('自定义模型…')}</option>` : '';
   const optHtml = (o) => `<option value="${esc(o.id)}"${o.id === (current || '') ? ' selected' : ''} title="${esc(o.description || '')}">${esc(o.name)}</option>`;
   const all = [...opts, ...extra];
   // 模型带了分组（Gemini 订阅里有 Gemini、Claude 等好几家）：没分组的（默认那项）放最前面，其余按组用 optgroup 收起来
-  if (!all.some((o) => o.group)) return `<select ${attrs}>${all.map(optHtml).join('')}${custom}</select>`;
+  if (!all.some((o) => o.group)) return `<select ${attrs} aria-label="${esc(tr('模型'))}">${all.map(optHtml).join('')}${custom}</select>`;
   const loose = all.filter((o) => !o.group).map(optHtml).join('');
   const groups = [...new Set(all.filter((o) => o.group).map((o) => o.group))];
   const grouped = groups.map((g) => `<optgroup label="${esc(g)}">${all.filter((o) => o.group === g).map(optHtml).join('')}</optgroup>`).join('');
-  return `<select ${attrs}>${loose}${grouped}${custom}</select>`;
+  return `<select ${attrs} aria-label="${esc(tr('模型'))}">${loose}${grouped}${custom}</select>`;
 }
 
 function avatarHtml(who, extra = '') {
@@ -1232,14 +1265,14 @@ function conversations() {
   return groupedConversations().flatMap((g) => [g.group, ...g.dms]);
 }
 
-const collapsed = new Set((() => {
+const expandedDms = new Set((() => {
   try {
-    return JSON.parse(storeGet('clawchat.collapsed') || '[]');
+    return JSON.parse(storeGet('clawchat.expandedDms') || '[]');
   } catch {
     return [];
   }
 })());
-// 私聊项滑开 / 收起：高度、上下留白、透明度一起变，下面的项跟着平滑移动，不会一下子跳过去
+// 收纳组展开、收起时，下面的条目跟着平滑移动。
 function slideItem(li, opening) {
   const cs = getComputedStyle(li);
   const full = { height: `${li.offsetHeight}px`, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginBottom: cs.marginBottom, opacity: 1, transform: 'none' };
@@ -1248,37 +1281,68 @@ function slideItem(li, opening) {
   const anim = li.animate(opening ? [zero, full] : [full, zero], {
     duration: opening ? 260 : 200,
     easing: 'cubic-bezier(0.25, 0.8, 0.25, 1)',
-    fill: opening ? 'none' : 'forwards', // 收起的最后一帧停在 0 高度，等列表重画
+    fill: opening ? 'none' : 'forwards', // 收起的最后一帧停在 0 高度，等条目移除
   });
   anim.finished.then(() => (li.style.overflow = '')).catch(() => {});
   return anim.finished.catch(() => {});
 }
 
-function toggleCollapsed(roomId) {
-  if (toggleCollapsed.busy) return; // 动画没放完又点了一下：忽略，免得抖
-  const closing = !collapsed.has(roomId);
-  document.querySelector(`[data-toggle="${CSS.escape(roomId)}"]`)?.classList.toggle('open', !closing);
-  const childrenOf = () => [...document.querySelectorAll('.conv-item.child')].filter((li) => li.dataset.key.startsWith(`d:${roomId}:`));
-  const apply = () => {
-    if (closing) collapsed.add(roomId);
-    else collapsed.delete(roomId);
-    storeSet('clawchat.collapsed', JSON.stringify([...collapsed]));
-    renderConvs();
-  };
-  if (reduceMotion()) return apply();
-  toggleCollapsed.busy = true;
-  const done = () => (toggleCollapsed.busy = false);
-  if (closing) {
-    Promise.all(childrenOf().map((li) => slideItem(li, false))).then(apply).finally(done);
-  } else {
-    apply();
-    // 列表重画后小三角是新的，补一段转过来的动画
-    document.querySelector(`[data-toggle="${CSS.escape(roomId)}"] svg`)?.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }], {
-      duration: 220,
-      easing: 'cubic-bezier(0.25, 0.8, 0.25, 1)',
-    });
-    Promise.all(childrenOf().map((li) => slideItem(li, true))).finally(done);
+const dmListAnimations = new WeakMap();
+
+function slideDmList(list, opening, inserted) {
+  // 只改变整组露出的高度。反向操作时从当前帧继续。
+  const from = inserted ? 0 : list.getBoundingClientRect().height;
+  dmListAnimations.get(list)?.cancel();
+  dmListAnimations.delete(list);
+  list.inert = !opening;
+  const to = opening ? list.firstElementChild.getBoundingClientRect().height : 0;
+  if (reduceMotion() || Math.abs(from - to) < 0.5) {
+    if (!opening) list.remove();
+    return;
   }
+  const anim = list.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+    duration: opening ? 240 : 180,
+    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    fill: 'both',
+  });
+  dmListAnimations.set(list, anim);
+  anim.finished.then(() => {
+    if (dmListAnimations.get(list) !== anim) return;
+    dmListAnimations.delete(list);
+    if (opening) anim.cancel();
+    else list.remove();
+  }, () => {});
+}
+
+function toggleDms(roomId) {
+  const list = $('#conv-list');
+  const row = list.querySelector(`[data-key="g:${CSS.escape(roomId)}"]`);
+  const button = row?.querySelector('[data-toggle]');
+  const entry = groupedConversations().find(({ group }) => group.room.id === roomId);
+  if (!button || !entry?.dms.length) return;
+
+  const opening = !expandedDms.has(roomId);
+  if (opening) expandedDms.add(roomId);
+  else expandedDms.delete(roomId);
+  storeSet('clawchat.expandedDms', JSON.stringify([...expandedDms]));
+
+  // 群条目和按钮留在原位，只同步标题、未读提示和私聊子项。
+  const folderId = row.dataset.parentFolder;
+  const [groupHtml, dmHtml] = roomItemsHtml(entry, !!folderId, folderId);
+  const template = document.createElement('template');
+  template.innerHTML = groupHtml;
+  const nextButton = template.content.querySelector('[data-toggle]');
+  button.classList.toggle('open', opening);
+  for (const name of ['title', 'aria-label', 'aria-expanded']) {
+    button.setAttribute(name, nextButton.getAttribute(name));
+  }
+  const previewLine = row.querySelector('.conv-line:last-child');
+  const nextPreviewLine = template.content.querySelector('.conv-line:last-child');
+  if (!previewLine.isEqualNode(nextPreviewLine)) previewLine.replaceWith(nextPreviewLine);
+
+  const existing = row.nextElementSibling?.dataset.dmsFor === roomId;
+  if (opening && !existing) row.insertAdjacentHTML('afterend', dmHtml);
+  if (opening || existing) slideDmList(row.nextElementSibling, opening, !existing);
 }
 
 function convTitle(c) {
@@ -1294,15 +1358,21 @@ function updateBadge() {
 }
 
 const ENGINE_INFO = [
-  { key: 'claude', name: 'Claude Code', agent: 'claude' },
   { key: 'codex', name: 'Codex', agent: 'gpt' },
-  { key: 'deepseek', name: 'DeepSeek', agent: 'deepseek' },
-  { key: 'glm', name: 'GLM', agent: 'glm' },
   { key: 'gemini', name: 'Gemini', agent: 'gemini' },
+  { key: 'dsh', name: 'DeepSeek Harness', agent: 'dsh' },
+  { key: 'deepseek', name: 'DeepSeek', agent: 'deepseek' },
+  { key: 'claude', name: 'Claude Code', agent: 'claude' },
+  { key: 'glm', name: 'GLM', agent: 'glm' },
   { key: 'grok', name: 'Grok Build', agent: 'grok' },
   { key: 'cursor', name: 'Cursor', agent: 'cursor' },
   { key: 'api', name: 'API', agent: 'api' },
 ];
+const MODEL_ORDER = new Map(ENGINE_INFO.map(({ agent }, position) => [agent, position]));
+function modelAgents(agents) {
+  const rank = (agent) => MODEL_ORDER.get(baseOf(S.jointMembers?.[agent]?.agentId || agent)) ?? MODEL_ORDER.size;
+  return [...agents].sort((a, b) => rank(a) - rank(b));
+}
 
 function engineState(e, key) {
   if (!e) return tr('检测中…');
@@ -1405,7 +1475,6 @@ async function installEngineUI(engine) {
     renderShell();
     refreshInstallButtons();
     if ($('#dlg-room')?.open) {
-      updateMemberStates();
       syncMemberFields(); // 刚装好 / 状态变了，建群提示里的「要装…」跟着更新
     }
   }
@@ -1487,7 +1556,7 @@ function syncCloneFields() {
   const form = $('#room-form');
   if (!form) return;
   // 已经开出来的、还有等保存的，都留着；其余（被清掉的多开成员）把卡片、模型行、@ 按钮拿掉
-  const keep = (id) => !!(S.agents[id] || PENDING_CLONES.has(id));
+  const keep = (id) => BASE_IDS.includes(id) || !!(S.agents[id] || PENDING_CLONES.has(id));
   form.querySelectorAll('[data-clone]').forEach((el) => !keep(el.dataset.clone) && el.remove());
   document.querySelectorAll('.mention-chip[data-who]').forEach((el) => !keep(el.dataset.who) && el.remove());
   for (const a of AGENT_IDS) {
@@ -1507,15 +1576,16 @@ function syncCloneFields() {
       );
     }
     if (!document.querySelector(`.mention-chip[data-who="${a}"]`)) {
-      const after = [...document.querySelectorAll('.mention-chip')].filter((el) => (el.dataset.who ? baseOf(el.dataset.who) : { Claude: 'claude', ChatGPT: 'gpt', DeepSeek: 'deepseek', GLM: 'glm', Gemini: 'gemini', Grok: 'grok', Cursor: 'cursor', API: 'api' }[el.dataset.mention]) === info.base).at(-1);
+      const after = [...document.querySelectorAll('.mention-chip[data-who]')].filter((el) => baseOf(el.dataset.who) === info.base).at(-1);
       after?.insertAdjacentHTML('afterend', `<button class="chip mention-chip" data-mention="${esc(name)}" data-who="${esc(a)}" title="@${esc(name)}">${avatarHtml(a)}<span class="chip-name">@${esc(name)}</span></button>`);
       const chip = document.querySelector(`.mention-chip[data-who="${a}"]`);
-      if (chip) chip.onclick = () => insertMention(name);
+      if (chip) chip.onclick = () => insertMention(chip.dataset.mention);
     }
   }
 }
 
 function renderEngines() {
+  renderMemberNames();
   // 侧栏底部：一切正常时什么都不显示；有聊天用到的程序找不到（或者 DeepSeek 没填 Key）才亮一个黄色提醒
   const used = new Set(S.rooms.flatMap((r) => r.members.map(baseOf)));
   const missing = ENGINE_INFO.filter(({ key, agent }) => S.engines[key] && !S.engines[key].ok && used.has(agent)).map(({ name }) => name);
@@ -1527,7 +1597,7 @@ function renderEngines() {
     const e = S.engines[key];
     return `<div class="engine"><span class="dot ${e ? (e.ok ? 'ok' : 'bad') : ''}"></span>${tr('{name}：{state}', { name, state: engineState(e, key) })}</div>`;
   }).join('');
-  const maker = { claude: 'Anthropic', codex: 'OpenAI', deepseek: tr('深度求索 · 借 Claude Code 干活'), glm: tr('智谱 · 借 Claude Code 干活'), gemini: `Google · ${S.engines.gemini?.cli === 'agy' ? 'Antigravity' : 'Gemini CLI'}`, grok: 'xAI', cursor: 'Anysphere', api: tr('API 平台 · 借 Claude Code 干活') };
+  const maker = { claude: 'Anthropic', codex: 'OpenAI', deepseek: tr('深度求索 · 借 Claude Code 干活'), dsh: 'DeepSeek · dsh', glm: tr('智谱 · 借 Claude Code 干活'), gemini: `Google · ${S.engines.gemini?.cli === 'agy' ? 'Antigravity' : 'Gemini CLI'}`, grok: 'xAI', cursor: 'Anysphere', api: tr('API 平台 · 借 Claude Code 干活') };
   // 登录完成了（或者换了程序）：之前留下的登录网址收起来
   for (const k of Object.keys(S.loginLinks)) {
     const en = S.engines[k];
@@ -1571,7 +1641,7 @@ function renderEngines() {
     if (CAN_INSTALL.includes(key) && !installed) action = installButtonHtml('secondary', key);
     else if (BYOK[key] && !installed) action = installButtonHtml('secondary', 'claude');
     else if (loggedOut && LOGIN_NAMES[key] && isLocalHost()) action = `<button class="secondary engine-login" data-login="${key}"${busyLogin ? ' disabled' : ''}>${busyLogin ? tr('等待登录…') : tr('登录')}</button>`;
-    else if (installed && !loggedOut && !BYOK[key] && key !== 'api') action = `<button class="secondary engine-update" data-engine="${key}">${tr('更新')}</button>`;
+    else if (installed && !loggedOut && !BYOK[key] && key !== 'api' && key !== 'dsh') action = `<button class="secondary engine-update" data-engine="${key}">${tr('更新')}</button>`;
     // DeepSeek、GLM、API 借 Claude Code 干活：它们这一行的「更新」更新的就是 Claude Code
     else if ((BYOK[key] || key === 'api') && S.engines.claude?.path) action = `<button class="secondary engine-update" data-engine="claude" title="${esc(tr('{name} 借 Claude Code 干活，更新的就是 Claude Code', { name }))}">${tr('更新')}</button>`;
     // 浏览器没自动打开时：官方命令打印出来的登录网址（有验证码的话一起显示）
@@ -1647,6 +1717,63 @@ function renderEngines() {
   document.querySelectorAll('[data-solo]').forEach((b) => (b.hidden = !memberReady(b.dataset.solo)));
 }
 
+function renderMemberNames() {
+  const list = $('#agent-name-list');
+  const ids = AGENT_IDS.filter((id) => S.agents[id] && (memberReady(id) || S.agents[id].customName));
+  $('#agent-names').hidden = !ids.length;
+  const previous = new Map([...list.querySelectorAll('form')].map((form) => {
+    const input = form.elements.memberName;
+    return [form.dataset.memberName, { value: input.value, saved: input.defaultValue }];
+  }));
+  const html = ids.map((id) => {
+    const member = S.agents[id];
+    const original = member.defaultName || member.name;
+    return `<form class="form-row agent-name-row" data-member-name="${esc(id)}">
+      <label class="with-icon" for="agent-name-${esc(id)}">${avatarHtml(id)}<span>${esc(original)}</span></label>
+      <span class="row"><input id="agent-name-${esc(id)}" name="memberName" value="${esc(member.customName || '')}" placeholder="${esc(original)}" autocomplete="off" spellcheck="false"><button class="secondary" type="submit">${tr('保存')}</button></span>
+    </form>`;
+  }).join('');
+  if (html === list._html) return;
+  setHtml(list, html);
+  for (const form of list.querySelectorAll('form')) {
+    const draft = previous.get(form.dataset.memberName);
+    const input = form.elements.memberName;
+    if (draft?.saved === input.defaultValue) input.value = draft.value;
+  }
+}
+
+function applyAgents(agents) {
+  S.agents = agents || {};
+  rebuildMembers();
+  renderConvs();
+  renderShell();
+  keepBottom(renderMessages);
+  renderEngines();
+}
+
+async function submitMemberName(event) {
+  const form = event.target.closest('[data-member-name]');
+  if (!form) return;
+  event.preventDefault();
+  const input = form.elements.memberName;
+  const button = form.querySelector('button');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const id = form.dataset.memberName;
+    const { agents } = await api('PATCH', `/api/members/${encodeURIComponent(id)}`, { name: input.value });
+    applyAgents(agents);
+    const current = $('#agent-name-list').querySelector(`[data-member-name="${CSS.escape(id)}"]`);
+    if (current) current.elements.memberName.value = agents[id].customName;
+    toast(tr('称呼已保存'));
+  } catch (err) {
+    toast(err.message);
+    input.focus();
+  } finally {
+    button.disabled = false;
+  }
+}
+
 // ---------------- 订阅用量（设置 → 程序与模型最上面） ----------------
 // 数据由各家官方工具带回或现查；DeepSeek、GLM 走 API，不显示。
 const USAGE_AGENTS = [
@@ -1655,6 +1782,7 @@ const USAGE_AGENTS = [
   { agent: 'gemini', key: 'gemini' },
   { agent: 'grok', key: 'grok' },
 ];
+let usageMode = storeGet('clawchat.usageMode') === 'used' ? 'used' : 'remaining';
 
 function usagePlanName(plan) {
   const known = { plus: 'Plus', pro: 'Pro', team: 'Team', business: 'Business', enterprise: 'Enterprise', free: 'Free', edu: 'Edu', max: 'Max' };
@@ -1704,11 +1832,9 @@ function usageAgo(ms) {
 }
 
 function usageRowHtml(agent, key) {
-  const d = key ? S.usage?.[key] : null;
+  const d = S.usage?.[key];
   const plan = d?.plan ? `<span class="usage-plan">${esc(usagePlanName(d.plan))}</span>` : '';
   const head = `<div class="list-row top usage-row">${avatarHtml(agent)}<span class="row-text"><span class="usage-name"><b>${esc(agentName(agent))}</b>${plan}</span>`;
-  if (!key) return `${head}<small class="usage-empty">${tr('暂时看不到余量')}</small></span></div>`;
-  if (agent === 'gemini' && S.engines?.gemini?.authMode === 'api') return `${head}<small class="usage-empty">${tr('使用 API Key 计费，不显示余量')}</small></span></div>`;
   const credits = d?.credits;
   const windows = (Array.isArray(d?.windows) ? [...d.windows] : []).sort((a, b) => {
     const order = ['five_hour', 'seven_day', 'seven_day_argon', 'five_hour_argon', 'five_hour_3p', 'seven_day_3p', 'seven_day_opus', 'seven_day_sonnet', 'daily', 'monthly'];
@@ -1719,12 +1845,16 @@ function usageRowHtml(agent, key) {
   if (!windows.length && !credits) return `${head}<small class="usage-empty">${tr('还没跑过，跑一轮后显示')}</small></span></div>`;
   const bars = windows
     .map((w) => {
-      // 重置时间已经过了：下一次跑之前就按 0 显示，别一直挂着「已用 100%」
+      // 重置时间过后按已用 0% 计算，等下一次用量更新。
       const expired = !!w.resetsAt && w.resetsAt <= Date.now();
-      const pct = expired ? 0 : Math.max(0, Math.min(100, Number(w.usedPercent) || 0));
-      const level = pct >= 100 ? ' bad' : pct >= 80 ? ' warn' : '';
+      const used = expired ? 0 : Math.max(0, Math.min(100, Number(w.usedPercent) || 0));
+      const remaining = usageMode === 'remaining';
+      const pct = remaining ? 100 - used : used;
+      const pctText = usagePercentText(pct);
+      const amount = remaining ? tr('剩余 {pct}%', { pct: pctText }) : tr('已用 {pct}%', { pct: pctText });
+      const level = used >= 100 ? ' bad' : used >= 80 ? ' warn' : '';
       const reset = expired ? tr('已重置') : usageResetText(w.resetsAt);
-      return `<span class="usage-window"><span class="usage-window-head"><span class="usage-label">${esc(usageWindowName(w))}</span><span class="usage-pct${level}">${esc(tr('已用 {pct}%', { pct: usagePercentText(pct) }))}</span>${reset ? `<span class="usage-reset">· ${esc(reset)}</span>` : ''}</span><span class="usage-bar${level}"><i style="width:${pct.toFixed(1)}%"></i></span></span>`;
+      return `<span class="usage-window"><span class="usage-window-head"><span class="usage-label">${esc(usageWindowName(w))}</span><span class="usage-pct${level}">${esc(amount)}</span>${reset ? `<span class="usage-reset">· ${esc(reset)}</span>` : ''}</span><span class="usage-bar${level}"><i style="width:${pct.toFixed(1)}%"></i></span></span>`;
     })
     .join('');
   let extra = '';
@@ -1743,13 +1873,16 @@ function usageRowHtml(agent, key) {
 }
 
 function renderUsage() {
-  const box = $('#usage-list');
-  if (!box) return;
-  const title = $('#usage-title');
-  if (title) title.textContent = tr('订阅用量');
-  const hint = $('#usage-hint');
-  if (hint) hint.textContent = tr('ChatGPT、Gemini、Grok 打开设置时现查，Claude 最近一次干活时带回；DeepSeek、GLM 按 API 收费，不显示余量。');
-  box.innerHTML = USAGE_AGENTS.map(({ agent, key }) => usageRowHtml(agent, key)).join('');
+  const connected = USAGE_AGENTS.filter(({ key }) => {
+    const engine = S.engines[key];
+    return engine?.ok && engine.authMode !== 'api'
+      && (key === 'gemini' ? engine.subscriptionConnected === true : engine.loggedIn === true);
+  });
+  $('#subscription-usage').hidden = !connected.length;
+  $('#usage-mode').querySelectorAll('button').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button.dataset.usageMode === usageMode));
+  });
+  $('#usage-list').innerHTML = connected.map(({ agent, key }) => usageRowHtml(agent, key)).join('');
 }
 
 async function refreshUsage() {
@@ -1761,15 +1894,8 @@ async function refreshUsage() {
 
 function convAvatar(c) {
   if (c.dm) return `<div class="conv-avatar">${avatarHtml(c.dm)}</div>`;
-  if (c.room.members.length === 1) return `<div class="conv-avatar">${avatarHtml(c.room.members[0])}</div>`;
-  // 两位斜着摆，三位品字形，四位四宫格；五位以上放前三位，第四格写还有几位
-  const n = c.room.members.length;
-  if (n >= 4) {
-    const shown = n > 4 ? c.room.members.slice(0, 3) : c.room.members;
-    const more = n > 4 ? `<span class="avatar av-more">+${n - 3}</span>` : '';
-    return `<div class="conv-avatar stack quad">${shown.map((a) => avatarHtml(a)).join('')}${more}</div>`;
-  }
-  return `<div class="conv-avatar stack${n > 2 ? ' three' : ''}">${c.room.members.map((a) => avatarHtml(a)).join('')}</div>`;
+  if (!c.room.joint && c.room.members.length === 1) return `<div class="conv-avatar">${avatarHtml(c.room.members[0])}</div>`;
+  return `<div class="conv-avatar">${roomAvatarMark(c.room)}</div>`;
 }
 
 function convItemHtml(c, extra = {}) {
@@ -1783,17 +1909,17 @@ function convItemHtml(c, extra = {}) {
   const preview = busy ? `<span class="busy">${esc(tr('{names} 正在干活…', { names: busy }))}</span>` : last ? esc(lastText) : c.dm ? tr('私聊') : tr('还没有消息');
   const unread = (S.unread.get(c.key) || 0) + (extra.hiddenUnread || 0);
   const toggle = extra.dmCount
-    ? `<button class="disclosure${extra.open ? ' open' : ''}" data-toggle="${esc(c.room.id)}" title="${extra.open ? tr('收起私聊（{n}）', { n: extra.dmCount }) : tr('展开私聊（{n}）', { n: extra.dmCount })}" aria-label="${extra.open ? tr('收起私聊') : tr('展开私聊')}">
-        <svg viewBox="0 0 10 10" width="9" height="9"><path d="M3.2 1.8 6.6 5 3.2 8.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
+    ? `<button type="button" class="disclosure${extra.open ? ' open' : ''}" data-toggle="${esc(c.room.id)}" aria-expanded="${!!extra.open}" title="${extra.open ? tr('收起私聊（{n}）', { n: extra.dmCount }) : tr('展开私聊（{n}）', { n: extra.dmCount })}" aria-label="${extra.open ? tr('收起私聊') : tr('展开私聊')}">
+        ${uiIcon('chevron-right', 13)}</button>`
     : '';
-  const name = c.dm ? `${agentLabel(c.dm)}<span class="dm-tag">${tr('私聊')}</span>` : esc(convTitle(c));
+  const name = c.dm ? `${esc(agentLabel(c.dm))}<span class="dm-tag">${tr('私聊')}</span>` : esc(convTitle(c));
   const drag = extra.drag ? ` draggable="true" data-drag-scope="${esc(extra.drag.scope)}" data-drag-key="${esc(extra.drag.key)}"` : '';
   return `<li class="conv-item${c.dm ? ' child' : ''}${extra.dmCount ? ' has-children' : ''}${extra.inFolder ? ' in-folder' : ''}${c.key === S.current ? ' active' : ''}" data-key="${esc(c.key)}"${extra.inFolder ? ` data-parent-folder="${esc(extra.folderId)}"` : ''}${drag}>
-    ${toggle}${convAvatar(c)}
+    ${convAvatar(c)}
     <div class="conv-meta">
       <div class="conv-line"><span class="name">${name}</span><span class="time">${last ? fmtShort(last.ts) : ''}</span></div>
       <div class="conv-line"><span class="conv-preview">${preview}</span>${unread ? `<span class="unread">${unread > 99 ? '99+' : unread}</span>` : ''}</div>
-    </div></li>`;
+    </div>${toggle}</li>`;
 }
 
 // ---------------- 收纳组（侧栏） ----------------
@@ -1855,11 +1981,11 @@ function folderIt(container, open) {
     preview = esc(lastLine(latest.last, latest.conv));
   }
   return `<li class="conv-item folder has-children${open ? ' open' : ''}" data-folder="${esc(folder.id)}" draggable="true" data-drag-scope="top" data-drag-key="f:${esc(folder.id)}">
-    <button class="disclosure${open ? ' open' : ''}" data-folder-toggle="${esc(folder.id)}" title="${open ? tr('收起收纳组') : tr('展开收纳组')}" aria-label="${open ? tr('收起收纳组') : tr('展开收纳组')}">
-      <svg viewBox="0 0 10 10" width="9" height="9"><path d="M3.2 1.8 6.6 5 3.2 8.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" class="disclosure${open ? ' open' : ''}" data-folder-toggle="${esc(folder.id)}" aria-expanded="${open}" title="${open ? tr('收起收纳组') : tr('展开收纳组')}" aria-label="${open ? tr('收起收纳组') : tr('展开收纳组')}">
+      ${uiIcon('chevron-right', 13)}</button>
     ${folderAvatar(folder)}
     <div class="conv-meta">
-      <div class="conv-line"><span class="name folder-name">${esc(folder.name)}<span class="folder-count">${list.length}</span></span><span class="time">${latest ? fmtShort(latest.last.ts) : ''}</span></div>
+      <div class="conv-line"><span class="name folder-name"><span class="folder-label">${esc(folder.name)}</span><span class="folder-count">${list.length}</span></span><span class="time">${latest ? fmtShort(latest.last.ts) : ''}</span></div>
       <div class="conv-line">${tag ? `<span class="tag folder-src" title="${esc(tag)}">${esc(tag)}</span>` : `<span class="conv-preview">${list.length ? tr('还没有消息') : tr('还没有群')}</span>`}<span class="conv-preview">${preview}</span>${unread ? `<span class="unread">${unread > 99 ? '99+' : unread}</span>` : ''}</div>
     </div></li>`;
 }
@@ -1867,12 +1993,15 @@ function folderIt(container, open) {
 // 一个群连同它的私聊；在收纳组里就缩进
 function roomItemsHtml({ group, dms }, inFolder = false, folderId = null) {
   const id = group.room.id;
-  const open = !collapsed.has(id); // 正在看其中一个私聊也照样能收起（打开它的时候 openConv 会先展开）
+  const open = expandedDms.has(id);
   const hiddenUnread = open ? 0 : dms.reduce((n, d) => n + (S.unread.get(d.key) || 0), 0);
   const drag = inFolder ? { scope: `f:${folderId}`, key: id } : { scope: 'top', key: `r:${id}` };
   const out = [convItemHtml(group, { dmCount: dms.length, open, hiddenUnread, inFolder, folderId, drag })];
-  // 私聊只带缩进和拖动的信息：展开收起的箭头是群的，私聊左边不要
-  if (open) for (const d of byOrder(dms, (x) => x.dm, SIDE_ORDER.dms[id])) out.push(convItemHtml(d, { inFolder, folderId, drag: { scope: `d:${id}`, key: d.dm } }));
+  if (open && dms.length) {
+    const children = byOrder(dms, (x) => x.dm, SIDE_ORDER.dms[id])
+      .map((d) => convItemHtml(d, { inFolder, folderId, drag: { scope: `d:${id}`, key: d.dm } }));
+    out.push(`<li class="conv-dms" data-dms-for="${esc(id)}" role="presentation"><ul aria-label="${esc(tr('私聊'))}">${children.join('')}</ul></li>`);
+  }
   return out;
 }
 
@@ -1903,7 +2032,7 @@ function saveSideOrder(scope, keys) {
 }
 
 // 收纳组的头像：组名的第一个字（汉字、字母都行），配一个固定的颜色（按组随机分到，同一个组一直是同一个颜色）
-const FOLDER_COLORS = [
+const AVATAR_COLORS = [
   ['#6E8EF5', '#4A67D8'],
   ['#9B7CF0', '#7556D6'],
   ['#E9839E', '#C95C7C'],
@@ -1916,12 +2045,22 @@ const FOLDER_COLORS = [
 // 按「看到的一个字」切：👨‍👩‍👧 这种组合表情算一个字，不会被切成几个
 const graphemes = (s) => (window.Intl?.Segmenter ? [...new Intl.Segmenter().segment(s)].map((x) => x.segment) : [...s]);
 
-function folderColor(folder) {
+function avatarColor(folder) {
   const pick = folder.avatar?.color;
-  if (Number.isInteger(pick) && FOLDER_COLORS[pick]) return pick;
+  if (Number.isInteger(pick) && AVATAR_COLORS[pick]) return pick;
   let h = 0;
   for (const ch of String(folder.id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return h % FOLDER_COLORS.length;
+  return h % AVATAR_COLORS.length;
+}
+
+function roomAvatarMark(room) {
+  const avatar = room.avatar;
+  const image = avatar?.image || (avatar?.imageV ? `/api/rooms/${encodeURIComponent(room.id)}/avatar?v=${encodeURIComponent(avatar.imageV)}` : '');
+  if (image) return `<img class="room-avatar-mark" alt="" src="${esc(image)}">`;
+  const preset = S.roomAvatarPresets?.find(([id]) => id === avatar?.preset);
+  const [color] = AVATAR_COLORS[preset?.[3] ?? avatarColor({ id: room.id || room.name })];
+  const mark = preset?.[1] || graphemes(room.name?.trim() || '')[0]?.toUpperCase() || '字';
+  return `<span class="room-avatar-mark" aria-hidden="true" style="--room-avatar-color:${color}">${esc(mark)}</span>`;
 }
 
 // 自定义过的（右键「更换头像…」）优先：图片 > 自己写的字 > 组名的第一个字
@@ -1935,7 +2074,7 @@ function folderAvatar(folder) {
   const av = folder.avatar || {};
   const image = folderImageUrl(folder);
   if (image) return `<span class="folder-avatar has-image" style="background-image:url('${esc(image)}')"></span>`;
-  const [a, b] = FOLDER_COLORS[folderColor(folder)];
+  const [a, b] = AVATAR_COLORS[avatarColor(folder)];
   const first = graphemes(String(folder.name || '').trim())[0] || '·';
   const text = av.text || (/[a-z]/.test(first) ? first.toUpperCase() : first);
   // 浅色的头像上白字看不清（尤其是浅色模式），按底色自动换成深色字
@@ -1965,8 +2104,8 @@ async function openAvatarDialog(folderId) {
   const preview = () => {
     $('#avatar-preview').innerHTML = folderAvatar({ ...folder, avatar: draft });
     $('#btn-avatar-remove').hidden = !draft.image && !draft.imageV;
-    const cur = folderColor({ ...folder, avatar: draft });
-    $('#avatar-colors').innerHTML = FOLDER_COLORS.map(
+    const cur = avatarColor({ ...folder, avatar: draft });
+    $('#avatar-colors').innerHTML = AVATAR_COLORS.map(
       ([a, b], i) => `<button type="button" class="avatar-color${i === cur ? ' on' : ''}" data-color="${i}" style="background:linear-gradient(160deg,${a},${b})" aria-label="${tr('颜色 {n}', { n: i + 1 })}"></button>`,
     ).join('');
   };
@@ -2139,16 +2278,18 @@ function placeMenu(el, x, y) {
 
 function ctxItemHtml(label, item) {
   const arrow = item.sub
-    ? '<svg class="menu-arrow" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M3.6 2 7 5l-3.4 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    ? uiIcon('chevron-right', 14, 'menu-arrow')
     : '';
   // icon：菜单项前面的小图（比如成员头像），传进来的是现成的 HTML
   const icon = item.icon ? `<span class="menu-icon">${item.icon}</span>` : '';
   return `<button type="button" class="menu-item${item.danger ? ' danger' : ''}"><span class="menu-check"></span>${icon}<span class="menu-text"><span class="menu-label">${esc(label)}</span></span>${arrow}</button>`;
 }
 
-function openCtxMenu(items, x, y) {
-  delete $('#ctx-menu').dataset.for; // 是哪个按钮打开的：打开的那个按钮再点一下就收起（由调用方在打开后标上）
+function openCtxMenu(items, x, y, source) {
   const menu = $('#ctx-menu');
+  menu.style.removeProperty('max-height');
+  if (source) menu.dataset.for = source;
+  else delete menu.dataset.for;
   const sub = $('#ctx-sub');
   sub.hidden = true;
   menu.innerHTML = items.map((it) => ctxItemHtml(it.label, it)).join('');
@@ -2234,6 +2375,7 @@ function openRoomMenu(roomId, x, y) {
     .filter((f) => f.id !== room.folder)
     .map((f) => ({ label: f.name, act: () => setRoomFolder(roomId, f.id) }));
   const items = [
+    { label: room.joint ? tr('联合群设置') : room.members.length > 1 ? tr('群设置') : tr('聊天设置'), act: () => openDialog(room) },
     {
       label: tr('移到收纳组'),
       sub: [
@@ -2382,8 +2524,8 @@ function filtersHtml(convs) {
   return `${tab('all', tr('全部'), res.total + convs.length)}${tab('msgs', tr('消息'), res.total)}${tab('convs', tr('聊天'), convs.length)}<span class="spot-sep"></span>${fromSel}${roomSel}${reset}`;
 }
 
-const CHEVRON = '<svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2.2 3.8 5 6.6l2.8-2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const GO_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M6.5 9.5 10 6M7 6h3v3"/></svg>';
+const CHEVRON = uiIcon('chevron-down', 13);
+const GO_ICON = uiIcon('open', 16);
 
 function convRowHtml(c, i) {
   const name = c.dm ? `${highlight(agentLabel(c.dm), SP.q)}<span class="dm-tag">${tr('私聊')}</span>` : highlight(c.room.name, SP.q);
@@ -2558,6 +2700,7 @@ function renderShell() {
   const conv = currentConv();
   $('#welcome').hidden = !!conv;
   $('#chat').hidden = !conv;
+  syncChatEffects(conv);
   if (!conv) {
     requestAnimationFrame(reportDragRegions);
     return;
@@ -2580,27 +2723,30 @@ function renderShell() {
   // 顶部的模型按钮：群里显示所有成员，私聊只显示对方
   if (!$('#model-menu').hidden && !conv.room.members.includes($('#model-menu').dataset.agent)) closeModelMenu();
   $('#model-switch').classList.toggle('many', !dm && room.members.length > 2);
+  const modelOrder = dm ? [dm] : modelAgents(room.members);
   setHtml(
     $('#model-switch'),
-    (dm ? [dm] : room.members).map((a) => modelChipHtml(a, convRoom(conv, a))).join('') +
+    modelOrder.map((a) => modelChipHtml(a, convRoom(conv, a))).join('') +
       // 顶栏一行放不下时（窄窗口 + 成员多）只显示这一个按钮，点开是成员和各自的模型
-      (!dm && group ? `<button class="model-chip model-more" data-model-more aria-haspopup="menu" title="${esc(tr('成员和模型'))}"><span class="chip-stack">${room.members.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="chip-model">${tr('模型')}</span>${CHEVRON_SVG}</button>` : ''),
+      (!dm && group ? `<button class="model-chip model-more" data-model-more aria-haspopup="menu" title="${esc(tr('成员和模型'))}"><span class="chip-stack">${modelOrder.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="chip-model">${tr('模型')}</span>${CHEVRON_SVG}</button>` : ''),
   );
   const entry = $('#dm-entry');
   entry.hidden = dm || !group;
   // 窄窗口下这些头像收进一个按钮里（CSS 换），顶栏才不会被挤成两行
   entry.innerHTML = group && !dm
-    ? `<span class="muted">${tr('私聊')}</span>${room.members.map((a) => `<button class="dm-btn" data-dm="${esc(a)}" title="${esc(tr('私聊 {name}', { name: agentLabel(a) }))}">${avatarHtml(a)}</button>`).join('')}<button class="dm-btn dm-more" data-dm-menu title="${tr('私聊')}" aria-label="${tr('私聊')}"><span class="dm-stack">${room.members.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="dm-label">${tr('私聊')}</span>${CHEVRON_SVG}</button>`
+    ? `<span class="muted">${tr('私聊')}</span>${room.members.map((a) => `<button class="dm-btn" data-dm="${esc(a)}" title="${esc(tr('私聊 {name}', { name: agentLabel(a) }))}">${avatarHtml(a)}</button>`).join('')}<button class="dm-btn dm-more" data-dm-menu title="${tr('私聊')}" aria-label="${tr('私聊')}"><span class="dm-stack">${room.members.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="dm-label">${tr('私聊')}</span>${CHEVRON_SVG}${uiIcon('chat', 18, 'dm-icon')}</button>`
     : '';
-  $('#group-tools').hidden = !!dm || !group;
+  const hideMentions = !!dm || !group;
+  $('#group-tools').hidden = hideMentions;
+  $('#composer-target').hidden = hideMentions;
   // 手机上的 @ 按钮：只有群聊（两位以上）才有；私聊、单聊藏起来
-  $('#btn-at').hidden = !!dm || !group;
+  $('#btn-at').hidden = hideMentions;
   $('#btn-at').title = tr('提到谁（@）');
   $('#btn-at').setAttribute('aria-label', tr('提到谁'));
-  if (dm || !group) closeAtPanel();
+  if (hideMentions) closeAtPanel();
   setHtml($('#mention-all-icons'), room.members.map((a) => avatarHtml(a)).join(''));
   document.querySelectorAll('[data-mention]').forEach((b) => {
-    const id = b.dataset.who || { Claude: 'claude', ChatGPT: 'gpt', DeepSeek: 'deepseek', GLM: 'glm', Gemini: 'gemini', Grok: 'grok', Cursor: 'cursor', API: 'api' }[b.dataset.mention];
+    const id = b.dataset.who;
     b.hidden = id ? !room.members.includes(id) : false;
   });
   renderTargets(room, dm);
@@ -2612,11 +2758,10 @@ function renderShell() {
     : '';
 
   renderInputMirror(); // 换了群、改了成员，@ 谁有头像跟着变
-  syncToolsRow();
   syncJointMembers();
   buildMentionRes(); // 对方成员的名字要能认成 @
   syncJointMentionChips(room);
-  syncJointQuickMentions(room); // 联合群里自己的 @ 快捷按钮也写全名
+  syncQuickMentions(room);
   renderJointBar(); // 联合群：对方成员、在线状态、讨论档
   renderVisionHint(); // 换了聊天、换了模型：图片提醒跟着更新
   fitHead();
@@ -2664,13 +2809,6 @@ function fitHead() {
     requestAnimationFrame(reportDragRegions);
   }
   head.classList.toggle('stacked', !want && need > head.clientWidth);
-}
-
-// 输入框上面那一行：私聊、单聊又没在干活时整行收起来
-function syncToolsRow() {
-  const row = document.querySelector('.composer-tools');
-  row.hidden = $('#group-tools').hidden && $('#stop-controls').hidden;
-  fitTools();
 }
 
 const stepsListHtml = (steps) => `<ol>${steps.map(stepHtml).join('')}</ol>`;
@@ -2747,15 +2885,19 @@ function imagesHtml(roomId, images) {
     .join('')}</div>`;
 }
 
-const svgIcon = (d, w = 15) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-const COPY_ICON = svgIcon('<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.6"/><path d="M15.5 8.5V6.6A2.6 2.6 0 0 0 12.9 4H6.6A2.6 2.6 0 0 0 4 6.6v6.3a2.6 2.6 0 0 0 2.6 2.6h1.9"/>');
-const COPIED_ICON = svgIcon('<path d="m5 12.5 4.5 4.5L19 7.5"/>');
-const EDIT_ICON = svgIcon('<path d="M14.5 5.5 18.5 9.5"/><path d="M4 20l1-4.6L15.6 4.8a2 2 0 0 1 2.8 0l.8.8a2 2 0 0 1 0 2.8L8.6 19 4 20z"/>');
-const SPEAK_ICON = svgIcon('<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/>');
-const STOP_SPEAK_ICON = svgIcon('<rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor" stroke="none"/>');
-const FORWARD_ICON = svgIcon('<path d="M14 5l6 6-6 6"/><path d="M20 11H10a6 6 0 0 0-6 6v1.5"/>');
-const REPLY_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
+function filesHtml(roomId, files) {
+  if (!files?.length) return '';
+  return `<div class="msg-files">${files.map((file) => `<a class="msg-file" href="/api/rooms/${encodeURIComponent(roomId)}/attachments/${encodeURIComponent(file.id)}" download="${esc(file.name)}" title="${esc(file.name)}">${FILE_ICON}<span>${esc(file.name)}</span></a>`).join('')}</div>`;
+}
+
+const FILE_ICON = uiIcon('file', 16);
+const COPY_ICON = uiIcon('copy', 16);
+const COPIED_ICON = uiIcon('check', 16);
+const EDIT_ICON = uiIcon('edit', 16);
+const SPEAK_ICON = uiIcon('audio', 16);
+const STOP_SPEAK_ICON = uiIcon('stop', 16);
+const FORWARD_ICON = uiIcon('forward', 16);
+const REPLY_ICON = uiIcon('reply', 16);
 
 function whoLabel(from) {
   return from === 'user' ? tr('我') : agentLabel(from);
@@ -2775,7 +2917,7 @@ function plainSnippet(text, max = 80) {
 }
 
 function snippet(m) {
-  return m.text ? plainSnippet(m.text) : m.images?.length ? tr('[图片]') : '';
+  return m.text ? plainSnippet(m.text) : m.files?.[0]?.name || (m.images?.length ? tr('[图片]') : '');
 }
 
 // 引用：回复别人的消息时，气泡上方带一小段原话，点一下跳回原消息
@@ -2831,7 +2973,7 @@ function messageHtml(roomId, m, prev, conv) {
     const actions = `<div class="msg-actions">${time}${copyBtn}${act(`data-edit="${m.seq}"`, tr('编辑'), EDIT_ICON)}${replyBtn}</div>`;
     // 联合群里把自己发的标成「你」，和对方老板的消息区分开
     const mineName = jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
-    return `${sep}<div class="msg user" data-seq="${m.seq}">${avatarHtml('user')}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${text}${actions}</div></div>`;
+    return `${sep}<div class="msg user" data-seq="${m.seq}">${avatarHtml('user')}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${filesHtml(roomId, m.files)}${text}${actions}</div></div>`;
   }
   const dur = m.durationMs ? tr('用时 {time}', { time: fmtDur(m.durationMs) }) : '';
   // 过程步骤展开时才画出来（长对话里攒了上千步，一直放在页面上会拖慢整个聊天记录）
@@ -3210,7 +3352,7 @@ async function sendEdit() {
   const m = ed && findMessage(ed.seq);
   if (!m || !conv) return;
   const text = cleanMentions(ed.text).trim();
-  if (!text && !m.images?.length) return toast(tr('消息是空的'));
+  if (!text && !m.images?.length && !m.files?.length) return toast(tr('消息是空的'));
   if (text === String(m.text || '').trim()) return cancelEdit(); // 没改
   S.editMsg = null;
   rerenderMessage(m.seq);
@@ -3218,6 +3360,7 @@ async function sendEdit() {
     await api('POST', `/api/rooms/${conv.roomId}/messages`, {
       text,
       images: (m.images || []).map((i) => i.id),
+      files: (m.files || []).map((file) => file.id),
       dm: conv.dm || undefined,
       replyTo: m.replyTo?.seq,
       editOf: m.seq,
@@ -3315,7 +3458,43 @@ const compacting = (key) => {
   return last?.kind === 'compact' && (!!last.busy || String(last.text).startsWith('正在整理记忆'));
 };
 
+function waitingForPermission(run) {
+  return !run.side && [...S.permissions.values()].some((ask) => ask.roomId === run.roomId && ask.agent === run.agent);
+}
+
+function syncChatEffects(conv = currentConv(), runs = conv ? convRuns(conv) : []) {
+  if (!conv) {
+    ChatBackground.setWorking(false);
+    ChatCompanions.update('', []);
+    return;
+  }
+  const visibleRuns = new Map();
+  for (const run of runs) {
+    const working = !waitingForPermission(run);
+    if (!visibleRuns.has(run.agent) || working) visibleRuns.set(run.agent, { run, working });
+  }
+  ChatBackground.setWorking([...visibleRuns.values()].some(task => task.working));
+  if (!Appearance.backgroundEffect('companions')) {
+    ChatCompanions.update('', []);
+    return;
+  }
+  const members = new Set(conv.dm ? [conv.dm] : conv.room.members);
+  for (const id of visibleRuns.keys()) members.add(id);
+  ChatCompanions.update(conv.key, [...members].map(id => {
+    const task = visibleRuns.get(id);
+    const kind = baseOf(id);
+    return {
+      id,
+      kind: kind === 'api' ? apiCompanionStyle : kind,
+      name: jointDisplayFor(conv.room, id),
+      model: task?.run.model ? modelLabel(task.run.model) : '',
+      pose: task ? (task.working ? 'working' : 'waiting') : 'idle',
+    };
+  }));
+}
+
 function idleText(r, key) {
+  if (waitingForPermission(r)) return '';
   const idle = Date.now() - (S.liveAt.get(key) || r.startedAt);
   if (idle < IDLE_WARN) return '';
   const last = (S.live.get(key) || []).at(-1);
@@ -3438,9 +3617,29 @@ function liveSpacer() {
   return pad;
 }
 
+function renderPermissionCards() {
+  const conv = currentConv();
+  const box = $('#permission-cards');
+  const items = conv && !conv.dm ? [...S.permissions.values()].filter((ask) => ask.roomId === conv.roomId) : [];
+  const rendered = items.map((ask) => ask.id).join(',');
+  if (box.dataset.rendered === rendered) return;
+  box.dataset.rendered = rendered;
+  box.hidden = !items.length;
+  box.innerHTML = items.map((ask) => `<article class="permission-card" data-permission-id="${esc(ask.id)}">
+    <div class="permission-title">${avatarHtml(ask.agent)}<strong>${esc(tr('{name} 请求权限', { name: agentName(ask.agent) }))}</strong></div>
+    <p>${esc(ask.title || tr('工具权限'))}${ask.reason ? ` · ${esc(ask.reason)}` : ''}</p>
+    ${ask.command ? `<pre aria-label="${esc(tr('命令'))}">${esc(ask.command)}</pre>` : ''}
+    ${ask.path ? `<pre aria-label="${esc(tr('目录'))}">${esc(ask.path)}</pre>` : ''}
+    ${ask.scope ? `<pre>${esc(ask.scope)}</pre>` : ''}
+    <div class="permission-buttons"><button type="button" class="secondary" data-permission-answer="no">${tr('拒绝')}</button><button type="button" class="primary" data-permission-answer="yes">${tr('允许本次')}</button></div>
+  </article>`).join('');
+}
+
 function renderLive() {
+  renderPermissionCards();
   const conv = currentConv();
   const runs = conv ? convRuns(conv) : [];
+  syncChatEffects(conv, runs);
   const scrolls = saveLiveScroll();
   const anchor = liveAnchor();
 
@@ -3452,7 +3651,7 @@ function renderLive() {
       const shown = open ? all : all.slice(-3);
       const toggle = all.length
         ? `<button class="live-toggle${open ? ' open' : ''}" data-live-toggle="${esc(key)}">${open ? tr('收起过程 · {n} 步', { n: all.length }) : tr('展开过程 · {n} 步', { n: all.length })}
-            <svg viewBox="0 0 10 10" width="8" height="8"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
+            ${uiIcon('chevron-down', 13)}</button>`
         : '';
       const groupSide = r.side && !r.dm && !r.peer; // 本体在老板私聊里忙，分身先在群里回话
       const sideTag = r.side
@@ -3463,9 +3662,12 @@ function renderLive() {
       // 干活时也显示用的哪个模型、思考强度（和做完的回复同一个样子；跟随默认的显示默认的那个）
       const effortName = effortShortName(r.agent, r.model || '', r.effort || '');
       const liveModel = [modelShortName(r.agent, r.model || ''), effortName ? tr('思考 {level}', { level: effortName }) : ''].filter(Boolean).join(' · ');
+      const status = waitingForPermission(r) ? tr('等待你授权') : r.side
+        ? (groupSide ? tr('本体在私聊里忙，分身先来回一句') : r.peer ? tr('正在回复 {name}', { name: agentName(r.peer) }) : tr('正在回复你'))
+        : compacting(key) ? tr('正在整理记忆') : tr('正在干活');
       return `<div class="msg agent live from-${esc(baseOf(r.agent))}${enter}" data-live-card="${esc(key)}">${avatarHtml(r.agent)}<div class="msg-body"><div class="msg-name">${esc(agentLabel(r.agent))}${sideTag}${liveModel ? `<span class="msg-model">${esc(liveModel)}</span>` : ''}</div>
         <div class="bubble"><div class="live-head"><span class="typing"><i></i><i></i><i></i></span>
-        <span>${r.side ? (groupSide ? tr('本体在私聊里忙，分身先来回一句') : r.peer ? tr('正在回复 {name}', { name: agentName(r.peer) }) : tr('正在回复你')) : compacting(key) ? tr('正在整理记忆') : tr('正在干活')} · <span class="elapsed" data-start="${r.startedAt}">${fmtDur(Date.now() - r.startedAt)}</span></span>
+        <span>${esc(status)} · <span class="elapsed" data-start="${r.startedAt}">${fmtDur(Date.now() - r.startedAt)}</span></span>
         ${toggle}${
           r.side ? '' : `<button class="live-fresh-mini" data-agent="${esc(r.agent)}" title="${tr('会话太重、卡住时用：结束这一轮，换个新会话重来')}">${tr('换新会话')}</button>`
         }<button class="live-stop" data-agent="${esc(r.agent)}" data-only="${r.side ? 'side' : 'main'}">${tr('停止')}</button></div>
@@ -3481,41 +3683,23 @@ function renderLive() {
   if (!$('#live .live-steps.open') && $('#live-spacer')) $('#live-spacer').style.height = '0px';
   holdLiveAnchor(anchor);
   renderStopControls(conv);
-  syncToolsRow();
 }
 
-// 停止按钮只占一个位置，免得把输入框上面那一行挤成两行：一位在干活就是「停止 谁」；
-// 好几位在干就合成一个「全部停止」，要单独停某一位，点它干活气泡里的「停止」
+// 输入框上沿左边只有一个停止按钮。多位在干活时，可以去各自的工作卡片单独停止。
 function renderStopControls(conv) {
   const box = $('#stop-controls');
   const runs = conv ? S.runs.filter((r) => r.roomId === conv.roomId) : [];
   box.hidden = runs.length === 0;
-  // 窄屏上「停止」出现后要给 @ 名字让位置：CSS 靠这两个类决定什么时候先把「接着上一位」收起来
-  const tools = document.querySelector('.composer-tools');
-  tools?.classList.toggle('has-stop', runs.length > 0);
-  tools?.classList.toggle('has-stop-all', runs.length > 1);
   const who = stopControlWho;
   if (runs.length === 1) {
     const r = runs[0];
-    // 手机上一行要同时放下 @ 按钮、接着谁和停止：停止只写「停止」，谁在干活看头像和上面的气泡
-    const label = isNarrow() ? tr('停止') : tr('停止 {name}', { name: who(r) });
-    setHtml(box, `<button class="chip danger" data-stop="${esc(r.agent)}" data-only="${r.side ? 'side' : 'main'}" title="${esc(tr('停止 {name}', { name: who(r) }))}">${avatarHtml(r.agent)}${esc(label)}</button>`);
+    const label = tr('停止 {name}', { name: who(r) });
+    setHtml(box, `<button class="chip danger" data-stop="${esc(r.agent)}" data-only="${r.side ? 'side' : 'main'}" title="${esc(label)}">${avatarHtml(r.agent)}<span class="stop-label">${esc(label)}</span></button>`);
   } else if (runs.length > 1) {
     const faces = [...new Set(runs.map((r) => r.agent))].map((a) => avatarHtml(a)).join('');
     setHtml(box, `<button class="chip danger strong" data-stop="" title="${esc(tr('{names} 正在干活。要单独停某一位，点它气泡里的「停止」', { names: runs.map(who).join(LIST_SEP) }))}"><span class="chip-stack">${faces}</span>${tr('全部停止')}</button>`);
   } else setHtml(box, '');
-  fitTools();
   updateSendButton(); // 有人在干活、输入框空着时，手机上的发送键要变成停止
-}
-
-// 输入框上面那一行始终只占一行：电脑上放不下时 @ 按钮只留头像；手机上横着滚，名字都留着
-function fitTools() {
-  const row = document.querySelector('.composer-tools');
-  if (!row || row.hidden) return;
-  row.classList.remove('compact');
-  // 手机上放不下时在那一行里横着滚，@ 按钮仍然带头像和名字（只留头像看不出是谁）
-  const over = row.scrollWidth > row.clientWidth + 1;
-  row.classList.toggle('compact', over);
 }
 
 // ---------------- 消息区的滚动条和「回到最新」按钮 ----------------
@@ -3641,8 +3825,10 @@ function keepBottom(fn) {
 // ---------------- 状态与事件 ----------------
 
 function applyState(st) {
+  S.permissions = new Map((st.permissions || []).map((item) => [item.id, item]));
   S.rooms = st.rooms || [];
   S.agents = st.agents || {};
+  S.roomAvatarPresets = st.roomAvatarPresets || [];
   S.jointMembers = {};
   syncJointMembers(); // 先把对方成员的名字/头像备好，消息先画也能对上名字
   S.folders = st.folders || [];
@@ -3825,7 +4011,7 @@ function saveAttachDrafts() {
   const all = [...S.attachDrafts];
   if (S.current && S.attachments.length) all.push([S.current, S.attachments]); // 正在看的这个会话也存：粘了图没切走就关掉，下次也还在
   for (const [key, list] of all) {
-    const done = list.filter((a) => a.status === 'done' && a.id).map((a) => ({ id: a.id, roomId: a.roomId }));
+    const done = list.filter((a) => a.status === 'done' && a.id).map((a) => ({ id: a.id, roomId: a.roomId, ...(a.kind === 'file' ? { kind: 'file', name: a.name } : {}) }));
     if (done.length) out[key] = done;
   }
   storeSet('clawchat.attachDrafts', JSON.stringify(out));
@@ -3836,8 +4022,8 @@ function loadAttachDrafts() {
     for (const [key, list] of Object.entries(JSON.parse(storeGet('clawchat.attachDrafts') || '{}') || {})) {
       if (!Array.isArray(list)) continue;
       const atts = list
-        .filter((a) => /^[a-f0-9]{16}s?\.(png|jpg|gif|webp)$/.test(a?.id || '') && /^[a-f0-9]+$/.test(a?.roomId || ''))
-        .map((a) => ({ url: `/api/rooms/${a.roomId}/uploads/${a.id}`, status: 'done', id: a.id, error: '', roomId: a.roomId, fresh: false, remote: true }));
+        .filter((a) => /^[a-f0-9]+$/.test(a?.roomId || '') && (a.kind === 'file' ? /^[a-f0-9]{24}$/.test(a.id) && typeof a.name === 'string' : /^[a-f0-9]{16}s?\.(png|jpg|gif|webp)$/.test(a.id)))
+        .map((a) => ({ ...a, url: a.kind === 'file' ? '' : `/api/rooms/${a.roomId}/uploads/${a.id}`, status: 'done', error: '', fresh: false, remote: true }));
       if (atts.length) S.attachDrafts.set(key, atts);
     }
   } catch {}
@@ -3949,10 +4135,9 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   if (c.dm && !S.openedDms.has(key)) S.openedDms.set(key, Date.now());
   const switching = S.current !== key;
   if (switching) {
-    // 要打开的聊天在收起的收纳组、或者收起的群底下（比如从搜索里点过来）：先展开，免得侧栏里找不到它
+    // 要打开的聊天在收起的收纳组里（比如从搜索里点过来）：先展开收纳组。私聊列表只由自己的箭头控制。
     const folder = roomById(c.roomId)?.folder;
     if (folder && collapsedFolders.delete(folder)) storeSet('clawchat.folderCollapsed', JSON.stringify([...collapsedFolders]));
-    if (c.dm && collapsed.delete(c.roomId)) storeSet('clawchat.collapsed', JSON.stringify([...collapsed]));
     closeFind();
     saveDraft(S.current);
     stashAttachments(S.current); // 还没发出去的图片跟着这个会话收起来，切回来时还在
@@ -3997,7 +4182,7 @@ function notifyReply(roomId, m, key) {
     : m.pm
       ? `${agentName(m.from)} ${pmVerb(m)} ${agentName(m.pm)} · ${room.name}`
       : m.dm && !solo ? tr('{name}（私聊）', { name: agentName(m.from) }) : solo ? agentName(m.from) : `${agentName(m.from)} · ${room.name}`;
-  const body = plainSnippet(m.text, 140) || (m.images?.length ? tr('[图片]') : '');
+  const body = plainSnippet(m.text, 140) || m.files?.[0]?.name || (m.images?.length ? tr('[图片]') : '');
   if (hasNative()) return native({ type: 'notify', title, body, key });
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const n = new Notification(title, { body, tag: key, icon: '/favicon.png' });
@@ -4075,9 +4260,9 @@ function syncReplyTargets() {
   const { room, dm } = conv;
   $('#input').placeholder = placeholderFor(room, dm);
   const reply = replyAgentOf(conv);
-  const target = document.querySelector('.composer-tools .target');
+  const target = $('#composer-target .target');
   const note = $('#reply-target-note');
-  if (target) target.style.display = reply ? 'none' : ''; // .target 是 display:flex，用 hidden 盖不住
+  target.hidden = Boolean(reply);
   if (note) {
     note.hidden = !reply;
     if (reply) {
@@ -4099,7 +4284,7 @@ function renderTargets(room, dm) {
   const many = room.members.length > 2;
   const last = lastSpeakerOf(room);
   const dn = (a) => jointDisplayFor(room, a);
-  // 手机上下拉框是个小胶囊：「接着上一位」和电脑上一样带上是谁（括号里），其余选项写短一点
+  // 手机的 @ 面板里用更短的成员名称。
   const narrow = isNarrow();
   const targets = [
     ['last', last ? tr('接着上一位（{name}）', { name: dn(last) }) : tr('接着上一位')],
@@ -4107,8 +4292,10 @@ function renderTargets(room, dm) {
     ['sequential', many ? tr('大家依次回答') : tr('两位依次回答')],
     ...room.members.map((a) => [a, narrow ? dn(a) : tr('只发给 {name}', { name: dn(a) })]),
   ];
-  setHtml($('#default-target'), targets.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''));
-  $('#default-target').value = room.defaultTarget;
+  const select = $('#default-target');
+  setHtml(select, targets.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''));
+  select.value = room.defaultTarget;
+  select.title = select.selectedOptions[0]?.textContent || '';
   syncReplyTargets(); // 占位提示、回复期间的说明都按当前状态重算
 }
 
@@ -4208,15 +4395,20 @@ function handleEvent(ev) {
       renderConvs();
       keepBottom(renderLive);
       break;
+    case 'permission-request':
+      S.permissions.set(ev.id, ev);
+      if (currentConv()?.roomId === ev.roomId) keepBottom(renderLive);
+      break;
+    case 'permission-done':
+      S.permissions.delete(ev.id);
+      if (currentConv()?.roomId === ev.roomId) keepBottom(renderLive);
+      break;
     case 'usage':
       S.usage = ev.usage || {};
       renderUsage();
       break;
     case 'agents':
-      S.agents = ev.agents || {};
-      rebuildMembers();
-      renderShell();
-      renderEngines();
+      applyAgents(ev.agents);
       break;
     case 'rooms':
       S.rooms = ev.rooms || [];
@@ -4256,13 +4448,16 @@ function handleEvent(ev) {
       S.folders = ev.folders || [];
       renderConvs();
       break;
+    case 'wechat':
+      if ($('#dlg-settings').open) refreshWeChatSettings();
+      break;
     case 'engines':
       S.engines = ev.engines || {};
       renderEngines();
+      renderUsage();
       renderShell(); // 模型列表可能多了新模型
       refreshInstallButtons();
       if ($('#dlg-room')?.open) {
-        updateMemberStates();
         syncMemberFields(); // 登录、安装完成时，建群提示跟着更新
       }
       offerClaudeCode('start');
@@ -4336,10 +4531,10 @@ function connect() {
   };
 }
 
-// ---------------- 图片 ----------------
+// ---------------- 附件 ----------------
 
 function imageType(file) {
-  if (file.type && file.type.startsWith('image/')) return file.type;
+  if (Object.values(IMAGE_EXT_TYPES).includes(file.type)) return file.type;
   return IMAGE_EXT_TYPES[(file.name || '').split('.').pop().toLowerCase()] || '';
 }
 
@@ -4348,8 +4543,8 @@ function renderAttachments() {
   box.hidden = S.attachments.length === 0;
   box.innerHTML = S.attachments
     .map(
-      (a, i) => `<div class="att ${a.status}${a.fresh ? ' enter' : ''}">
-        <img src="${a.url}" alt="">
+      (a, i) => `<div class="att ${a.kind === 'file' ? 'att-file ' : ''}${a.status}${a.fresh ? ' enter' : ''}">
+        ${a.kind === 'file' ? `<span class="att-file-name" title="${esc(a.name)}">${FILE_ICON}<span>${esc(a.name)}</span></span>` : `<img src="${esc(a.url)}" alt="">`}
         ${a.status === 'uploading' ? `<span class="att-state">${tr('上传中…')}</span>` : a.status === 'error' ? `<span class="att-state" title="${esc(a.error)}">${tr('失败')}</span>` : ''}
         <button class="att-remove" data-i="${i}" title="${tr('移除')}">×</button>
       </div>`,
@@ -4400,7 +4595,7 @@ function renderVisionHint() {
   const box = $('#vision-hint');
   if (!box) return;
   const conv = currentConv();
-  const hasImages = S.attachments.some((a) => a.status === 'done');
+  const hasImages = S.attachments.some((a) => a.status === 'done' && a.kind !== 'file');
   if (!conv || !hasImages) {
     box.hidden = true;
     return;
@@ -4444,11 +4639,11 @@ function renderVisionHint() {
   box.hidden = false;
 }
 
-// 点「换成能看图的模型」：打开这一位的模型菜单；窄窗口里它收在「模型」按钮里，就点那个
+// 点「换成能看图的模型」：从顶栏打开这一位的模型菜单。
 function openModelMenuFor(agent) {
   const chip = document.querySelector(`#model-switch [data-menu="${agent}"]`);
-  if (chip && chip.offsetParent) return openModelMenu(agent, chip);
-  document.querySelector('#model-switch [data-model-more]')?.click();
+  const anchor = chip?.offsetParent ? chip : document.querySelector('#model-switch [data-model-more]');
+  if (anchor) openModelMenu(agent, anchor);
 }
 
 
@@ -4491,20 +4686,21 @@ async function prepareImage(file) {
 function addFiles(files) {
   const conv = currentConv();
   if (!conv) return;
-  const images = [...files].filter((f) => imageType(f));
-  if (!images.length) {
-    if (files.length) toast(tr('只能发图片'));
-    return;
-  }
-  for (const file of images.slice(0, 20 - S.attachments.length)) {
-    const att = { url: URL.createObjectURL(file), status: 'uploading', id: null, error: '', roomId: conv.roomId, fresh: true };
+  const incoming = [...files];
+  if (conv.room.joint && incoming.some((file) => !imageType(file))) toast(tr('联合群请用「发文件」发送普通附件'));
+  for (const file of incoming.filter((file) => !conv.room.joint || imageType(file)).slice(0, 20 - S.attachments.length)) {
+    const image = !!imageType(file);
+    const att = { kind: image ? 'image' : 'file', name: file.name, url: image ? URL.createObjectURL(file) : '', status: 'uploading', id: null, error: '', roomId: conv.roomId, fresh: true };
     S.attachments.push(att);
-    prepareImage(file)
-      .then(({ body, type }) => fetch(`/api/rooms/${conv.roomId}/uploads`, { method: 'POST', headers: { 'content-type': type, 'x-clawchat': '1' }, body }))
+    const payload = image ? prepareImage(file) : Promise.resolve({ body: file, type: file.type || 'application/octet-stream' });
+    payload.then(({ body, type }) => fetch(`/api/rooms/${conv.roomId}/${image ? 'uploads' : 'attachments'}`, {
+      method: 'POST', headers: { 'content-type': type, 'x-clawchat': '1', ...(!image && { 'x-clawchat-filename': encodeURIComponent(file.name) }) }, body,
+    }))
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || tr('上传失败'));
         att.id = data.id;
+        if (!image) att.name = data.name;
         att.status = 'done';
       })
       .catch((err) => {
@@ -4564,11 +4760,9 @@ function stopFromSend() {
 function autoGrow() {
   const el = $('#input');
   el.style.height = 'auto';
-  // 手机上没有边框，不用补这 2px；补了会比两边的按钮高出一截
-  const extra = isNarrow() ? 0 : 2;
-  const full = el.scrollHeight + extra; // scrollHeight 不含上下边框
-  // 手机上最多长到 5 行：再高会把输入框顶到顶栏上（键盘弹起来时尤其明显）
-  const max = isNarrow() ? 132 : 240;
+  const full = el.scrollHeight;
+  // 键盘弹出时沿用窄屏的高度限制，输入栏底部的操作仍然可见。
+  const max = parseFloat(getComputedStyle(el).maxHeight) || 240;
   el.style.height = `${Math.min(full, max)}px`;
   el.style.overflowY = full > max ? 'auto' : 'hidden';
   renderInputMirror();
@@ -4585,11 +4779,11 @@ const MENTION_SEP = '\u2003';
 const cleanMentions = (s) => String(s).replace(new RegExp(`@${MENTION_GAP}`, 'g'), '@').replace(new RegExp(MENTION_SEP, 'g'), ' ');
 // @ 谁认的写法：按成员表生成（多开的 ChatGPT2 也认，长的写法排前面），和 lib/hub.js 的 mentionTables 一致
 const ALL_WORDS = '所有人|全体成员|全体|大家|all|everyone';
-const BASE_ALIASES = { claude: ['claude', '克劳德'], gpt: ['chatgpt', 'gpt', 'codex'], deepseek: ['deepseek', '深度求索'], glm: ['glm', '智谱'], gemini: ['gemini', '谷歌'], grok: ['grok', '格罗克'], cursor: ['cursor'], api: ['api'] };
-let MENTION_WHO = {};
+const BASE_ALIASES = { claude: ['claude', '克劳德'], gpt: ['chatgpt', 'gpt', 'codex'], deepseek: ['deepseek', '深度求索'], dsh: ['deepseek harness', 'dsh', 'harness'], glm: ['glm', '智谱'], gemini: ['gemini', '谷歌'], grok: ['grok', '格罗克'], cursor: ['cursor'], api: ['api'] };
+let MENTION_WHO = Object.create(null);
 let MENTION_SHOW_RE, MENTION_TAIL_RE, MENTION_MSG_RE, MENTION_TAG_RE;
 function buildMentionRes() {
-  MENTION_WHO = {};
+  MENTION_WHO = Object.create(null);
   for (const a of AGENT_IDS) for (const w of S.agents?.[a]?.aliases || BASE_ALIASES[a] || [a]) MENTION_WHO[w.toLowerCase()] = a;
   // 联合群里对方的成员：@Claude·小王 这种写法认到成员 key
   for (const room of S.rooms || []) for (const m of room.jointMembers || []) {
@@ -4597,10 +4791,11 @@ function buildMentionRes() {
     MENTION_WHO[jointMemberDisplay(m).toLowerCase()] = m.key;
   }
   const names = Object.keys(MENTION_WHO).sort((x, y) => y.length - x.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  MENTION_SHOW_RE = new RegExp(`@(\\s?)(${names}|${ALL_WORDS})`, 'gi');
+  const end = '(?![A-Za-z0-9_-])';
+  MENTION_SHOW_RE = new RegExp(`@(\\s?)(${names}|${ALL_WORDS})${end}`, 'gi');
   MENTION_TAIL_RE = new RegExp(`(?:^|[^A-Za-z0-9_.])(@[ \\u2002]?(?:${names}|${ALL_WORDS})[ \\u2003]?)$`, 'i');
-  MENTION_MSG_RE = new RegExp(`(^|[^A-Za-z0-9_.])@(${names}|${ALL_WORDS.replace('|all', '')})`, 'gi');
-  MENTION_TAG_RE = new RegExp(`(^|[^A-Za-z0-9_.])@(${names})( ?)`, 'gi');
+  MENTION_MSG_RE = new RegExp(`(^|[^A-Za-z0-9_.])@(${names}|${ALL_WORDS.replace('|all', '')})${end}`, 'gi');
+  MENTION_TAG_RE = new RegExp(`(^|[^A-Za-z0-9_.])@(${names})${end}( ?)`, 'gi');
 }
 buildMentionRes();
 // 输入框里会显示成标签的 @成员：[{ start, end, who, gap, name }]（画标签、管光标都用这一份，判断一致）
@@ -4678,7 +4873,7 @@ async function sendMessage() {
     if (!mentionKeys.includes(k)) mentionKeys.push(k);
   }
   try {
-    await api('POST', `/api/rooms/${conv.roomId}/messages`, { text, images: sent.map((a) => a.id), dm: conv.dm || undefined, replyTo: reply?.seq, ...(mentionKeys.length ? { mentions: mentionKeys } : {}) });
+    await api('POST', `/api/rooms/${conv.roomId}/messages`, { text, images: sent.filter((a) => a.kind !== 'file').map((a) => a.id), files: sent.filter((a) => a.kind === 'file').map((a) => a.id), dm: conv.dm || undefined, replyTo: reply?.seq, ...(mentionKeys.length ? { mentions: mentionKeys } : {}) });
     for (const a of kept) URL.revokeObjectURL(a.url);
   } catch (err) {
     // 没发出去：字放回原来那个会话（这期间可能已经切到别的会话了）
@@ -4706,6 +4901,7 @@ const BASE_MENTION_ITEMS = [
   { id: 'claude', label: 'Claude', sub: 'Anthropic', insert: 'Claude', keys: ['claude', '克劳德'] },
   { id: 'gpt', label: 'ChatGPT', sub: 'OpenAI Codex', insert: 'ChatGPT', keys: ['chatgpt', 'gpt', 'codex', 'openai'] },
   { id: 'deepseek', label: 'DeepSeek', sub: tr('深度求索'), insert: 'DeepSeek', keys: ['deepseek', 'ds', '深度求索', 'shendu'] },
+  { id: 'dsh', label: 'DeepSeek Harness', sub: 'ACP · dsh', insert: 'DeepSeek Harness', keys: ['deepseek harness', 'dsh', 'harness'] },
   { id: 'glm', label: 'GLM', sub: tr('智谱'), insert: 'GLM', keys: ['glm', '智谱', 'zhipu', 'bigmodel'] },
   { id: 'gemini', label: 'Gemini', sub: 'Google', insert: 'Gemini', keys: ['gemini', '谷歌', 'google'] },
   { id: 'grok', label: 'Grok', sub: 'xAI', insert: 'Grok', keys: ['grok', '格罗克', 'xai'] },
@@ -4718,7 +4914,8 @@ let MENTION_ITEMS = BASE_MENTION_ITEMS;
 function buildMentionItems() {
   const out = [];
   for (const it of BASE_MENTION_ITEMS) {
-    out.push(it);
+    const member = S.agents?.[it.id];
+    out.push(member?.customName ? { ...it, label: member.name, insert: member.name, sub: member.defaultName, keys: [...it.keys, ...member.aliases] } : it);
     for (const a of AGENT_IDS.filter((x) => S.agents?.[x]?.base === it.id)) {
       const ag = S.agents[a];
       out.push({ id: a, label: ag.name, sub: tr('{name} 的 {n} 号', { name: S.agents[it.id]?.name || it.label, n: ag.n }), insert: ag.name, keys: ag.aliases || [a] });
@@ -4744,7 +4941,7 @@ function mentionQuery() {
   const el = mentionField();
   if (el.selectionStart !== el.selectionEnd) return null;
   const before = el.value.slice(0, el.selectionStart);
-  const m = before.match(/(?:^|[\s(（，。,.!?！？:：])@([^\s@]{0,20})$/);
+  const m = before.match(/(?:^|[\s(（，。,.!?！？:：])@([^\s@][^@\r\n]{0,47}|)$/);
   return m ? { start: el.selectionStart - m[1].length - 1, q: m[1].toLowerCase() } : null;
 }
 
@@ -4809,7 +5006,7 @@ function pastedMentions(text) {
   for (const m of text.matchAll(new RegExp(`@(${names})`, 'gi'))) {
     const end = m.index + m[0].length;
     if (m.index > 0 && /[A-Za-z0-9_.]/.test(text[m.index - 1])) continue; // me@claude 这种不算
-    if (/[A-Za-z0-9_]/.test(text[end] || '')) continue; // @Claudex 不是 @Claude
+    if (/[A-Za-z0-9_-]/.test(text[end] || '')) continue; // @Claudex 不是 @Claude
     if (!members.includes(MENTION_WHO[m[1].toLowerCase()])) continue;
     const space = text[end] === ' ';
     out += `${text.slice(last, m.index)}@${MENTION_GAP}${m[1]}${space ? MENTION_SEP : ''}`;
@@ -5195,7 +5392,7 @@ function insertMention(name, el = $('#input')) {
   editInput(el, start, end, token);
 }
 
-// 手机上的「@」面板：提到谁、以及不 @ 时发给谁（电脑上用输入框上面的那一行）
+// 手机上的「@」面板：提到谁，以及不 @ 时发给谁（电脑上用输入框底部的工具栏）。
 function closeAtPanel() {
   const p = $('#at-panel');
   if (p) p.hidden = true;
@@ -5262,16 +5459,16 @@ window.__clawchatPicked = (id, path) => {
   }
 };
 
-async function pickFolder() {
+async function pickFolder(multiple = false) {
   if (hasNative()) {
     return new Promise((resolve) => {
       const id = Math.random().toString(36).slice(2);
       pickResolvers.set(id, resolve);
-      native({ type: 'pickFolder', id });
+      native({ type: 'pickFolder', id, multiple });
     });
   }
-  const { path } = await api('POST', '/api/pick-folder');
-  return path;
+  const result = await api('POST', `/api/pick-folder${multiple ? '?multiple=1' : ''}`);
+  return multiple ? result.paths : result.path;
 }
 
 // 选一个要发给对方的文件：Mac 外壳用原生面板，浏览器里让本机服务弹系统对话框
@@ -5396,14 +5593,18 @@ async function switchEffort(agent, id) {
 // ---------------- 顶部的模型按钮和弹出菜单 ----------------
 // 每位一个小按钮：头像 + 模型 + 思考强度（GPT 开了快速模式再多一个闪电）；点开是菜单，分「模型」「思考强度」「速度」三组
 
-const FOLDER_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M1.8 4.2c0-.8.6-1.4 1.4-1.4h3l1.4 1.5h5.2c.8 0 1.4.6 1.4 1.4v6.1c0 .8-.6 1.4-1.4 1.4H3.2c-.8 0-1.4-.6-1.4-1.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
-const CHEVRON_SVG = '<svg class="chip-chevron" viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M2 3.6 5 6.6l3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const SCOPE_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5h16v10H9l-5 4z"/></svg>';
-const CHECK_SVG = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.2 6.4 4.8 9 9.8 3.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const FOLDER_SVG = uiIcon('folder', 14);
+const CHEVRON_SVG = uiIcon('chevron-down', 13, 'chip-chevron');
+const SCOPE_ICON = uiIcon('chat', 14);
+const CHECK_SVG = uiIcon('check', 15);
 
 // 现在实际用的模型、思考强度的名字（「默认」就显示默认对应的那个）
 function modelShortName(agent, id) {
-  if (id) return modelOptions(agent).find((o) => o.id === id)?.name || modelLabel(id);
+  if (id) {
+    const model = modelOptions(agent).find((o) => o.id === id);
+    if (model) return model.name;
+    if (allowsCustomModel(agent)) return modelLabel(id);
+  }
   const e = S.engines[AGENT_ENGINE[agent]] || {};
   return e.defaultLabel || (e.defaultModel ? modelLabel(e.defaultModel) : tr('默认'));
 }
@@ -5443,8 +5644,8 @@ function modelChipHtml(a, room) {
 
 // 模型能不能看图的小标记：true 能看（眼睛）、false 看不了（眼睛划掉）、null 还不确定（淡一点的眼睛）。
 // 没有这个字段（比如 Codex 的模型目录里没写）就什么都不画，别乱标。
-const EYE_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.6-6.2 9.5-6.2S21.5 12 21.5 12s-3.6 6.2-9.5 6.2S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>';
-const EYE_OFF_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.6-6.2 9.5-6.2S21.5 12 21.5 12s-3.6 6.2-9.5 6.2S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="m4 4 16 16"/></svg>';
+const EYE_SVG = uiIcon('eye', 16);
+const EYE_OFF_SVG = uiIcon('eye-off', 16);
 function visionMarkHtml(vision) {
   if (vision === true) return `<span class="vision-mark" title="${esc(tr('能看图'))}">${EYE_SVG}</span>`;
   if (vision === false) return `<span class="vision-mark off" title="${esc(tr('看不了图片：发过去它只会收到文件路径'))}">${EYE_OFF_SVG}</span>`;
@@ -5467,9 +5668,13 @@ function openModelMenu(agent, chip) {
   const owner = conv.dm ? dmView(conv.room, agent) : conv.room;
   const ai = aiTierFor(conv.room, agent, owner);
   const room = withAiTier(owner, agent, owner);
-  const cur = room.models?.[agent] || '';
   const opts = modelOptions(agent);
-  if (cur && !opts.some((o) => o.id === cur)) opts.push({ id: cur, name: tr('{name}（自定义）', { name: cur }) });
+  let cur = room.models?.[agent] || '';
+  const canCustomize = allowsCustomModel(agent);
+  if (cur && !opts.some((o) => o.id === cur)) {
+    if (canCustomize) opts.push({ id: cur, name: tr('{name}（自定义）', { name: cur }) });
+    else cur = '';
+  }
   let html = '';
   const imgs = sessionImages(conv.roomId, agent);
   if (heavyLevel(imgs)) {
@@ -5495,7 +5700,7 @@ function openModelMenu(agent, chip) {
     if (o.group) lastGroup = o.group;
     return head + menuItemHtml(`data-pick-model="${esc(o.id)}"`, `${esc(o.name)}${visionMarkHtml(o.vision)}`, descForUi(o.description), o.id === cur);
   }).join('');
-  html += menuItemHtml(`data-pick-model="${CUSTOM_MODEL}"`, tr('自定义模型…'), '', false);
+  if (canCustomize) html += menuItemHtml(`data-pick-model="${CUSTOM_MODEL}"`, tr('自定义模型…'), '', false);
   const efforts = effortsFor(agent, cur);
   if (efforts.length || room.efforts?.[agent]) {
     const curEffort = room.efforts?.[agent] || '';
@@ -5516,9 +5721,8 @@ function openModelMenu(agent, chip) {
   menu.dataset.agent = agent;
   menu.hidden = false;
   const r = chip.getBoundingClientRect();
-  const top = r.bottom + 6;
-  menu.style.top = `${top}px`;
-  menu.style.maxHeight = `${window.innerHeight - top - 12}px`;
+  menu.style.maxHeight = `${Math.max(0, window.innerHeight - r.bottom - 18)}px`;
+  menu.style.top = `${r.bottom + 6}px`;
   menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`;
   chip.classList.add('open');
   (menu.querySelector('[aria-checked="true"]') || menu.querySelector('.menu-item'))?.focus();
@@ -5635,10 +5839,8 @@ async function updateEngine(engine, btn) {
 // ---------------- 应用设置 ----------------
 
 function showSettingsTab(tab) {
-  const win = document.querySelector('.prefs-window');
   const panel = document.querySelector(`#dlg-settings [data-panel="${tab}"]`);
   const changed = panel && panel.hidden;
-  const from = win.offsetHeight;
   document.querySelectorAll('#settings-tabs [data-tab]').forEach((b) => {
     const on = b.dataset.tab === tab;
     b.setAttribute('aria-selected', String(on));
@@ -5646,207 +5848,103 @@ function showSettingsTab(tab) {
   });
   document.querySelectorAll('#dlg-settings [data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== tab));
   if (changed) $('#dlg-settings .prefs-body').scrollTop = 0; // 换一页从头看，别沿用上一页滚到的位置
-  if (changed && from && $('#dlg-settings').open && !reduceMotion()) {
-    replay(panel, 'enter');
-    win.style.height = 'auto';
-    const to = win.offsetHeight;
-    win.style.height = `${from}px`;
-    void win.offsetHeight;
-    win.classList.add('resizing');
-    win.style.height = `${to}px`;
-    clearTimeout(showSettingsTab.timer);
-    showSettingsTab.timer = setTimeout(() => {
-      win.classList.remove('resizing');
-      win.style.height = '';
-    }, 300);
-  }
+  if (changed && !reduceMotion()) replay(panel, 'enter');
   if (tab === 'engines') refreshEngines(true);
 }
 
-// ---------------- 手机访问（Tailscale） ----------------
-const REMOTE = { info: null, busy: false };
-const ANDROID = { info: null, busy: false, error: '' };
-const isAndroidApp = () => /ClawChatAndroid/i.test(navigator.userAgent);
+// ---------------- 应用连接 ----------------
 const isLocalHost = () => ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(location.hostname);
-// 服务端的报错里可能带 Tailscale 开通 HTTPS 的链接：转成能点的（先转义，再单独把网址找出来）
-const linkify = (text) => esc(String(text)).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+const WECHAT = { info: null, busy: false };
+const WECHAT_PENDING = new Set(['preparing', 'scan', 'confirm', 'pin']);
 
-async function refreshRemote() {
-  try {
-    REMOTE.info = await api('GET', '/api/remote');
-  } catch {
-    REMOTE.info = null;
-  }
-  renderRemote();
+function renderWeChatSettings(info) {
+  WECHAT.info = info;
+  const pending = WECHAT_PENDING.has(info.status);
+  const room = $('#wechat-room');
+  const rooms = S.rooms.filter((r) => !r.joint);
+  const requestedRoom = info.bound || pending ? info.roomId : room.value || currentConv()?.roomId || (rooms.length === 1 ? rooms[0].id : '');
+  room.replaceChildren(new Option(tr('选择一个聊天'), ''), ...rooms.map((r) => new Option(r.name, r.id)));
+  room.value = rooms.some((r) => r.id === requestedRoom) ? requestedRoom : '';
+  room.disabled = pending || WECHAT.busy;
+  const activeBinding = info.bound && !pending && !['reauthorize', 'qr-error'].includes(info.status);
+  $('#wechat-toggle-row').hidden = !activeBinding;
+  $('#wechat-enabled').checked = info.enabled;
+  $('#wechat-enabled').disabled = WECHAT.busy || !room.value;
+  const scan = $('#wechat-scan');
+  scan.hidden = pending || (info.bound && !['reauthorize', 'qr-error'].includes(info.status));
+  scan.disabled = WECHAT.busy || !room.value;
+  scan.textContent = info.bound || info.status === 'qr-error' ? tr('重新扫码') : tr('扫码绑定微信');
+  $('#wechat-cancel').hidden = !pending;
+  $('#wechat-unlink').hidden = !info.bound || pending;
+  $('#wechat-unlink').disabled = WECHAT.busy;
+  $('#wechat-confirm-pin').disabled = WECHAT.busy;
+  $('#wechat-pin-form').hidden = info.status !== 'pin';
+  $('#wechat-qr').hidden = !info.image || info.status === 'pin';
+  const qr = $('#wechat-qr-image');
+  if (info.image) qr.src = info.image;
+  else qr.removeAttribute('src');
+
+  const states = {
+    unbound: rooms.length ? tr('未绑定') : tr('先建一个聊天，再绑定微信。'),
+    preparing: tr('正在获取微信二维码…'),
+    scan: tr('请用手机微信扫一扫。'),
+    confirm: tr('请在手机微信上确认。'),
+    pin: tr('请输入手机微信显示的验证码。'),
+    connecting: tr('已绑定，正在连接微信…'),
+    connected: tr('已绑定微信'),
+    paused: tr('微信收发已暂停'),
+    reconnecting: tr('已绑定，微信正在重连…'),
+    reauthorize: tr('微信授权已过期，请重新扫码。'),
+    'needs-room': tr('已绑定微信'),
+  };
+  const errors = {
+    network: tr('暂时连不上微信，请稍后重试。'),
+    room: tr('绑定的聊天不可用，请重新选择。'),
+    send: tr('微信回复未能送达。'),
+    storage: tr('无法保存微信绑定，请检查本机数据目录。'),
+    account: tr('微信没有返回完整的账号信息，请重新扫码。'),
+    'qr-expired': tr('二维码已过期，请重新扫码。'),
+    'wrong-pin': tr('验证码不匹配，请重试。'),
+    blocked: tr('微信已暂停本次验证，请稍后重新扫码。'),
+    'already-bound': tr('此微信已有绑定，请在微信的 ClawBot 管理中查看。'),
+  };
+  const status = $('#wechat-status');
+  status.textContent = [states[info.status], errors[info.error]].filter(Boolean).join(' ');
+  status.classList.toggle('error', !!info.error);
+  $('#wechat-section').hidden = false;
 }
 
-function renderRemote() {
-  const toggle = $('#remote-toggle');
-  const hint = $('#remote-hint');
-  const row = $('#remote-url-row');
-  if (!toggle) return;
-  const info = REMOTE.info;
-  if (!info) {
-    toggle.checked = false;
-    toggle.disabled = true;
-    row.hidden = true;
-    hint.hidden = false;
-    hint.textContent = tr('正在读取手机访问的状态…');
-    return;
-  }
-  const local = isLocalHost();
-  const ready = info.tailscale === 'ready';
-  toggle.checked = !!info.enabled;
-  toggle.disabled = REMOTE.busy || !local || (!info.enabled && !ready);
-  row.hidden = !(info.enabled && info.url);
-  if (!row.hidden) {
-    const a = $('#remote-url');
-    a.textContent = info.url;
-    a.href = info.url;
-    a.title = info.url;
-  }
-  const lines = [];
-  if (!local) lines.push(tr('手机访问的开关只能在电脑上改。'));
-  if (info.tailscale === 'missing') lines.push(info.error || tr('这台电脑上还没装 Tailscale，先安装再回来打开。'));
-  else if (info.tailscale === 'stopped') lines.push(info.error || tr('先在电脑上打开 Tailscale 并登录。'));
-  if (info.enabled && info.login) lines.push(tr('只允许 {login} 的设备访问。', { login: info.login }));
-  else if (info.tailscale === 'ready' && !info.enabled && info.login) lines.push(tr('打开后，只有 {login} 的设备能通过 Tailscale 访问。', { login: info.login }));
-  if (REMOTE.busy) lines.push(tr('正在配置…第一次用可能要十几秒。'));
-  if (info.error && info.tailscale === 'ready') lines.push(info.error); // 打开失败（比如要去网页上开通 HTTPS）
-
-  hint.hidden = !lines.length;
-  hint.innerHTML = lines.map((x) => linkify(x)).join('<br>');
+async function refreshWeChatSettings() {
+  if (!isLocalHost()) return;
+  try { renderWeChatSettings(await api('GET', '/api/wechat')); }
+  catch (err) { toast(err.message); }
 }
 
-async function setRemote(on) {
-  if (REMOTE.busy) return;
-  REMOTE.busy = true;
-  renderRemote();
+async function changeWeChat(action, fields = {}) {
+  if (!WECHAT.info || (WECHAT.busy && action !== 'cancel')) return;
+  WECHAT.busy = true;
   try {
-    const info = await api('POST', '/api/remote', { enabled: on });
-    REMOTE.info = info;
-    if (on && !info.enabled) toast(tr('没能打开手机访问，看看下面的说明'), 6000);
-    else toast(on ? tr('手机访问已打开') : tr('手机访问已关闭'));
+    await api('POST', '/api/wechat', { action, ...fields });
+    if (action === 'pin') $('#wechat-pin').value = '';
+    WECHAT.busy = false;
+    await refreshWeChatSettings();
   } catch (err) {
-    REMOTE.info = { ...(REMOTE.info || {}), error: err.message };
-    toast(err.message, 6000);
-  } finally {
-    REMOTE.busy = false;
-    renderRemote();
-  }
-}
-
-async function copyRemoteUrl() {
-  const url = REMOTE.info?.url || '';
-  if (!url) return;
-  try {
-    await navigator.clipboard.writeText(url);
-    toast(tr('地址已复制'));
-    // 按钮上也打个勾，过一会儿变回来
-    const btn = $('#remote-copy');
-    btn.textContent = tr('已复制');
-    btn.classList.add('done');
-    clearTimeout(copyRemoteUrl.timer);
-    copyRemoteUrl.timer = setTimeout(() => { btn.textContent = tr('复制'); btn.classList.remove('done'); }, 1600);
-  } catch {
-    toast(tr('复制不了，请手动选中地址复制'));
-  }
-}
-
-// 安卓 App：能不能打包、打好了没有（服务端 GET /api/android）。在 App 里打开时只显示「App 设置」跳回填地址那一页
-async function refreshAndroid() {
-  if (!isAndroidApp()) {
-    try {
-      ANDROID.info = await api('GET', '/api/android');
-      ANDROID.error = '';
-    } catch (err) {
-      ANDROID.info = null;
-      ANDROID.error = err.message;
-    }
-  }
-  renderAndroid();
-}
-
-function renderAndroid() {
-  const row = $('#android-row');
-  if (!row) return;
-  const dl = $('#android-download');
-  const appLink = $('#android-settings');
-  const note = $('#android-note');
-  const hint = $('#android-hint');
-  if (isAndroidApp()) {
-    dl.hidden = true;
-    appLink.hidden = false;
-    note.textContent = tr('换地址、开关通知');
-    hint.hidden = true;
-    return;
-  }
-  appLink.hidden = true;
-  const info = ANDROID.info;
-  if (ANDROID.error) {
-    dl.hidden = true;
-    note.textContent = tr('读取不到安卓 App 的状态');
-  } else if (!info) {
-    dl.hidden = true;
-    note.textContent = tr('正在读取…');
-  } else if (!info.canBuild) {
-    dl.hidden = true;
-    note.textContent = tr('这台电脑没装 Android SDK，打不了安卓 App');
-  } else {
-    dl.hidden = false;
-    dl.textContent = ANDROID.busy ? tr('正在准备…') : tr('下载安装');
-    dl.classList.toggle('disabled', ANDROID.busy);
-    dl.setAttribute('aria-disabled', ANDROID.busy ? 'true' : 'false');
-    note.textContent = info.built
-      ? info.current
-        ? tr('App 已是最新（{version}）', { version: info.built })
-        : tr('App 已打好（{version}），这次下载会重新打包', { version: info.built })
-      : tr('第一次点会先打包，大约 3 秒');
-  }
-  const showHint = !!info?.canBuild;
-  hint.hidden = !showHint;
-  hint.textContent = showHint ? tr('手机上要先装 Tailscale、登录同一个账号；安装时手机会提示「允许安装未知来源的应用」，点允许。') : '';
-}
-
-// 点下载：打包可能要几秒，按钮上显示「正在准备…」，好了再交给浏览器保存
-async function downloadAndroid(e) {
-  e.preventDefault();
-  if (ANDROID.busy || isAndroidApp() || !ANDROID.info?.canBuild) return;
-  ANDROID.busy = true;
-  renderAndroid();
-  try {
-    const res = await fetch('/api/android/apk', { cache: 'no-store' });
-    if (!res.ok) {
-      let message = '';
-      try {
-        message = (await res.json())?.error || '';
-      } catch {}
-      throw new Error(message || tr('下载失败'));
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'ClawChat.apk';
-    a.rel = 'noopener';
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-    toast(tr('安卓 App 已下载'));
-    await refreshAndroid();
-  } catch (err) {
-    toast(err.message, 6000);
-  } finally {
-    ANDROID.busy = false;
-    renderAndroid();
+    WECHAT.busy = false;
+    renderWeChatSettings(WECHAT.info);
+    const status = $('#wechat-status');
+    status.classList.add('error');
+    status.textContent = err.message;
   }
 }
 
 async function openSettings(tab = 'general') {
   const dlg = $('#dlg-settings');
   $('#quit-section').hidden = hasNative(); // Mac 应用按 ⌘Q 退出；Windows 和浏览器里在这里退出
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) {
+    $('#android-connection').hidden = !/ClawChatAndroid/i.test(navigator.userAgent);
+    dlg.showModal();
+    refreshWeChatSettings();
+  }
   reportDragRegions();
   showSettingsTab(tab);
   renderEngines();
@@ -5857,11 +5955,10 @@ async function openSettings(tab = 'general') {
     if (!$('#dlg-settings')?.open) return clearInterval(renderUsage.timer);
     renderUsage();
   }, 60000);
-  refreshRemote();
-  refreshAndroid();
   try {
     const info = await api('GET', '/api/app');
     S.app = info;
+    $('#desktop-workspaces-settings').hidden = !info.bundled || !isLocalHost();
     const tilde = (p) => (IS_WIN ? String(p || '') : String(p || '').replace(/^\/Users\/[^/]+/, '~')); // 像访达一样把个人目录写成 ~
     $('#set-data-dir').textContent = tilde(info.dataDir);
     $('#set-data-dir').title = info.dataDir;
@@ -5881,6 +5978,35 @@ async function openSettings(tab = 'general') {
   if (tab === 'update') checkForUpdate(true);
 }
 window.__clawchatOpenSettings = (tab) => openSettings(tab || 'general');
+
+async function connectDesktopWorkspaces() {
+  const button = $('#btn-connect-desktop-workspaces');
+  if (!S.app?.bundled || !isLocalHost() || button.disabled) return;
+  const status = $('#desktop-workspaces-status');
+  button.disabled = true;
+  try {
+    if ((await askConfirm({
+      title: tr('连接桌面工作区…'),
+      text: tr('为当前 ClawChat 的群会话启用 Codex 项目登记，并连接 DeepSeek Harness 桌面。'),
+      ok: tr('连接'),
+    })) !== true) return;
+    status.hidden = false;
+    status.textContent = tr('正在连接…');
+    const result = await api('POST', '/api/app/desktop-workspaces');
+    status.textContent = result.harness
+      ? tr('Codex 项目登记已启用。重开 DeepSeek Harness 即可同步工作区。')
+      : tr('Codex 项目登记已启用。请打开 DeepSeek Harness 后重试连接。');
+  } catch (err) {
+    status.hidden = false;
+    status.textContent = err.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+window.__clawchatConnectDesktopWorkspaces = async () => {
+  await openSettings('engines');
+  await connectDesktopWorkspaces();
+};
 
 // 有新版本（或者新版本已经下载好、等重启）：左下角「设置」右边亮出更新按钮（仿 ChatGPT）
 function setUpdateDot(on, res = null) {
@@ -6118,7 +6244,7 @@ function showRestarting() {
 }
 
 // 换新会话前先问老板：谁来给它交代情况。可以选群里另一位 AI（默认是上一个给它派活的）、不用交代（它自己看记录），或者老板自己来
-const NOTE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M10 12.5h5M10 16h5"/></svg>`;
+const NOTE_ICON = uiIcon('file', 19);
 
 async function askFresh(agent, roomId) {
   const room = roomById(roomId);
@@ -6285,9 +6411,12 @@ async function loadSessions(room) {
         const bar = s.used && s.window
           ? `<span class="usage-bar${ctxLevel > 1 ? ' bad' : ctxLevel ? ' warn' : ''}"><i style="width:${Math.min(100, Math.max(1, ratio * 100)).toFixed(1)}%"></i></span>`
           : '';
+        const openCodex = s.openCodex
+          ? `<small><button type="button" class="link-btn" data-open-codex="${esc(a)}">${tr('在 Codex 中打开')}</button></small>`
+          : '';
         return `<div class="list-row top session-row">${avatarHtml(a)}<span class="row-text"><b>${esc(agentName(a))}</b><small class="usage-text${level > 1 ? ' bad' : level ? ' warn' : ''}">${esc(
           advice ? tr('{text}，{advice}', { text: parts.join(' · '), advice }) : parts.join(' · '),
-        )}</small>${bar}<small class="fresh-tip">${esc(FRESH_TIPS[a] || '')}</small></span><button type="button" class="secondary" data-fresh="${esc(a)}"${s.has || s.busy ? '' : ' disabled'}>${tr('换新会话')}</button></div>`;
+        )}</small>${bar}<small class="fresh-tip">${esc(FRESH_TIPS[a] || '')}</small>${openCodex}</span><button type="button" class="secondary" data-fresh="${esc(a)}"${s.has || s.busy ? '' : ' disabled'}>${tr('换新会话')}</button></div>`;
       })
       .join('');
   } catch (err) {
@@ -6381,17 +6510,6 @@ function refreshEngines(force = false) {
   api('POST', '/api/engines/refresh').catch(() => {}); // 有变化会通过事件推回来
 }
 
-// 群设置里的下拉框做成 macOS 的弹出按钮：带框，宽度刚好包住选中的字（原生下拉框默认按最长的选项算宽度）
-const measureCtx = document.createElement('canvas').getContext('2d');
-function fitSelects(root = $('#dlg-room')) {
-  root.querySelectorAll('.group-box select').forEach((sel) => {
-    const cs = getComputedStyle(sel);
-    measureCtx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    const w = measureCtx.measureText(sel.selectedOptions[0]?.textContent || '').width;
-    sel.style.width = `${Math.ceil(w + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 2)}px`;
-  });
-}
-
 function formField(name) {
   return $('#room-form').elements.namedItem(name);
 }
@@ -6408,7 +6526,6 @@ function fillModelOptions(room) {
   }
   formField('fastGpt').value = room?.fast?.gpt ? '1' : '';
   refreshSpeedField();
-  fitSelects();
 }
 
 // 群设置里单独的「速度」分区：ChatGPT 在群里、当前模型支持快速模式才显示
@@ -6455,15 +6572,18 @@ async function switchModel(agent, id, custom = false) {
 
 function syncMemberFields() {
   const members = AGENT_IDS.filter((a) => formField(fieldName('member', a)).checked);
+  updateMemberStates();
+  if (!$('#clone-picker').hidden) renderClonePicker();
   // 加入方的「协作」归主持方管，不显示
   $('#group-fields').hidden = members.length < 2 || roomById(S.editing)?.joint?.role === 'guest';
+  $('#room-avatar-fields').hidden = members.length < 2 && !roomById(S.editing)?.joint;
 
   for (const a of AGENT_IDS) $(`#field-model-${a}`).hidden = !members.includes(a);
   refreshSpeedField();
   formField('name').placeholder = members.length === 1 ? tr('留空就叫「{name}」', { name: agentLabel(members[0]) }) : tr('比如：今天争取不加班');
   // 勾了还不能用的成员，提前说一声（不拦着，先建好也行）；没装的直接给「安装」按钮
   const hint = $('#member-hint');
-  hint.innerHTML = memberHintHtml(members);
+  hint.innerHTML = compactRoomMembers() ? '' : memberHintHtml(members);
   hint.hidden = !hint.textContent.trim();
   // 自己换档那一块：多开了成员就补一行；勾选变化只切显隐，不重置已经填的值
   if (S.editing && !$('#auto-switch-fields')?.hidden) {
@@ -6509,9 +6629,9 @@ function defaultMembers() {
   return ready.length ? ready : ['claude', 'gpt'];
 }
 
-// 成员勾选框：这台电脑上用不了的（比如没登录 Claude、没装 Codex）默认不出现；已经在群里的照常显示。
-// 想加还没装好的，点「显示全部」
-// 这位现在用不了的原因，写在小字里（没装 / 没登录 / 没填 Key）：卡片照样显示，只是默认不勾
+const compactRoomMembers = () => !!S.editing && !roomById(S.editing)?.joint;
+
+// 这位现在用不了的原因，供建群时的程序状态提示使用。
 function memberIssue(a) {
   const b = baseOf(a);
   const E = S.engines;
@@ -6519,6 +6639,7 @@ function memberIssue(a) {
   if (b === 'claude') return !E.claude?.path ? tr('没装') : E.claude.loggedIn === false ? tr('没登录') : '';
   if (b === 'gpt') return !E.codex?.path ? tr('没装') : E.codex.error ? tr('要升级 Codex') : E.codex.loggedIn === false ? tr('没登录') : '';
   if (b === 'gemini') return E.gemini?.ok ? '' : E.gemini?.path ? tr('还没配好') : tr('没装');
+  if (b === 'dsh') return E.dsh?.ok ? '' : E.dsh?.path ? tr('还没配好') : tr('没装');
   if (b === 'grok') return !E.grok?.path ? tr('没装') : E.grok.loggedIn === false ? tr('没登录') : E.grok.error ? tr('要升级 Grok') : '';
   if (b === 'cursor') return !E.cursor?.path ? tr('没装') : E.cursor.loggedIn === false ? tr('没登录') : E.cursor.error ? tr('要升级 Cursor') : '';
   if (b === 'api') {
@@ -6534,27 +6655,36 @@ function memberIssue(a) {
   return e.ok ? '' : tr('API Key 不对');
 }
 
-// 成员卡片：用不了的也全部列出来，副标题换成原因（原来的说明先记在 data-sub 里，能用了再换回来）
+// 群设置只展示已启用且可用的成员，保留暂时掉线成员的勾选值。
 function updateMemberStates() {
+  const compact = compactRoomMembers();
   for (const a of AGENT_IDS) {
     const box = formField(fieldName('member', a));
     const el = box?.closest('.member');
     if (!el) continue;
     const small = el.querySelector('.member-name small');
+    small.parentElement.firstChild.nodeValue = agentName(a);
+    const modelLabel = $(`#field-model-${a} > .with-icon`)?.lastChild;
+    if (modelLabel?.nodeType === Node.TEXT_NODE) modelLabel.nodeValue = agentName(a);
     if (!el.dataset.sub) el.dataset.sub = small.textContent;
     const issue = memberIssue(a);
+    el.hidden = compact && (!box.checked || !memberReady(a));
     small.textContent = issue || el.dataset.sub;
     el.classList.toggle('unready', !!issue);
     el.title = issue ? tr('{name} 现在用不了：{reason}。可以先勾上建群，装好、登录或填上 Key 之后就能用。', { name: agentName(a), reason: issue }) : '';
   }
 }
 
-// 「＋ 多开一位」：在这个群里再加一位同账号的 AI。先选是谁，选完在成员格子里多一张 2 号卡片并勾上；
-// 保存时服务端才真正开出来（编号取这个群还没用的最小号）
+// 群设置从同一个入口加入已连接的成员或多开同账号的成员。
 function renderClonePicker() {
   const box = $('#clone-picker');
-  box.innerHTML = BASE_IDS.map((b) => `<button type="button" class="clone-pick" data-clone-base="${esc(b)}">${avatarHtml(b)}<span>${esc(agentName(b))}</span></button>`).join('');
-  box.querySelectorAll('[data-clone-base]').forEach((btn) => (btn.onclick = () => addCloneMember(btn.dataset.cloneBase)));
+  const compact = compactRoomMembers();
+  const available = compact ? AGENT_IDS.filter((a) => memberReady(a) && !formField(fieldName('member', a)).checked) : [];
+  const copies = BASE_IDS.filter((b) => !compact || (memberReady(b) && !available.includes(b)));
+  box.innerHTML = [
+    ...available.map((a) => `<button type="button" class="clone-pick" data-add-member="${esc(a)}">${avatarHtml(a)}<span>${esc(agentName(a))}</span></button>`),
+    ...copies.map((b) => `<button type="button" class="clone-pick" data-clone-base="${esc(b)}">${avatarHtml(b)}<span>${esc(compact ? tr('多开 {name}', { name: agentName(b) }) : agentName(b))}</span></button>`),
+  ].join('') || `<span class="hint">${tr('请先在「设置 → 程序与模型」连接成员。')}</span>`;
 }
 
 function addCloneMember(base) {
@@ -6563,15 +6693,20 @@ function addCloneMember(base) {
   while (n <= 9 && checked.has(`${base}${n}`)) n++;
   if (n > 9) return toast(tr('{name} 最多开到 9 号', { name: agentName(base) }));
   const id = `${base}${n}`;
-  $('#clone-picker').hidden = true;
   if (!S.agents[id]) PENDING_CLONES.add(id);
   rebuildMembers();
+  selectRoomMember(id);
+}
+
+function selectRoomMember(id) {
+  $('#clone-picker').hidden = true;
   const box = formField(fieldName('member', id));
   if (!box) return;
   box.checked = true;
   fillModelRow(id);
   syncMemberFields();
-  updateMemberStates();
+  renderMemberWorkspaces();
+  $('#btn-clone-add').focus({ preventScroll: true });
   box.closest('.member')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -6656,7 +6791,116 @@ function renderRoomTabs(room) {
   }
 }
 
+function extraWorkspacePaths() {
+  const inputs = $('#workspace-dirs').querySelectorAll('input');
+  return [...new Set([...inputs].map((input) => input.value.trim()).filter(Boolean))];
+}
+
+function fillExtraWorkspacePaths(paths) {
+  const label = esc(tr('授权目录'));
+  const remove = esc(tr('移除目录'));
+  $('#workspace-path-list').innerHTML = paths.map((dir) => `<div class="workspace-path">
+    <input type="text" value="${esc(dir)}" aria-label="${label}" autocomplete="off" spellcheck="false">
+    <button type="button" class="secondary workspace-action" data-remove-workspace title="${remove}" aria-label="${remove}">${uiIcon('minus', 18)}</button>
+  </div>`).join('');
+  $('#workspace-draft').value = '';
+}
+
+function addExtraWorkspacePaths(paths) {
+  const cwd = formField('cwd').value.trim();
+  const dirs = [...extraWorkspacePaths(), ...paths.map((dir) => dir.trim())];
+  fillExtraWorkspacePaths([...new Set(dirs)].filter((dir) => dir && dir !== cwd));
+  renderMemberWorkspaces();
+}
+
+let roomDialogVersion = 0;
+
+async function chooseWorkspacePaths(asPrimary) {
+  const version = roomDialogVersion;
+  const isCurrent = () => $('#dlg-room').open && version === roomDialogVersion;
+  $('#btn-pick').disabled = $('#btn-pick-extra').disabled = true;
+  try {
+    const paths = await pickFolder(true) || [];
+    if (!isCurrent() || !paths.length) return;
+    if (asPrimary) {
+      const [primary, ...extra] = paths;
+      formField('cwd').value = primary;
+      addExtraWorkspacePaths(extra);
+    } else {
+      addExtraWorkspacePaths(paths);
+    }
+  } catch (err) {
+    if (isCurrent()) toast(err.message);
+  } finally {
+    if (version === roomDialogVersion) $('#btn-pick').disabled = $('#btn-pick-extra').disabled = false;
+  }
+}
+
+function chosenMemberWorkspaces() {
+  return Object.fromEntries([...$('#workspace-members').querySelectorAll('[data-workspace-agent]')].filter((box) => box.value).map((box) => [box.dataset.workspaceAgent, box.value]));
+}
+
+function renderMemberWorkspaces(selected = chosenMemberWorkspaces()) {
+  const box = $('#workspace-members');
+  const paths = extraWorkspacePaths().filter((dir) => dir !== formField('cwd').value.trim());
+  const agents = AGENT_IDS.filter((agent) => formField(fieldName('member', agent))?.checked);
+  box.hidden = !paths.length || !agents.length;
+  box.innerHTML = paths.length ? agents.map((agent) => `<label class="form-row workspace-member">
+    <span>${avatarHtml(agent)} ${esc(agentName(agent))}</span>
+    <select name="workspace-${esc(agent)}" data-workspace-agent="${esc(agent)}" aria-label="${esc(tr('{name} 的工作区', { name: agentName(agent) }))}"><option value="">${tr('主工作目录')}</option>${paths.map((dir) => `<option value="${esc(dir)}"${selected[agent] === dir ? ' selected' : ''}>${esc(dir)}</option>`).join('')}</select>
+  </label>`).join('') : '';
+}
+
+let roomAvatarDraft = null;
+
+function renderRoomAvatarPicker() {
+  const room = { id: S.editing, name: formField('name').value, avatar: roomAvatarDraft };
+  setHtml($('#room-avatar-preview'), roomAvatarMark(room));
+  const selection = roomAvatarDraft?.preset || (roomAvatarDraft ? 'image' : '');
+  const preset = S.roomAvatarPresets?.find(([id]) => id === selection);
+  $('#room-avatar-choice').textContent = preset ? tr(preset[2]) : selection ? tr('自定义图片') : tr('群名首字');
+  for (const button of $('#room-avatar-options').querySelectorAll('[data-avatar-preset]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.avatarPreset === selection));
+  }
+}
+
+function fillRoomAvatarPicker(room) {
+  roomAvatarDraft = room?.avatar || null;
+  const options = [['', '字', '群名首字'], ...(S.roomAvatarPresets || [])];
+  setHtml($('#room-avatar-options'), options.map(([id, mark, label]) => `<button type="button" class="room-avatar-option" data-avatar-preset="${esc(id)}" title="${esc(tr(label))}" aria-pressed="false">
+    <span aria-hidden="true">${esc(mark)}</span><small>${esc(tr(label))}</small></button>`).join(''));
+  $('#btn-room-avatar-upload').disabled = false;
+  renderRoomAvatarPicker();
+}
+
+async function uploadRoomAvatar(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  const version = roomDialogVersion;
+  const choice = roomAvatarDraft;
+  const active = () => $('#dlg-room').open && roomDialogVersion === version;
+  $('#btn-room-avatar-upload').disabled = true;
+  $('#btn-save').disabled = true;
+  try {
+    const image = await squareImage(file, 160);
+    if (active() && roomAvatarDraft === choice) {
+      roomAvatarDraft = { image };
+      renderRoomAvatarPicker();
+    }
+  } catch {
+    if (active()) toast(tr('这张图片打不开，换一张试试'));
+  } finally {
+    if (roomDialogVersion === version) {
+      $('#btn-room-avatar-upload').disabled = false;
+      $('#btn-save').disabled = false;
+    }
+  }
+}
+
 function openDialog(room, preset = null) {
+  roomDialogVersion++;
+  $('#btn-pick').disabled = $('#btn-pick-extra').disabled = false;
   S.editing = room ? room.id : null;
   roomTab = 'members';
   const d = room || { ...S.defaults, name: '', cwd: '', members: preset || defaultMembers() };
@@ -6665,16 +6909,15 @@ function openDialog(room, preset = null) {
   const solo = !room?.joint && d.members.length === 1;
   $('#dlg-title').textContent = room?.joint ? tr('联合群设置') : room ? (solo ? tr('聊天设置') : tr('群设置')) : tr('新建聊天');
   $('#btn-save').textContent = room ? tr('保存') : tr('创建');
+  $('#btn-save').disabled = false;
   const del = $('#btn-delete');
   del.hidden = !room;
-  del.dataset.armed = '';
   del.textContent = solo ? tr('删除聊天') : tr('删除群聊');
   $('#btn-clear').hidden = !room;
   PENDING_CLONES = new Set(); // 上一次没保存就关掉的话，别把那张卡带进来
   $('#clone-picker').hidden = true;
   rebuildMembers();
   for (const a of AGENT_IDS) formField(fieldName('member', a)).checked = ownMembers.includes(a);
-  updateMemberStates();
   syncJointFields(room);
   $('#perm-win-hint').hidden = !IS_WIN;
   $('#session-fields').hidden = !room;
@@ -6683,7 +6926,10 @@ function openDialog(room, preset = null) {
     loadSessions(room);
   }
   formField('name').value = d.name || '';
+  fillRoomAvatarPicker(room);
   formField('cwd').value = d.cwd || '';
+  fillExtraWorkspacePaths(d.extraDirs || []);
+  renderMemberWorkspaces(d.agentWorkspaces || {});
   formField('cwd').placeholder = room ? '' : tr('留空就自动新建：{dir}/名字', { dir: S.projectsDir });
   formField('permission').value = d.permission || 'project';
   formField('collab').checked = d.collab !== false;
@@ -6722,7 +6968,8 @@ function blurInDialog(dlg) {
 // 群设置里填的东西（名字、成员、模型、收纳组……），用来看打开以后有没有改过。
 // 表单里带 name 的控件 FormData 会自动带上；不带 name 的（比如收纳组下拉框）要在这里手动补，以后加控件别漏了
 function roomFormSnapshot() {
-  return JSON.stringify([...new FormData($('#room-form'))].concat([['folder', $('#set-folder').value], ['autoSwitch', autoSwitchFormState()]]));
+  return JSON.stringify([...new FormData($('#room-form')), ['folder', $('#set-folder').value], ['extraDirs', extraWorkspacePaths()],
+    ['autoSwitch', autoSwitchFormState()], ['avatar', roomAvatarDraft]]);
 }
 
 async function submitDialog(e) {
@@ -6732,6 +6979,8 @@ async function submitDialog(e) {
     members,
     name: formField('name').value,
     cwd: formField('cwd').value,
+    extraDirs: extraWorkspacePaths(),
+    agentWorkspaces: chosenMemberWorkspaces(),
     permission: formField('permission').value,
     collab: formField('collab').checked,
     maxAutoTurns: Number(formField('maxAutoTurns').value),
@@ -6743,12 +6992,15 @@ async function submitDialog(e) {
   if (S.editing && roomById(S.editing)?.joint) {
     // 联合群没有项目文件夹和动手权限：别让服务端顺手建一个文件夹
     delete body.cwd;
+    delete body.extraDirs;
+    delete body.agentWorkspaces;
     delete body.permission;
   }
   const btn = $('#btn-save');
   // 保存前先记下原来有哪些成员：改个群名、换个设置不该反复问「要不要装 Claude Code」
   const before = S.editing ? roomById(S.editing)?.members || [] : [];
   const jointRoom = S.editing ? roomById(S.editing) : null;
+  if (!$('#room-avatar-fields').hidden && JSON.stringify(roomAvatarDraft) !== JSON.stringify(jointRoom?.avatar || null)) body.avatar = roomAvatarDraft;
   if (jointRoom && !jointRoom.joint) body.autoSwitch = collectAutoSwitch(members);
   btn.disabled = true;
   try {
@@ -6787,38 +7039,46 @@ async function submitDialog(e) {
 async function clearRoom() {
   const room = roomById(S.editing);
   if (!room) return;
+  const dialog = $('#dlg-room');
+  const version = roomDialogVersion;
   const answer = await askConfirm({
     title: tr('清空「{name}」的聊天记录？', { name: room.name }),
     text: tr('这个聊天里所有的消息、私聊和图片都会删掉，删了找不回来；项目文件夹里的文件不动。选「清空记录」，AI 还记得之前聊过的事；选「清空并让 AI 也忘掉」，大家从头开始。'),
     ok: tr('清空记录'),
     alt: tr('清空并让 AI 也忘掉'),
+    destructive: true,
   });
-  if (!answer) return;
+  if (!answer || !dialog.open || version !== roomDialogVersion) return;
   try {
     await api('POST', `/api/rooms/${room.id}/clear`, { forget: answer === 'alt' });
-    closeDialog($('#dlg-room'));
+    if (version === roomDialogVersion) closeDialog(dialog);
   } catch (err) {
     toast(err.message);
   }
 }
 
 async function deleteRoom() {
-  const del = $('#btn-delete');
-  if (!del.dataset.armed) {
-    del.dataset.armed = '1';
-    del.textContent = tr('再点一次确认删除（聊天记录和私聊都会清空，项目文件夹不动）');
-    return;
-  }
+  const room = roomById(S.editing);
+  if (!room) return;
+  const dialog = $('#dlg-room');
+  const version = roomDialogVersion;
+  const answer = await askConfirm({
+    title: tr('删除「{name}」？', { name: room.name }),
+    text: tr('这个聊天及其聊天记录、私聊和图片将永久删除。'),
+    ok: $('#btn-delete').textContent,
+    destructive: true,
+  });
+  if (answer !== true || !dialog.open || version !== roomDialogVersion) return;
   try {
-    await api('DELETE', `/api/rooms/${S.editing}`);
-    dropRoomAttachments(S.editing);
-    S.rooms = S.rooms.filter((r) => r.id !== S.editing);
-    for (const k of convKeysOfRoom(S.editing)) {
+    await api('DELETE', `/api/rooms/${room.id}`);
+    dropRoomAttachments(room.id);
+    S.rooms = S.rooms.filter((r) => r.id !== room.id);
+    for (const k of convKeysOfRoom(room.id)) {
       S.messages.delete(k);
       S.bounds.delete(k);
       S.early.delete(k);
     }
-    closeDialog($('#dlg-room'));
+    if (version === roomDialogVersion) closeDialog(dialog);
     const next = conversations()[0];
     S.current = next?.key || null;
     renderConvs();
@@ -6998,26 +7258,71 @@ function bind() {
   $('#btn-delete').onclick = deleteRoom;
   $('#btn-clear').onclick = clearRoom;
   $('#room-form').addEventListener('submit', submitDialog);
+  formField('name').addEventListener('input', renderRoomAvatarPicker);
+  $('#room-avatar-options').addEventListener('click', (event) => {
+    const option = event.target.closest('[data-avatar-preset]');
+    if (!option) return;
+    roomAvatarDraft = option.dataset.avatarPreset ? { preset: option.dataset.avatarPreset } : null;
+    renderRoomAvatarPicker();
+  });
+  $('#btn-room-avatar-upload').onclick = () => $('#room-avatar-file').click();
+  $('#room-avatar-file').onchange = uploadRoomAvatar;
   $('#room-form').addEventListener('change', (e) => {
-    if (/^member/.test(e.target.name)) syncMemberFields();
+    if (/^member/.test(e.target.name)) {
+      syncMemberFields();
+      if (e.target.closest('.member')?.hidden) $('#btn-clone-add').focus();
+      renderMemberWorkspaces();
+    }
+    if (e.target.name === 'cwd' || e.target.closest('#workspace-dirs')) renderMemberWorkspaces();
     if (e.target.dataset.pair) refreshEffortField(e.target.dataset.pair);
     if (e.target.dataset.pair === 'gpt') refreshSpeedField();
     if (e.target.name === 'fastGpt' && e.target.value === '1') {
       confirmFast(fastSpeed('gpt', formField('modelGpt').value)).then((yes) => {
         if (!yes) e.target.value = '';
-        fitSelects();
       });
     }
-    if (e.target.tagName === 'SELECT') fitSelects();
   });
-  $('#btn-pick').onclick = async () => {
+  const workspaceDraft = $('#workspace-draft');
+  $('#btn-pick').onclick = () => chooseWorkspacePaths(true);
+  $('#btn-pick-extra').onclick = () => {
+    if (!workspaceDraft.value.trim()) return chooseWorkspacePaths(false);
+    addExtraWorkspacePaths([]);
+    if (finePointer()) workspaceDraft.focus();
+  };
+  $('#workspace-path-list').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-remove-workspace]')?.closest('.workspace-path');
+    if (!row) return;
+    const next = row.nextElementSibling || row.previousElementSibling;
+    row.remove();
+    renderMemberWorkspaces();
+    (next?.querySelector('button') || $('#btn-pick-extra')).focus();
+  });
+  workspaceDraft.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    if (workspaceDraft.value.trim()) addExtraWorkspacePaths([]);
+  });
+  workspaceDraft.addEventListener('paste', (e) => {
+    const text = e.clipboardData?.getData('text/plain') || '';
+    if (!/[\r\n]/.test(text)) return;
+    e.preventDefault();
+    addExtraWorkspacePaths(text.split(/\r\n?|\n/));
+  });
+  $('#permission-cards').addEventListener('click', async (e) => {
+    const button = e.target.closest('[data-permission-answer]');
+    const card = button?.closest('[data-permission-id]');
+    const ask = card && S.permissions.get(card.dataset.permissionId);
+    if (!ask || button.disabled) return;
+    for (const control of card.querySelectorAll('button')) control.disabled = true;
     try {
-      const p = await pickFolder();
-      if (p) formField('cwd').value = p;
+      await api('POST', `/api/rooms/${ask.roomId}/permissions/${ask.id}`, { approve: button.dataset.permissionAnswer === 'yes' });
+      S.permissions.delete(ask.id);
+      renderPermissionCards();
     } catch (err) {
       toast(err.message);
+      for (const control of card.querySelectorAll('button')) control.disabled = false;
     }
-  };
+  });
   // 拖动排序：只能在同一层里换位置（收纳组和群之间、同一个组里的群之间、同一个群下面的私聊之间）
   const list = $('#conv-list');
   let dragging = null;
@@ -7065,7 +7370,9 @@ function bind() {
   const sidebar = $('#sidebar');
   // 用鼠标点了侧栏才把焦点交给它（拖完放下时在 drop 里交）；用 Tab 键路过侧栏不接管，不然 Tab 会被困在这里出不去
   // 手机、平板（手指点的）不交：焦点落到这个看不见的输入框上，iPhone 会把键盘弹出来
-  list.addEventListener('click', () => finePointer() && sink.focus());
+  list.addEventListener('click', (e) => {
+    if (e.detail > 0 && finePointer()) sink.focus();
+  });
   sink.addEventListener('focus', () => {
     sidebar.classList.add('nav-on');
     markSideNav();
@@ -7085,7 +7392,7 @@ function bind() {
   });
   sink.addEventListener('keydown', (e) => {
     if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-    const rows = [...list.querySelectorAll('.conv-item')];
+    const rows = [...list.querySelectorAll('.conv-item')].filter((li) => !li.closest('[inert]'));
     const keyOf = (li) => li.dataset.key || `f:${li.dataset.folder}`;
     let i = rows.findIndex((li) => keyOf(li) === (SIDE_NAV.key || S.current));
     const row = rows[i];
@@ -7106,7 +7413,7 @@ function bind() {
       e.preventDefault();
       const open = e.key === 'ArrowRight';
       if (folderId && collapsedFolders.has(folderId) === open) toggleFolder(folderId);
-      else if (row?.classList.contains('has-children') && roomId && collapsed.has(roomId) === open) toggleCollapsed(roomId);
+      else if (row?.classList.contains('has-children') && roomId && expandedDms.has(roomId) !== open) toggleDms(roomId);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (folderId) toggleFolder(folderId);
@@ -7203,20 +7510,14 @@ function bind() {
     }
     const toggle = e.target.closest('[data-toggle]');
     if (toggle) {
-      toggleCollapsed(toggle.dataset.toggle); // 小三角：只展开收起，不切换会话
+      toggleDms(toggle.dataset.toggle); // 小三角：只展开收起，不切换会话
       return;
     }
     const li = e.target.closest('.conv-item');
     if (!li) return;
-    // 点有私聊的群这一整项：正在看这个群，就展开 / 收起它的私聊；没在看就打开它，私聊收着的话顺便展开
-    const roomId = parseKey(li.dataset.key)?.roomId;
-    if (li.classList.contains('has-children') && S.current === li.dataset.key && !isNarrow()) {
-      toggleCollapsed(roomId); // 电脑上点整行还是展开/收起；手机上点整行直接进聊天，展开只点小箭头
-      return;
-    }
-    openConv(li.dataset.key, { keepFocus: true });
     SIDE_NAV.key = li.dataset.key;
-    if (li.classList.contains('has-children') && collapsed.has(roomId)) toggleCollapsed(roomId);
+    if (S.current === li.dataset.key && !isNarrow()) return;
+    openConv(li.dataset.key, { keepFocus: true });
   });
   // 右键：群和收纳组都有菜单（私聊不参与收纳组）
   $('#conv-list').addEventListener('contextmenu', (e) => {
@@ -7275,15 +7576,15 @@ function bind() {
         const r = modelMore.getBoundingClientRect();
         const room = conv.room;
         openCtxMenu(
-          room.members.map((a) => ({
+          modelAgents(room.members).map((a) => ({
             label: `${agentLabel(a)} · ${tierLabelFor(a, convRoom(conv, a))}${aiTierFor(room, a, room) ? ` · ${tr('AI 自选')}` : ''}`,
             icon: avatarHtml(a),
             act: () => openModelMenu(a, modelMore),
           })),
           Math.round(r.left),
           Math.round(r.bottom + 6),
+          'model',
         );
-        $('#ctx-menu').dataset.for = 'model';
       }
       return;
     }
@@ -7297,8 +7598,8 @@ function bind() {
           conv.room.members.map((a) => ({ label: tr('私聊 {name}', { name: agentLabel(a) }), icon: avatarHtml(a), act: () => openConv(`d:${conv.roomId}:${a}`) })),
           Math.round(r.right),
           Math.round(r.bottom + 6),
+          'dm',
         );
-        $('#ctx-menu').dataset.for = 'dm';
       }
       return;
     }
@@ -7337,7 +7638,57 @@ function bind() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('#lightbox').hidden) closeLightbox();
   });
-  document.querySelectorAll('#theme-switch [data-theme-value]').forEach((b) => (b.onclick = () => applyTheme(b.dataset.themeValue)));
+  const themeSwitch = $('#theme-switch');
+  const themeButtons = [...themeSwitch.querySelectorAll('[data-theme-value]')];
+  for (const button of themeButtons) button.onclick = () => applyTheme(button.dataset.themeValue);
+  themeSwitch.onkeydown = (event) => {
+    const offset = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!offset) return;
+    event.preventDefault();
+    const index = themeButtons.indexOf(event.target);
+    const next = themeButtons[(index + offset + themeButtons.length) % themeButtons.length];
+    next.focus();
+    next.click();
+  };
+  for (const field of $('#prism-options').querySelectorAll('[data-prism-option]')) {
+    const name = field.dataset.prismOption;
+    field.value = Appearance.option(name);
+    field.onchange = () => Appearance.setOption(name, field.value);
+  }
+  for (const field of $('#background-effects').querySelectorAll('[data-background-effect]')) {
+    const name = field.dataset.backgroundEffect;
+    field.checked = Appearance.backgroundEffect(name);
+    field.onchange = () => {
+      Appearance.setBackgroundEffect(name, field.checked);
+      if (name === 'companions') syncChatEffects();
+    };
+  }
+  const apiCompanion = $('#api-companion-style');
+  apiCompanion.replaceChildren(...CompanionSprites.apiStyles.map(({ kind, name }) => new Option(name, kind)));
+  apiCompanion.value = apiCompanionStyle;
+  apiCompanion.onchange = () => {
+    apiCompanionStyle = apiCompanion.value;
+    storeSet(API_COMPANION_KEY, apiCompanionStyle);
+    syncChatEffects();
+  };
+  const fontSize = $('#chat-font-size');
+  const fontValue = $('#chat-font-value');
+  const paintFontSlider = () => {
+    const size = fontSize.valueAsNumber;
+    const min = Number(fontSize.min);
+    const max = Number(fontSize.max);
+    const display = `${size} px`;
+    fontValue.value = display;
+    fontSize.setAttribute('aria-valuetext', display);
+    fontSize.style.setProperty('--range-progress', `${(size - min) * 100 / (max - min)}%`);
+  };
+  fontSize.value = Appearance.fontSize;
+  paintFontSlider();
+  fontSize.oninput = () => {
+    Appearance.setFontSize(fontSize.valueAsNumber);
+    paintFontSlider();
+    autoGrow();
+  };
   const langSel = $('#lang-select');
   langSel.value = I18N.pref;
   langSel.onchange = async () => {
@@ -7356,13 +7707,27 @@ function bind() {
   };
   $('#dlg-room').addEventListener('close', reportDragRegions);
   $('#dlg-room').addEventListener('close', closeTierMenu);
+  $('#session-list').addEventListener('click', async (e) => {
+    const button = e.target.closest('[data-open-codex]');
+    if (!button || button.disabled || !S.editing) return;
+    button.disabled = true;
+    try { await api('POST', `/api/rooms/${S.editing}/open-codex`, { agent: button.dataset.openCodex }); }
+    catch (err) { toast(err.message); }
+    finally { button.disabled = false; }
+  });
   $('#btn-clone-add-text').textContent = tr('多开一位');
-  $('#btn-clone-add').title = tr('在这个群里再多一位同账号的 AI，有自己的记忆和设置');
+  $('#btn-clone-add').title = tr('加入已连接的成员，或多开一位同账号的 AI');
   $('#btn-clone-add').onclick = () => {
     const picker = $('#clone-picker');
     if (!picker.hidden) return void (picker.hidden = true);
     renderClonePicker();
     picker.hidden = false;
+  };
+  $('#clone-picker').onclick = (e) => {
+    const add = e.target.closest('[data-add-member]');
+    if (add) return selectRoomMember(add.dataset.addMember);
+    const clone = e.target.closest('[data-clone-base]');
+    if (clone) addCloneMember(clone.dataset.cloneBase);
   };
   // 群设置关掉：没保存的多开成员不要留着
   $('#dlg-room').addEventListener('close', () => {
@@ -7393,13 +7758,31 @@ function bind() {
     }),
   );
   $('#btn-app-settings').onclick = () => openSettings();
+  $('#usage-mode').addEventListener('click', (event) => {
+    const choice = event.target.closest('button')?.dataset.usageMode;
+    if (!choice || choice === usageMode) return;
+    usageMode = choice;
+    storeSet('clawchat.usageMode', usageMode);
+    renderUsage();
+  });
+  $('#agent-name-list').addEventListener('submit', submitMemberName);
+  $('#btn-connect-desktop-workspaces').onclick = connectDesktopWorkspaces;
   $('#btn-back').onclick = () => {
     if (history.state?.clawchatKey) history.back();
     else exitMobileChat();
   };
-  $('#remote-toggle').addEventListener('change', (e) => setRemote(e.target.checked));
-  $('#remote-copy').onclick = copyRemoteUrl;
-  $('#android-download').addEventListener('click', downloadAndroid);
+  $('#wechat-scan').onclick = () => changeWeChat('scan', { roomId: $('#wechat-room').value });
+  $('#wechat-cancel').onclick = () => changeWeChat('cancel');
+  $('#wechat-unlink').onclick = () => changeWeChat('unlink');
+  $('#wechat-enabled').onchange = () => changeWeChat('enabled', { enabled: $('#wechat-enabled').checked });
+  $('#wechat-room').onchange = () => {
+    if (WECHAT.info?.bound) changeWeChat('room', { roomId: $('#wechat-room').value });
+    else $('#wechat-scan').disabled = !$('#wechat-room').value;
+  };
+  $('#wechat-pin-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    changeWeChat('pin', { pin: $('#wechat-pin').value });
+  });
   $('#btn-settings-close').onclick = () => closeDialog($('#dlg-settings'));
   // 像 macOS 的设置窗口一样，点窗口外面也能关
   $('#dlg-settings').addEventListener('click', (e) => {
@@ -7597,9 +7980,9 @@ function bind() {
       items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
     } else if (e.key === 'Escape') {
       e.stopPropagation();
-      const agent = $('#model-menu').dataset.agent;
+      const anchor = $('#model-switch .model-chip.open');
       closeModelMenu();
-      document.querySelector(`.model-chip[data-menu="${agent}"]`)?.focus();
+      anchor?.focus();
     }
   });
   document.addEventListener('pointerdown', (e) => {
@@ -7611,6 +7994,7 @@ function bind() {
     if (conv) api('POST', `/api/rooms/${conv.roomId}/open-folder`).catch((err) => toast(err.message));
   };
   $('#default-target').onchange = async (e) => {
+    e.target.title = e.target.selectedOptions[0]?.textContent || '';
     const conv = currentConv();
     try {
       const { room } = await api('PATCH', `/api/rooms/${conv.roomId}`, { defaultTarget: e.target.value });
@@ -7854,18 +8238,19 @@ function syncJointMembers() {
   for (const room of S.rooms || []) for (const m of room.jointMembers || []) if (m?.key) S.jointMembers[m.key] = m;
 }
 
-// 输入框上面那一排 @ 按钮：真放不下（能横着滑）时才在右边淡出，放得下就不淡
+// 输入框底部的快捷 @ 可横向滚动。右侧还有内容时才淡出。
 (() => {
   const tools = $('#group-tools');
   if (!tools || typeof ResizeObserver === 'undefined') return;
-  const fit = () => tools.classList.toggle('overflowing', tools.scrollWidth > tools.clientWidth + 1);
+  const fit = () => tools.classList.toggle('overflowing', tools.scrollWidth > tools.scrollLeft + tools.clientWidth + 1);
+  tools.addEventListener('scroll', fit, { passive: true });
   new ResizeObserver(fit).observe(tools);
   new MutationObserver(fit).observe(tools, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
   fit();
 })();
 
 // 群标题下面那一条：对方老板在线状态、对方成员、讨论档、邀请入口
-// 输入框上面那一排 @ 按钮：联合群里把对方的成员也补上（自己的成员本来就有）
+// 快捷 @ 也显示联合群里对方的成员。
 function syncJointMentionChips(room) {
   const tools = $('#group-tools');
   if (!tools) return;
@@ -7887,19 +8272,17 @@ function syncJointMentionChips(room) {
   }
 }
 
-// 联合群里，底部 @ 快捷按钮也要写全名（@Claude·Lenka），否则对方会以为叫的是自己家的 Claude
-const QUICK_MENTION_IDS = { claude: 'Claude', gpt: 'ChatGPT', deepseek: 'DeepSeek', glm: 'GLM', gemini: 'Gemini', grok: 'Grok', cursor: 'Cursor', api: 'API' };
-function syncJointQuickMentions(room) {
+// 底部 @ 快捷按钮用最新称呼。联合群保留「成员·主人」全名。
+function syncQuickMentions(room) {
   const tools = $('#group-tools');
   if (!tools) return;
-  for (const [id, plain] of Object.entries(QUICK_MENTION_IDS)) {
-    const btn = tools.querySelector(`.mention-chip[data-who="${id}"]:not([data-joint-chip])`);
-    if (!btn) continue;
+  for (const btn of tools.querySelectorAll('.mention-chip[data-who]:not([data-joint-chip])')) {
+    const id = btn.dataset.who;
     const m = room?.joint ? jointMemberOf(room, id) : null;
     // 联合群里成员必须能在 jointMembers 里找到；数据没齐时宁可不显示，也不要露出没带主人的名字
     btn.hidden = room?.joint ? !m : !(room?.members || []).includes(id);
     if (!m && room?.joint) continue;
-    const label = m ? jointMemberDisplay(m) : plain;
+    const label = m ? jointMemberDisplay(m) : agentName(id);
     btn.dataset.mention = label;
     btn.title = `@${label}`;
     const name = btn.querySelector('.chip-name');
@@ -8287,7 +8670,7 @@ function drawJointFileRequest() {
     }
     ${f && danger ? `<div class="joint-warn"><b>这是证书私钥文件。</b>对方拿到后可以用它冒充你的服务或给它签名。请确认是对方本人、确实需要；发送后建议更换这份证书。</div>` : ''}
     ${f && danger && !onComputer ? `<p class="hint warn-text">${tr('请到电脑上确认')}</p>` : ''}
-    ${f && danger && onComputer && biometric ? `<div class="joint-touchid"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M20 15c3.2-2.6 7.2-4 12-4 4.8 0 8.8 1.4 12 4"/><path d="M12 27c0-3 .7-5.7 2-8"/><path d="M52 27c0-3-.7-5.7-2-8"/><path d="M18 31v7c0 5-1 9-3 13"/><path d="M46 31v7c0 7-1.5 12-5 17"/><path d="M32 20c-5 0-8 3.3-8 8v12c0 5-.8 9-2.5 13"/><path d="M32 20c5 0 8 3.3 8 8v15c0 6-1 10-3 14"/><path d="M32 28v16c0 4.5-.7 8-2 11"/></svg><b>${tr('把手指放在 Touch ID 上')}</b><small>${tr('确认是你本人，才会把这份文件发出去')}</small></div>` : ''}
+    ${f && danger && onComputer && biometric ? `<div class="joint-touchid">${uiIcon('fingerprint', 40)}<b>${tr('把手指放在 Touch ID 上')}</b><small>${tr('确认是你本人，才会把这份文件发出去')}</small></div>` : ''}
     ${f && danger && onComputer && !biometric ? `<label class="form-row block joint-confirm"><span>${tr('输入文件名确认发送')}</span><input id="joint-file-confirm" autocomplete="off" spellcheck="false" placeholder="${esc(tr('输入上面的文件名'))}"></label>` : ''}
     <div class="joint-file-pick">
       ${!f && !onComputer ? `<span class="hint">${tr('传文件请在电脑上操作')}</span>` : ''}
@@ -8524,6 +8907,7 @@ function syncJointFields(room) {
   // 联合群不适用项目文件夹和普通群那三档动手权限
   $('#perm-section').hidden = !!joint;
   $('#cwd-row').hidden = !!joint;
+  $('#workspace-fields').hidden = !!joint;
   $('#cwd-hint').hidden = !!joint;
   $('#btn-clone-add').hidden = !!joint; // 第一期联合群里不开放分身；普通群照常
   // 加入方：群名、成员、协作这些由主持方管，这边改了也存不上，干脆灰掉，免得以为改上了
@@ -8553,7 +8937,7 @@ async function init() {
   if (hasNative()) native({ type: 'capabilities' });
   bind();
   applyPlatformText();
-  applyTheme(currentTheme());
+  applyTheme(Appearance.mode);
   detectIcons();
   trackChrome();
   bindScrollbar();

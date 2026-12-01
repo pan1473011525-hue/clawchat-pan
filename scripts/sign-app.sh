@@ -32,12 +32,19 @@ make_identity() {
 }
 
 if [ ! -f "$KC" ] || [ ! -f "$DIR/password" ]; then
+  if [ "${CLAWCHAT_SIGN_EXISTING_ONLY:-}" = 1 ]; then
+    echo "找不到 ClawChat 的现有签名证书" >&2
+    exit 1
+  fi
   echo "  第一次打包：在本机生成签名证书（只做这一次）"
   make_identity || { echo "  证书没生成成功，这次先用临时签名"; adhoc; exit 0; }
 fi
 if security unlock-keychain -p "$(cat "$DIR/password")" "$KC" 2>/dev/null \
   && codesign --force --keychain "$KC" --sign "$NAME" "$APP" >/dev/null 2>&1; then
   echo "  已用本机证书签名"
+elif [ "${CLAWCHAT_SIGN_EXISTING_ONLY:-}" = 1 ]; then
+  echo "无法使用 ClawChat 的现有证书签名" >&2
+  exit 1
 else
   echo "  用本机证书签名失败，这次先用临时签名"
   adhoc

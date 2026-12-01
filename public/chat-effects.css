@@ -1,0 +1,81 @@
+/* 光带和字符都画在消息后面，保持原来的文字和控件对比度。 */
+#main:has(> :is(.chat-background, .chat-gradient):not([hidden])) { position: relative; isolation: isolate; }
+.chat-background { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+.chat-background[width="0"] { display: none; }
+.chat-gradient {
+  position: absolute;
+  inset: 29% 0 0;
+  overflow: hidden;
+  z-index: -2;
+  pointer-events: none;
+  --glow-blue: var(--prism-aura-a, #5489ce);
+  --glow-violet: var(--prism-aura-b, #8577d7);
+  --glow-highlight: color-mix(in srgb, var(--accent) 45%, var(--prism-glint-a, #77b2cc));
+}
+.chat-gradient > div {
+  position: absolute;
+  inset: 0 -20% -20%;
+  background:
+    radial-gradient(ellipse at 28% 86%, color-mix(in srgb, var(--glow-blue) 54%, transparent), transparent 54%),
+    radial-gradient(ellipse at 74% 91%, color-mix(in srgb, var(--glow-violet) 65%, transparent), transparent 52%);
+  animation: chat-gradient-drift 8s ease-in-out infinite alternate paused;
+}
+.chat-gradient > div + div {
+  inset: 7% -20% -22%;
+  background: radial-gradient(ellipse at 57% 92%, color-mix(in srgb, var(--glow-highlight) 31%, transparent), transparent 46%);
+  animation: chat-gradient-tide 10s ease-in-out infinite alternate paused;
+}
+.chat-gradient[data-flowing] > div { animation-play-state: running; will-change: transform, opacity; }
+
+@keyframes chat-gradient-drift {
+  from { transform: translate3d(-5%, 5%, 0) scale(1); opacity: 0.78; }
+  to { transform: translate3d(7%, -10%, 0) scale(1.08, 1.17); opacity: 0.99; }
+}
+@keyframes chat-gradient-tide {
+  from { transform: translate3d(12%, 0, 0) scale(1.07, 1.13); opacity: 0.68; }
+  to { transform: translate3d(-11%, 7%, 0) scale(0.96, 0.94); opacity: 1; }
+}
+
+#composer > .composer-roof { display: flex; align-items: flex-end; gap: 12px; pointer-events: none; }
+.composer-roof > .stop-controls { flex: none; max-width: min(48%, 248px); margin-block-end: 5px; pointer-events: auto; }
+.composer-roof > .chat-companions {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.composer-roof > .chat-companions.is-overflowing {
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  pointer-events: auto;
+}
+.companion-board { position: relative; min-width: 100%; height: var(--companion-size); }
+.chat-companion {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: calc(var(--companion-size) + 4px);
+  height: var(--companion-size);
+  margin: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--ui-radius, 8px);
+  background: transparent;
+  box-shadow: none;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.chat-companion canvas { display: block; width: var(--companion-size); height: var(--companion-size); image-rendering: pixelated; pointer-events: none; }
+.chat-companion[data-dragging] { cursor: grabbing; transition: none; }
+.chat-companion:hover { background: var(--ui-hover, var(--accent-soft)); }
+.chat-companion:focus-visible { outline: 1px solid var(--ui-focus, var(--accent)); outline-offset: 0; }
+:root[data-window-hidden] .chat-companion { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-gradient > div { animation: none; }
+  .chat-companion { transition: none; }
+}

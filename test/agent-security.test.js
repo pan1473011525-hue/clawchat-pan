@@ -13,6 +13,7 @@ process.env.CLAWCHAT_HOME = path.join(root, 'data');
 process.env.CLAUDE_CONFIG_DIR = path.join(root, 'claude');
 process.env.CODEX_HOME = path.join(root, 'codex');
 process.env.GEMINI_CLI_HOME = path.join(root, 'gemini');
+process.env.DSH_HOME = path.join(root, 'dsh');
 process.env.GROK_HOME = path.join(root, 'grok');
 fs.mkdirSync(process.env.GROK_HOME);
 fs.writeFileSync(path.join(process.env.GROK_HOME, 'auth.json'), JSON.stringify({
@@ -26,10 +27,10 @@ const secretKeys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OA
 for (const key of secretKeys) process.env[key] = `fake-${key}`;
 process.env.CLAWCHAT_API_BASE = 'https://fake.invalid/v1';
 const log = path.join(root, 'capture.jsonl');
-for (const file of ['codex-cli.mjs', 'codex-app-server.mjs']) {
+for (const file of ['codex-cli.mjs', 'codex-app-server.mjs', 'acp.mjs']) {
   fs.copyFileSync(new URL(`../scripts/fake/${file}`, import.meta.url), path.join(bin, file));
 }
-for (const name of ['claude', 'codex', 'grok', 'cursor-agent', 'gemini', 'agy']) {
+for (const name of ['claude', 'codex', 'grok', 'cursor-agent', 'gemini', 'agy', 'dsh']) {
   const capture = `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({name:${JSON.stringify(name)}, args:process.argv.slice(2), env:Object.fromEntries(${JSON.stringify(secretKeys)}.filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]))})+'\\n');`;
   const body = name === 'claude'
     ? `process.stdin.once('data',()=>{console.log(JSON.stringify({type:'result',subtype:'success',result:'假的完成',session_id:process.argv.includes('missing-id') ? undefined : 'fake-session'}));process.stdin.resume();});`
@@ -49,7 +50,7 @@ const { saveConfig } = await import('../lib/store.js');
 after(() => { stopApiBridge(); fs.rmSync(root, { recursive: true, force: true }); });
 const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
 const own = { claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
-  gpt: ['OPENAI_API_KEY', 'CODEX_API_KEY'], gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'], cursor: ['CURSOR_API_KEY'] };
+  gpt: ['OPENAI_API_KEY', 'CODEX_API_KEY'], gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'], cursor: ['CURSOR_API_KEY'], dsh: ['DEEPSEEK_API_KEY'] };
 function checkEnv(agent, env) {
   for (const key of secretKeys) {
     if ((own[agent] || []).includes(key)) assert.equal(env[key], `fake-${key}`, `${agent} 保留自己的 ${key}`);
@@ -60,7 +61,7 @@ function checkEnv(agent, env) {
 test('AI 环境：未知凭据、注入入口和别家的令牌默认不继承，保留跨平台运行环境', () => {
   const source = { Path: '/bin', SystemRoot: 'C:\\Windows', HOME: '/home/test', NODE_OPTIONS: '--require bad',
     CLAWCHAT_API_KEY: 'fake', UNKNOWN_COMPANY_TOKEN: 'fake', FAKE_UNKNOWN_KEY: 'fake', CLAUDE_CODE_OAUTH_TOKEN: 'fake' };
-  for (const engine of ['claude', 'codex', 'gemini', 'agy', 'grok', 'cursor', 'deepseek', 'glm', 'api']) {
+  for (const engine of ['claude', 'codex', 'gemini', 'agy', 'grok', 'cursor', 'deepseek', 'dsh', 'glm', 'api']) {
     const env = agentEnv(engine, source);
     assert.equal(env.Path, '/bin');
     assert.equal(env.SystemRoot, 'C:\\Windows');
@@ -124,9 +125,9 @@ test('Claude 项目内：不继承旧写权限，附件和完整历史保留读�
   }
 });
 
-test('AI 环境：经过真实启动入口，八位成员和订阅 Gemini 均收不到别家的假凭据', async () => {
+test('AI 环境：经过真实启动入口，各成员和订阅 Gemini 均收不到别家的假凭据', async () => {
   await ensureApiBridge();
-  for (const agent of ['claude', 'deepseek', 'glm', 'api', 'gpt', 'grok', 'cursor', 'gemini']) {
+  for (const agent of ['claude', 'deepseek', 'glm', 'api', 'gpt', 'grok', 'cursor', 'gemini', 'dsh']) {
     const result = await runAgent(agent, { room: { id: 'fake-security', cwd: root, permission: 'readonly', models: {} }, prompt: '假测试', systemPrompt: '假群规', onStep() {} }).done;
     assert.ok(result.ok, `${agent}: ${result.error}`);
     checkEnv(agent, calls().at(-1).env);

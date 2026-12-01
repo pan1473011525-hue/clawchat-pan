@@ -1,0 +1,185 @@
+/* ClawChat 的棱镜外观。视觉参考为 RMvdesi 的 Obsidian Prism。
+   https://github.com/RMvdesi/obsidian-prism */
+
+:where(:root[data-prism="obsidian"], .t-prism-obsidian) {
+  --prism-canvas: #0e0e11;
+  --prism-sidebar: #09090b;
+  --prism-sheet: #181822;
+  --prism-lift: #252631;
+  --prism-ink: #eeeef6;
+  --prism-muted: #adadbd;
+  --prism-faint: #9596ab;
+  --prism-edge: #c0c5f9;
+  --prism-default-accent: #adb4ff;
+  --prism-glint-a: #9cd7ff;
+  --prism-glint-b: #dfc9ff;
+  --prism-aura-a: #2e5385;
+  --prism-aura-b: #573996;
+}
+
+:where(:root[data-prism="charcoal"], .t-prism-charcoal) {
+  --prism-canvas: #141413;
+  --prism-sidebar: #10100f;
+  --prism-sheet: #211e19;
+  --prism-lift: #302a24;
+  --prism-ink: #f4efe7;
+  --prism-muted: #c2b8aa;
+  --prism-faint: #ada292;
+  --prism-edge: #d6bf9a;
+  --prism-default-accent: #e3bc8d;
+  --prism-glint-a: #f1d898;
+  --prism-glint-b: #e5ad93;
+  --prism-aura-a: #776650;
+  --prism-aura-b: #894f3e;
+}
+
+:where(:root[data-prism="crystal"], .t-prism-crystal) {
+  --prism-canvas: #f4f7fb;
+  --prism-sidebar: #e8eef6;
+  --prism-sheet: #eff4fa;
+  --prism-lift: #fbfdff;
+  --prism-ink: #1d2738;
+  --prism-muted: #45556c;
+  --prism-faint: #52627a;
+  --prism-edge: #536c97;
+  --prism-default-accent: #345a97;
+  --prism-glint-a: #92bff4;
+  --prism-glint-b: #aaa9eb;
+  --prism-aura-a: #acd4ec;
+  --prism-aura-b: #c1c4f7;
+}
+
+:where(:root[data-prism="alabaster"], .t-prism-alabaster) {
+  --prism-canvas: #f6f4ee;
+  --prism-sidebar: #ebe6dc;
+  --prism-sheet: #f3efe7;
+  --prism-lift: #fdfaf3;
+  --prism-ink: #2a251e;
+  --prism-muted: #5d5141;
+  --prism-faint: #675b49;
+  --prism-edge: #846e50;
+  --prism-default-accent: #76502c;
+  --prism-glint-a: #c8ae74;
+  --prism-glint-b: #d2a994;
+  --prism-aura-a: #dccda1;
+  --prism-aura-b: #ead0bb;
+}
+
+.t-prism {
+  --ts: var(--prism-sidebar);
+  --tbub: color-mix(in srgb, var(--prism-edge) 19%, var(--prism-lift));
+}
+.t-prism .t-main {
+  background: radial-gradient(ellipse at 95% 110%, var(--prism-aura-b), transparent 75%), var(--prism-canvas);
+}
+.t-prism .t-main b.me { background: color-mix(in srgb, var(--prism-default-accent) 65%, var(--prism-canvas)); }
+
+:root[data-prism] {
+  --bg: var(--prism-canvas);
+  --side: var(--prism-sidebar);
+  --side-native: color-mix(in srgb, var(--side) 95%, transparent);
+  --text: var(--prism-ink);
+  --muted: var(--prism-muted);
+  --faint: var(--prism-faint);
+  --line: color-mix(in srgb, var(--prism-edge) 19%, transparent);
+  --sep-line: color-mix(in srgb, var(--prism-edge) 29%, transparent);
+  --fill: color-mix(in srgb, var(--prism-edge) 10%, transparent);
+  --fill-hover: color-mix(in srgb, var(--prism-edge) 17%, transparent);
+  --sheet: var(--prism-sheet);
+  --toolbar: color-mix(in srgb, var(--sheet) 68%, var(--prism-lift));
+  --control: var(--prism-lift);
+  --seg-selected: color-mix(in srgb, var(--prism-lift) 86%, var(--prism-edge));
+  --group: color-mix(in srgb, var(--prism-lift) 76%, transparent);
+  --field: color-mix(in srgb, var(--prism-edge) 9%, transparent);
+  --select: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent: var(--prism-default-accent);
+  --accent-hover: color-mix(in srgb, var(--accent) 78%, var(--text));
+  --accent-soft: color-mix(in srgb, var(--accent) 17%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent) 76%, transparent);
+  --on-accent: #191623;
+  --on-danger: #251013;
+  --danger: #ff8c87;
+  --green: #72dca2;
+  --warn: #f8bd77;
+  --fast: var(--warn);
+  --code-bg: color-mix(in srgb, #08080e 48%, var(--bg));
+  --header: var(--glass-strong);
+  --menu-bg: color-mix(in srgb, var(--sheet) 96%, transparent);
+  --glass: color-mix(in srgb, var(--prism-lift) 78%, transparent);
+  --glass-strong: color-mix(in srgb, var(--sheet) 92%, transparent);
+  --glass-blur: blur(20px) saturate(135%);
+  --glass-edge: inset 0 1px 0 var(--prism-surface-hi), inset 0 0 0 0.5px var(--line);
+  --glass-shadow: 0 4px 12px var(--prism-shadow);
+  --sheet-glass: color-mix(in srgb, var(--sheet) 94%, transparent);
+  --lg-fill: color-mix(in srgb, var(--prism-lift) 88%, transparent);
+  --lg-sheen: linear-gradient(144deg, var(--prism-surface-hi), transparent 55%, color-mix(in srgb, var(--prism-glint-b) 8%, transparent));
+  --lg-rim: inset 0 0 0 0.5px var(--sep-line), inset 0 1px 0 var(--prism-surface-hi);
+  --lg-edge: linear-gradient(125deg, var(--prism-rim-a), transparent 38% 65%, var(--prism-rim-b));
+  --lg-depth: 0 2px 7px var(--prism-shadow);
+  --lg-press: color-mix(in srgb, var(--prism-lift) 82%, var(--prism-edge));
+  --prism-rim-a: color-mix(in srgb, var(--prism-glint-a) 55%, transparent);
+  --prism-rim-b: color-mix(in srgb, var(--prism-glint-b) 60%, transparent);
+  --prism-surface-hi: rgba(255, 255, 255, 0.13);
+  --prism-shadow: rgba(7, 7, 12, 0.42);
+  --prism-ambient: 22%;
+  --prism-corner: 12px;
+  --prism-send-start: color-mix(in srgb, var(--accent) 70%, var(--prism-glint-a));
+  --prism-send-end: color-mix(in srgb, var(--accent) 72%, var(--prism-glint-b));
+}
+
+:root[data-prism][data-theme="light"] {
+  --on-accent: #fff;
+  --on-danger: #fff;
+  --danger: #a32829;
+  --green: #207446;
+  --warn: #82460f;
+  --code-bg: color-mix(in srgb, var(--prism-edge) 12%, var(--bg));
+  --prism-surface-hi: rgba(255, 255, 255, 0.86);
+  --prism-shadow: color-mix(in srgb, var(--prism-edge) 17%, transparent);
+  --prism-rim-a: color-mix(in srgb, var(--prism-glint-a) 75%, transparent);
+  --prism-rim-b: color-mix(in srgb, var(--prism-glint-b) 75%, transparent);
+  --prism-send-start: var(--accent);
+  --prism-send-end: color-mix(in srgb, var(--accent) 84%, var(--text));
+}
+
+:root[data-prism][data-prism-accent="cobalt"] { --accent: #93baff; }
+:root[data-prism][data-prism-accent="iris"] { --accent: #c6adff; }
+:root[data-prism][data-prism-accent="amber"] { --accent: #efbf82; }
+:root[data-prism][data-prism-accent="graphite"] { --accent: #c0c2cc; }
+:root[data-prism][data-theme="light"][data-prism-accent="cobalt"] { --accent: #27558f; }
+:root[data-prism][data-theme="light"][data-prism-accent="iris"] { --accent: #594182; }
+:root[data-prism][data-theme="light"][data-prism-accent="amber"] { --accent: #795017; }
+:root[data-prism][data-theme="light"][data-prism-accent="graphite"] { --accent: #4c5361; }
+:root[data-prism][data-prism-glow="off"] { --prism-ambient: 0%; }
+:root[data-prism][data-prism-glow="bright"] { --prism-ambient: 48%; }
+:root[data-prism][data-prism-radius="compact"] { --prism-corner: 8px; }
+:root[data-prism][data-prism-radius="round"] { --prism-corner: 18px; }
+
+:root[data-prism] #main {
+  background:
+    radial-gradient(ellipse at 86% 108%, color-mix(in srgb, var(--prism-aura-b) var(--prism-ambient), transparent), transparent 51%),
+    radial-gradient(ellipse at 39% 103%, color-mix(in srgb, var(--prism-aura-a) var(--prism-ambient), transparent), transparent 58%),
+    var(--bg);
+}
+
+:root[data-prism] .msg-file { border-radius: var(--prism-corner); }
+
+:root[data-prism] #composer::before {
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--bg) 58%, transparent));
+}
+
+:root[data-prism] #input::placeholder { color: var(--muted); }
+:root[data-prism] .input-wrap.mirrored #input::selection { background: var(--accent-soft); }
+
+:root[data-prism] :is(.primary, .unread, .update-badge:not(.pending), .to-bottom-count, .mention-item.active),
+:root[data-prism] .avatar:is(.clone, .joint)::after {
+  color: var(--on-accent);
+}
+
+:root[data-prism] .menu-item.danger:hover .menu-label { color: var(--on-danger); }
+:root[data-prism] .radio input:checked::after { background: var(--on-accent); }
+:root[data-prism] .member input:checked { background-color: color-mix(in srgb, var(--accent) 51%, #14131e); }
+
+@media (max-width: 600px) {
+  :root[data-prism] .prefs-close:hover { color: var(--accent-hover); }
+}
