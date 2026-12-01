@@ -1,0 +1,44 @@
+/* 界面、消息正文与代码从打包的用户字体加载。 */
+@font-face {
+  font-family: 'Sarasa UI SC';
+  src: url('/fonts/sarasa-ui-sc-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Sarasa UI SC';
+  src: url('/fonts/sarasa-ui-sc-semibold.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Anthropic Serif';
+  src: url('/fonts/anthropic-serif.woff2') format('woff2');
+  font-weight: 300 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Anthropic Mono';
+  src: url('/fonts/anthropic-mono.woff2') format('woff2');
+  font-weight: 300 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Sarasa Mono Slab SC';
+  src: url('/fonts/sarasa-mono-slab-sc-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+#messages .bubble {
+  font-family: 'Anthropic Serif', var(--font);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+#messages .bubble :is(.mention, button) { font-family: var(--font); }
+#messages .bubble .file-ref { font-family: var(--mono); }
+
+/* 同一段代码里的中英文用同一套字宽，缩进与列对齐一致。 */
+.bubble pre code,
+.step-run .step-text { font-family: 'Sarasa Mono Slab SC', var(--mono); }

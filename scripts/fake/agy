@@ -4,8 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { fakeAcp } from './acp.mjs';
 
 if (process.argv.includes('--version')) { process.stdout.write('1.4.10-fake\n'); process.exit(0); }
+if (process.argv.includes('acp')) {
+  if (process.argv.includes('--help')) { process.stdout.write('Start the Agent Client Protocol (ACP) stdio server\n'); process.exit(0); }
+  await fakeAcp('agy');
+  process.exit(0);
+}
 // 程序列表里的「更新」会跑 agy update；不联网，直接说已是最新
 if (process.argv[2] === 'update') { process.stdout.write('Already up to date (1.4.10-fake)\n'); process.exit(0); }
 // 检测程序时会跑 agy models 问账号能用哪些模型（每行「编号<Tab>显示名」）；FAKE_AGY_MODELS 可以换成别的列表测

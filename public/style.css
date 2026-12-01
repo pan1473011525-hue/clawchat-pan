@@ -59,9 +59,8 @@
   --glm: #7c5cff;
   --gem: #1aa7a0;
   --warn: #b25f00;
-  /* Mac 用苹方；Windows 上英文用 Segoe UI、中文用微软雅黑 */
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Helvetica Neue", sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Cascadia Mono", monospace;
+  --font: "Sarasa UI SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  --mono: "Anthropic Mono", "Sarasa Mono Slab SC", ui-monospace, "SF Mono", Menlo, Consolas, "Cascadia Mono", monospace;
   color-scheme: light;
 }
 
@@ -247,7 +246,7 @@ html.native .logo { visibility: hidden; }
 .search input { cursor: default; padding-right: 44px; }
 .search-key {
   position: absolute; right: 7px; top: 50%; transform: translateY(-50%); pointer-events: none;
-  font: 500 10px/16px -apple-system, system-ui, sans-serif; color: var(--muted); padding: 0 5px; border-radius: 4px; background: var(--fill);
+  font: 500 10px/16px var(--font); color: var(--muted); padding: 0 5px; border-radius: 4px; background: var(--fill);
 }
 #conv-list { list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; }
 .conv-item {
@@ -259,6 +258,12 @@ html.native .logo { visibility: hidden; }
   background: linear-gradient(90deg, transparent, var(--sep-line) 14%, var(--sep-line) 86%, transparent); }
 .conv-item.active, .conv-item.active:hover { background: var(--select); }
 .conv-avatar { position: relative; width: 40px; height: 40px; flex: none; }
+.room-avatar-mark {
+  display: grid; place-items: center; width: 100%; height: 100%; object-fit: cover;
+  border-radius: 25%; background: color-mix(in srgb, var(--room-avatar-color, var(--fill)) 38%, var(--group));
+  color: var(--text); font-size: 18px; font-weight: 600; line-height: 1;
+  box-shadow: inset 0 0 0 0.5px var(--line);
+}
 /* 侧栏的收纳组：和群排在同一层；组里的群（连同私聊）缩进一格 */
 .folder-avatar {
   width: 40px; height: 40px; border-radius: 11px; flex: none; display: grid; place-items: center;
@@ -300,8 +305,6 @@ dialog:focus, dialog:focus-visible { outline: none; box-shadow: var(--glass-edge
 /* 最新消息 / 正在干活是组里哪个聊天的：小标签写群名或「群名 · 私聊 某某」 */
 .folder-src { flex: 0 3 auto; max-width: 62%; }
 .conv-avatar > .avatar { width: 40px; height: 40px; }
-.conv-avatar.stack .avatar { position: absolute; width: 27px; height: 27px; box-shadow: 0 0 0 1.5px var(--side); }
-html.native .conv-avatar.stack .avatar { box-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.14); }
 /* 群下面的私聊：缩进、头像小一号；群前面的小三角用来展开收起 */
 .conv-item { position: relative; }
 .conv-item.has-children { padding-left: 4px; }
@@ -316,23 +319,6 @@ html.native .conv-avatar.stack .avatar { box-shadow: 0 0.5px 1.5px rgba(0, 0, 0,
 .disclosure svg { transition: transform 0.15s; }
 .disclosure.open svg { transform: rotate(90deg); }
 .dm-tag { font-size: 10px; font-weight: 500; color: var(--muted); background: var(--fill); border-radius: 4px; padding: 0 4px; margin-left: 5px; }
-.conv-avatar.stack .avatar:first-child { left: 0; top: 0; }
-.conv-avatar.stack .avatar:last-child { right: 0; bottom: 0; }
-/* 三个人的群：左上、右上、下面居中 */
-.conv-avatar.stack.three .avatar { width: 22px; height: 22px; }
-.conv-avatar.stack.three .avatar:nth-child(2) { right: 0; top: 0; }
-.conv-avatar.stack.three .avatar:last-child { right: auto; left: 9px; bottom: 0; }
-/* 四位以上：四宫格（五位以上第四格写还有几位） */
-.conv-avatar.stack.quad { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; }
-.conv-avatar.stack.quad .avatar, .room-icon .conv-avatar.stack.quad .avatar { position: static; width: 100%; height: 100%; box-shadow: none; }
-.conv-avatar.stack.quad .av-more { border-radius: 23%; background: var(--fill); color: var(--muted); font-size: 9px; font-weight: 600; letter-spacing: -0.2px; }
-/* 四宫格里的多开角标：格子只有 19px，角标跟着缩，并且收在格子里面（以前蓝圈比图标还大、还探出去压到隔壁） */
-.conv-avatar.stack.quad .avatar.clone::after {
-  min-width: 8px; height: 8px; padding: 0 1px; font-size: 6px;
-  right: 0; bottom: 0; box-shadow: 0 0 0 1px var(--side);
-}
-/* 顶栏只有 32px（每格 15px），再画角标就挤成一团了：这一档不画 */
-.room-icon .conv-avatar.stack.quad .avatar.clone::after { display: none; }
 .conv-meta { min-width: 0; flex: 1; }
 .conv-line { display: flex; gap: 6px; align-items: center; }
 .conv-line .name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -477,7 +463,7 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .avatar.clone { position: relative; }
 .avatar.clone::after {
   content: attr(data-n); position: absolute; right: -3px; bottom: -3px; min-width: max(11px, 42%); height: max(11px, 42%); padding: 0 2px; box-sizing: border-box;
-  display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: #fff; font: 700 9px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: #fff; font: 700 9px/1 var(--font);
   box-shadow: 0 0 0 1.5px var(--bg);
 }
 
@@ -778,12 +764,39 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .att { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; background: var(--fill); }
 .att img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: zoom-in; }
 .att.uploading img { opacity: 0.45; }
+.att.att-file { width: min(200px, 100%); height: 52px; padding: 9px 25px 13px 10px; }
+.att-file-name { display: flex; align-items: center; gap: 7px; height: 100%; font-size: 12px; }
+.att-file-name svg, .msg-file svg { flex: none; color: var(--muted); }
+.att-file-name span, .msg-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.msg.user .msg-files { justify-content: flex-end; }
+.msg-file { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 7px 10px; border-radius: 9px; background: var(--glass); color: var(--text); text-decoration: none; font-size: 13px; }
+.msg-file:hover { background: var(--fill-hover); }
 .att.error { box-shadow: inset 0 0 0 2px var(--danger); }
 .att-state { position: absolute; inset: auto 0 0 0; font-size: 10px; text-align: center; background: rgba(0, 0, 0, 0.55); color: #fff; }
 .att-remove {
   position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0;
   background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 13px; line-height: 18px;
 }
+.workspace-row { align-items: flex-start; }
+.workspace-dirs-control { display: flex; flex: 1; gap: 6px; align-items: flex-start; min-width: 0; }
+.workspace-dirs-control textarea { min-width: 0; flex: 1; background: var(--fill); color: var(--text); border: 0; border-radius: 8px; padding: 7px 8px; resize: vertical; font: inherit; }
+.workspace-dirs-control button { flex: none; }
+.workspace-member > span { display: flex; gap: 6px; align-items: center; }
+.workspace-member .avatar { width: 19px; height: 19px; }
+.workspace-member select { max-width: 66%; }
+.permission-cards { display: grid; gap: 8px; margin: 6px 0 14px 40px; max-width: 620px; }
+.permission-cards[hidden] { display: none; }
+.permission-card { min-width: 0; border: 1px solid var(--glass-border, var(--fill)); border-radius: 12px; background: var(--glass); padding: 12px; font-size: 13px; }
+.permission-title { display: flex; align-items: center; gap: 8px; }
+.permission-title .avatar { width: 23px; height: 23px; }
+.permission-card p { margin: 7px 0; overflow-wrap: anywhere; }
+.permission-card pre { max-height: 120px; overflow: auto; padding: 6px 8px; background: var(--fill); border-radius: 7px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.permission-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 9px; }
+.av-dsh { border-radius: 23%; background-color: #4765d8; color: white; }
+.av-dsh::before { content: 'H'; font-weight: 650; font-size: 0.72em; }
+html.icon-dsh .av-dsh { background-color: white; background-image: var(--ds-icon, url('/icons/deepseek.png')); background-size: 112% 112%; }
+html.icon-dsh .av-dsh::before { content: none; }
 .composer-row { display: flex; gap: 8px; align-items: flex-end; }
 .round-btn {
   width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--glass); color: var(--muted);
@@ -882,21 +895,19 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .link-btn { border: 0; background: none; color: var(--accent); padding: 0 4px; }
 .link-btn:hover { text-decoration: underline; }
 
-/* 手机访问的地址：一行显示，放不下就省略号（鼠标停上去看全），「复制」按钮不被挤 */
-/* 地址再长也不能把设置内容撑宽：网格列允许缩到 0，省略号才生效 */
-#remote-section, #remote-section .group-box { min-width: 0; grid-template-columns: minmax(0, 1fr); }
-#remote-url-row .row { flex: 1 1 auto; max-width: none; min-width: 0; align-items: center; justify-content: flex-end; }
-#remote-url {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font: 12px/1.4 var(--mono); color: var(--accent); text-decoration: none;
-}
-#remote-url:hover { text-decoration: underline; }
-#remote-copy { flex: none; white-space: nowrap; min-width: 64px; }
-#remote-copy.done { color: var(--accent); }
-/* 安卓 App：下载按钮 / 在 App 里换成「App 设置」链接 */
-.android-row { align-items: center; }
+#wechat-section .wechat-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px 12px; }
+#wechat-section .wechat-row > :last-child { justify-self: end; }
+#wechat-room { max-width: min(50vw, 250px); }
+#wechat-status { min-width: 0; overflow-wrap: anywhere; }
+#wechat-status.error { color: var(--danger); }
+.wechat-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: min(53vw, 240px); }
+.wechat-controls button { white-space: nowrap; }
+.wechat-pin-field { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; min-width: 0; }
+#wechat-qr { display: grid; justify-items: center; padding: 14px; }
+#wechat-qr-image { image-rendering: pixelated; background: white; border-radius: 8px; }
+#wechat-pin { width: 7em; max-width: 100%; }
+/* 安卓客户端的连接与通知设置 */
 .android-link { flex: none; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--text); }
-.android-link.disabled { opacity: 0.45; pointer-events: none; }
 
 /* ---------- 欢迎页 ---------- */
 .welcome { height: 100%; display: grid; place-items: center; padding: 24px; position: relative; }
@@ -923,8 +934,8 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
 .sheet-head { padding: 16px 20px 10px; flex: none; }
 .sheet-head h2 { margin: 0; font-size: 14px; font-weight: 600; text-align: center; }
 /* 群设置 / 新建聊天的分页：macOS 分段控件 */
-/* 切页签时内容高度会变，弹窗从顶部固定住，别整个窗口上下跳 */
-#dlg-room { margin-top: max(28px, calc((100dvh - 820px) / 2)); margin-bottom: auto; }
+/* 群设置的标题和操作栏固定，只滚动当前页的内容。 */
+#dlg-room > form { height: min(620px, calc(100dvh - 56px)); }
 #dlg-room .sheet-head { display: grid; gap: 10px; justify-items: center; }
 .room-tabs { width: 100%; max-width: 380px; overflow-x: auto; scrollbar-width: none; }
 .room-tabs::-webkit-scrollbar { display: none; }
@@ -955,6 +966,22 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
   display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 13px; padding: 6px 0;
 }
 .form-row.top { align-items: flex-start; }
+.room-avatar-row { justify-content: flex-start; }
+#room-avatar-preview { width: 42px; height: 42px; }
+.room-avatar-row .secondary { flex: none; }
+.room-avatar-options {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 4px; padding: 8px 0;
+}
+.room-avatar-option {
+  min-width: 0; min-height: 48px; display: grid; place-content: center; gap: 4px; padding: 4px 2px;
+  border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text);
+}
+.room-avatar-option:hover { background: var(--fill); }
+.room-avatar-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.room-avatar-option > span { font-size: 19px; line-height: 1; }
+.room-avatar-option small { font-size: 10px; line-height: 1.15; }
+.agent-name-row { min-width: 0; }
+.agent-name-row .row > button { flex: none; }
 .form-row > span:first-child { flex: none; }
 .form-row > .row-text:first-child { flex: 1 1 auto; } /* 说明文字能换行：英文长句不会撑出框外 */
 .form-row > input:not([type="checkbox"]), .form-row .row { flex: 1; max-width: 340px; }
@@ -994,7 +1021,7 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
 }
 .field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .row { display: flex; gap: 8px; }
-.row input { flex: 1; min-width: 0; }
+.row input:not(.switch) { flex: 1; min-width: 0; }
 .group-box { background: var(--group); border-radius: 10px; padding: 2px 12px; display: grid; box-shadow: 0 0 0 0.5px var(--line); }
 .group-box > * + * { border-top: 0.5px solid var(--line); }
 .radio { display: flex; gap: 9px; align-items: flex-start; padding: 9px 0; font-weight: 400; font-size: 13px; }
@@ -1109,8 +1136,11 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
 }
 
 /* ---------- 应用设置（仿 macOS 的设置窗口：图标工具栏 + 分组列表） ---------- */
-dialog.prefs { width: min(640px, calc(100vw - 32px)); border-radius: 12px; }
-.prefs-window { display: flex; flex-direction: column; max-height: calc(100vh - 56px); }
+dialog.prefs {
+  --prefs-height: min(680px, calc(100dvh - 56px));
+  width: min(640px, calc(100vw - 32px)); max-height: var(--prefs-height); border-radius: 12px;
+}
+.prefs-window { display: flex; flex-direction: column; height: var(--prefs-height); }
 .prefs-toolbar {
   position: relative; flex: none; padding: 9px 16px 6px; display: grid; justify-items: center; gap: 4px;
   background: var(--toolbar); border-bottom: 0.5px solid var(--line);
@@ -1133,16 +1163,19 @@ dialog.prefs { width: min(640px, calc(100vw - 32px)); border-radius: 12px; }
 .prefs-tabs button[aria-selected="true"] { background: var(--fill-hover); color: var(--accent); }
 .prefs-tabs button[aria-selected="true"] span { color: var(--text); font-weight: 500; }
 .prefs-tabs .update-dot { position: absolute; top: 5px; right: calc(50% - 18px); margin: 0; box-shadow: 0 0 0 2px var(--toolbar); }
-.prefs-body { flex: 1; overflow-y: auto; padding: 18px 26px 24px; background: var(--sheet); }
+.prefs-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 26px 24px; background: var(--sheet); }
 .prefs .tab-panel { display: grid; gap: 18px; align-content: start; }
 .prefs .form-section h3 { font-size: 13px; margin-left: 2px; }
 
-/* 外观：三张小窗口预览图，选中的套一圈蓝色 */
+/* 外观预览图按设置面板宽度一起缩放 */
 .appearance-box { padding: 16px 12px 12px; }
-.appearance { display: flex; justify-content: center; gap: 26px; }
-.appearance button { border: 0; background: none; padding: 0; display: grid; justify-items: center; gap: 7px; color: var(--text); font-size: 12px; }
+.appearance { display: grid; grid-template-columns: repeat(4, minmax(0, 100px)); justify-content: center; gap: clamp(8px, 2.5vw, 22px); }
+.appearance button { min-width: 0; border: 0; background: none; padding: 0; display: grid; align-content: start; justify-items: center; gap: 7px; color: var(--text); font-size: 12px; }
+.appearance .thumb-label { line-height: 1.25; text-wrap: balance; }
+.prism-options { margin-top: 10px; }
+.appearance button:focus-visible { border-radius: 8px; outline: 1px solid var(--accent); outline-offset: 5px; box-shadow: none; }
 .thumb {
-  width: 100px; height: 64px; border-radius: 8px; overflow: hidden; display: flex; position: relative;
+  width: 100%; aspect-ratio: 25 / 16; border-radius: 8px; overflow: hidden; display: flex; position: relative;
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18); transition: box-shadow 0.15s;
 }
 .appearance button:hover .thumb { box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.28), 0 3px 10px rgba(0, 0, 0, 0.22); }
@@ -1244,6 +1277,7 @@ dialog.prefs { width: min(640px, calc(100vw - 32px)); border-radius: 12px; }
 
 /* 关于 */
 .prefs .about { padding: 22px 0 8px; gap: 8px; }
+.prefs [data-panel="about"] { min-height: 100%; align-content: center; }
 .prefs .about-icon { width: 96px; height: 96px; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.18)); }
 .prefs .about h3 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
 .about-desc { color: var(--muted); max-width: 470px; }
@@ -1344,9 +1378,7 @@ dialog.prefs { width: min(640px, calc(100vw - 32px)); border-radius: 12px; }
 /* 顶栏标题前的图标：群聊是成员叠在一起，私聊是对方的头像 */
 .room-icon { flex: none; width: 32px; height: 32px; position: relative; }
 .room-icon .conv-avatar, .room-icon .conv-avatar > .avatar { width: 32px; height: 32px; }
-.room-icon .conv-avatar.stack .avatar { width: 22px; height: 22px; box-shadow: 0 0 0 1.5px var(--bg); }
-.room-icon .conv-avatar.stack.three .avatar { width: 18px; height: 18px; }
-.room-icon .conv-avatar.stack.three .avatar:last-child { left: 7px; }
+.room-icon .room-avatar-mark { font-size: 15px; }
 
 /* 有新版本时「设置」右边的更新按钮（仿 ChatGPT） */
 .side-foot { display: flex; align-items: center; gap: 6px; }
@@ -1471,7 +1503,6 @@ dialog.closing { animation: dlgOut 0.16s var(--ease) forwards; }
 dialog.closing::backdrop { animation: fadeOut 0.16s ease forwards; }
 
 /* 设置窗口切换标签：窗口高度平滑过渡，新的一页淡入 */
-.prefs-window.resizing { transition: height 0.28s var(--ease); overflow: hidden; }
 .prefs .tab-panel.enter { animation: rise 0.26s var(--ease); }
 .appearance .thumb { transition: box-shadow 0.2s var(--ease), transform 0.2s var(--ease); }
 .appearance button:active .thumb { transform: scale(0.97); }
@@ -1775,16 +1806,13 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .dlg-actions #btn-cancel { margin-left: auto; }
 
   /* 设置窗口：手机上靠顶部显示，左上角的红点换成「完成」 */
-  dialog.prefs { width: calc(100vw - 12px); margin: 12px auto auto; }
+  dialog.prefs { --prefs-height: calc(100dvh - 24px); width: calc(100vw - 12px); margin: 12px auto auto; }
   .prefs-close { left: auto; right: 10px; top: 7px; width: auto; height: 32px; padding: 0 10px; border-radius: 8px; background: none; box-shadow: none; color: var(--accent); font-size: 14px; font-weight: 500; }
   .prefs-close svg { display: none; }
   .prefs-close-label { display: inline; }
-  .prefs-window { max-height: calc(100dvh - 24px); }
   .prefs-body { padding: 14px 14px calc(18px + env(safe-area-inset-bottom)); }
   .prefs-tabs button { min-width: 64px; padding: 5px 4px 4px; font-size: 10px; }
   .prefs-tabs button svg { width: 22px; height: 22px; }
-  .appearance { gap: 12px; }
-  .appearance .thumb { width: 78px; height: 52px; }
   .form-row { flex-wrap: wrap; gap: 8px; }
   .form-row > span:first-child { min-width: 0; }
   .form-row > .row, .form-row > input:not([type="checkbox"]) { flex: 1 1 100%; max-width: 100%; }
@@ -1799,9 +1827,7 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .edit-hint { flex: 1 1 100%; margin-right: 0; }
   .edit-actions button { height: 44px; padding: 0 16px; border-radius: 22px; font-size: 15px; white-space: nowrap; flex: none; }
 
-  /* 地址要能长按选中、复制 */
-  #remote-url { overflow-wrap: anywhere; white-space: normal; }
-  #remote-section .android-link { height: 44px; padding: 0 14px; }
+  .android-link { height: 44px; padding: 0 14px; }
   /* iOS 上输入框字号小于 16px 时，一聚焦会整个页面放大：手机上都用 16px */
   .form-row input:not([type="checkbox"]):not([type="radio"]), #spot-input, #find-input, .edit-input, .edit-mirror, #text-input, #avatar-text {
     font-size: 16px;

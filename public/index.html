@@ -3,24 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f2f2f4" id="theme-color">
   <title>ClawChat</title>
   <script>
-    // 在样式加载前定好主题，避免闪一下；在 ClawChat.app 里运行时加上 native，用于窗口毛玻璃和红绿灯留白
-    try {
-      var t = localStorage.getItem('clawchat.theme');
-      if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-    } catch (e) {}
+    // 在 ClawChat.app 里运行时加上 native，用于窗口毛玻璃和红绿灯留白
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.clawchat) document.documentElement.classList.add('native');
     if (/Windows/.test(navigator.userAgent)) document.documentElement.classList.add('win'); // Windows：快捷键、文字说明换成 Windows 的
   </script>
+  <script src="/appearance.js"></script>
   <link rel="icon" href="/favicon.png">
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/app-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="ClawChat">
-  <meta name="theme-color" content="#f2f2f4" id="theme-color">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/fonts.css">
+  <link rel="stylesheet" href="/theme-prism.css">
 </head>
 <body>
   <div id="boot" aria-hidden="true"><div class="boot-icon" style="background-image: url(/favicon.png)"></div></div>
@@ -65,6 +64,7 @@
             <button class="link-btn" data-solo="claude">和 Claude 单聊</button>
             <button class="link-btn" data-solo="gpt">和 ChatGPT 单聊</button>
             <button class="link-btn" data-solo="deepseek">和 DeepSeek 单聊</button>
+            <button class="link-btn" data-solo="dsh">和 DeepSeek Harness 单聊</button>
             <button class="link-btn" data-solo="glm">和 GLM 单聊</button>
             <button class="link-btn" data-solo="gemini">和 Gemini 单聊</button>
             <button class="link-btn" data-solo="grok">和 Grok 单聊</button>
@@ -117,6 +117,7 @@
           <div id="dm-hint" class="notice" hidden><span></span></div>
           <div id="messages"></div>
           <div id="live"></div>
+          <div id="permission-cards" class="permission-cards" hidden></div>
         </div>
         <div id="scrollbar" class="scrollbar none" aria-hidden="true"><div class="scrollbar-thumb"></div></div>
         <button id="btn-to-bottom" class="to-bottom" tabindex="-1" title="回到最新消息" aria-label="回到最新消息">
@@ -132,6 +133,7 @@
               <button class="chip mention-chip" data-mention="DeepSeek" data-who="deepseek" title="@DeepSeek"><span class="avatar av-deepseek"></span><span class="chip-name">@DeepSeek</span></button>
               <button class="chip mention-chip" data-mention="GLM" data-who="glm" title="@GLM"><span class="avatar av-glm"></span><span class="chip-name">@GLM</span></button>
               <button class="chip mention-chip" data-mention="Gemini" data-who="gemini" title="@Gemini"><span class="avatar av-gemini"></span><span class="chip-name">@Gemini</span></button>
+              <button class="chip mention-chip" data-mention="DeepSeek Harness" data-who="dsh" title="@DeepSeek Harness"><span class="avatar av-dsh"></span><span class="chip-name">@DeepSeek Harness</span></button>
               <button class="chip mention-chip" data-mention="Grok" data-who="grok" title="@Grok"><span class="avatar av-grok"></span><span class="chip-name">@Grok</span></button>
               <button class="chip mention-chip" data-mention="Cursor" data-who="cursor" title="@Cursor"><span class="avatar av-cursor"></span><span class="chip-name">@Cursor</span></button>
               <button class="chip mention-chip" data-mention="API" data-who="api" title="@API"><span class="avatar av-api"></span><span class="chip-name">@API</span></button>
@@ -155,10 +157,10 @@
           <div id="attachments" class="attachments" hidden></div>
           <div id="vision-hint" class="vision-hint" hidden></div>
           <div class="composer-row">
-            <button id="btn-image" class="round-btn" title="发送图片（也可以直接粘贴或拖进来）" aria-label="发送图片">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="9" cy="10" r="1.6" fill="currentColor" stroke="none"/><path d="m4 17.5 5-5 4 4 2.5-2.5 4.5 4.5"/></svg>
+            <button id="btn-image" class="round-btn" title="添加附件（也可以直接粘贴或拖进来）" aria-label="添加附件">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 12 4.8-4.8a2.1 2.1 0 0 1 3 3l-6.2 6.2a3.5 3.5 0 0 1-5-5l7-7a4.9 4.9 0 0 1 6.9 6.9l-7.2 7.2"/></svg>
             </button>
-            <input id="file-input" type="file" accept="image/*,.heic,.heif" multiple hidden>
+            <input id="file-input" type="file" multiple hidden>
             <button id="btn-at" class="round-btn at-btn" title="提到谁（@）" aria-label="提到谁">@</button>
             <div class="input-wrap">
               <div id="input-mirror" class="input-mirror" aria-hidden="true" hidden></div>
@@ -204,6 +206,7 @@
             <label class="member"><input type="checkbox" name="memberClaude" checked><span class="avatar av-claude"></span><span class="member-name">Claude<small>Anthropic</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberGpt" checked><span class="avatar av-gpt"></span><span class="member-name">ChatGPT<small>OpenAI Codex</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberDeepseek"><span class="avatar av-deepseek"></span><span class="member-name">DeepSeek<small>深度求索</small></span><span class="check-mark"></span></label>
+            <label class="member"><input type="checkbox" name="memberDsh"><span class="avatar av-dsh"></span><span class="member-name">DeepSeek Harness<small>ACP · dsh</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberGlm"><span class="avatar av-glm"></span><span class="member-name">GLM<small>智谱</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberGemini"><span class="avatar av-gemini"></span><span class="member-name">Gemini<small>Google</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberGrok"><span class="avatar av-grok"></span><span class="member-name">Grok<small>xAI</small></span><span class="check-mark"></span></label>
@@ -223,18 +226,40 @@
           <div class="group-box">
             <label class="form-row"><span>名字</span><input name="name" maxlength="40" placeholder="比如：今天争取不加班" autocomplete="off"></label>
             <div class="form-row" id="cwd-row">
-              <span>项目文件夹</span>
+              <span>主工作目录</span>
               <span class="row"><input name="cwd" placeholder="留空就自动新建一个" autocomplete="off" spellcheck="false"><button type="button" id="btn-pick" class="secondary">选择…</button></span>
+            </div>
+            <div id="workspace-fields">
+              <div class="form-row workspace-row">
+                <label for="workspace-dirs">授权目录</label>
+                <div class="workspace-dirs-control">
+                  <textarea id="workspace-dirs" name="extraDirs" rows="2" placeholder="每行填写一个目录" spellcheck="false"></textarea>
+                  <button type="button" id="btn-pick-extra" class="secondary">添加目录…</button>
+                </div>
+              </div>
+              <div id="workspace-members" hidden></div>
             </div>
             <label class="form-row" id="folder-field"><span>收纳组</span><select id="set-folder"></select></label>
           </div>
-          <p class="hint" id="cwd-hint">它们会在这个文件夹里读写文件、运行命令。</p>
+          <p class="hint" id="cwd-hint">成员从工作目录开始执行。群聊公开消息保存在对应目录的 .clawchat/chats 下。</p>
+        </section>
+        <section class="form-section" id="room-avatar-fields" data-room-page="general" hidden>
+          <h3>群头像</h3>
+          <div class="group-box room-avatar-editor">
+            <div class="form-row room-avatar-row">
+              <span id="room-avatar-preview" aria-hidden="true"></span>
+              <span class="row-text"><b id="room-avatar-choice"></b></span>
+              <button type="button" class="secondary" id="btn-room-avatar-upload">上传图片…</button>
+              <input id="room-avatar-file" type="file" accept="image/*" hidden>
+            </div>
+            <div id="room-avatar-options" class="room-avatar-options" role="group" aria-label="群头像"></div>
+          </div>
         </section>
         <section class="form-section" id="perm-section" data-room-page="general">
           <h3>动手权限</h3>
           <div class="group-box">
             <label class="radio"><input type="radio" name="permission" value="project" checked>
-              <span><b>项目内放手干</b><em class="tag-rec">推荐</em><small>能改项目文件夹里的文件、跑命令，不用每步问你；文件夹外面改不了，联网只能访问 npm、PyPI、GitHub 这类开发网站。</small></span></label>
+              <span><b>项目内放手干</b><em class="tag-rec">推荐</em><small>成员可以在选定的目录内工作。支持交互审批的成员会把权限请求发到群里。</small></span></label>
             <label class="radio"><input type="radio" name="permission" value="full">
               <span><b>完全放开</b><small>没有任何限制，跟你自己在终端里操作一样。速度最快，风险也最高。</small></span></label>
             <label class="radio"><input type="radio" name="permission" value="readonly">
@@ -270,16 +295,18 @@
         <section class="form-section" id="model-fields" data-room-page="model">
           <h3>模型 <small>聊天窗口顶部也能随时切换</small></h3>
           <div class="group-box">
-            <div class="form-row" id="field-model-claude"><span class="with-icon"><span class="avatar av-claude"></span>Claude</span>
-              <span class="model-pair"><select name="modelClaude" data-pair="claude"></select><span class="pair-sep">思考</span><select name="effortClaude"></select></span></div>
             <div class="form-row" id="field-model-gpt"><span class="with-icon"><span class="avatar av-gpt"></span>ChatGPT</span>
               <span class="model-pair"><select name="modelGpt" data-pair="gpt"></select><span class="pair-sep">思考</span><select name="effortGpt"></select></span></div>
-            <div class="form-row" id="field-model-deepseek"><span class="with-icon"><span class="avatar av-deepseek"></span>DeepSeek</span>
-              <span class="model-pair"><select name="modelDeepseek" data-pair="deepseek"></select><span class="pair-sep">思考</span><select name="effortDeepseek"></select></span></div>
-            <div class="form-row" id="field-model-glm"><span class="with-icon"><span class="avatar av-glm"></span>GLM</span>
-              <span class="model-pair"><select name="modelGlm" data-pair="glm"></select><span class="pair-sep">思考</span><select name="effortGlm"></select></span></div>
             <div class="form-row" id="field-model-gemini"><span class="with-icon"><span class="avatar av-gemini"></span>Gemini</span>
               <span class="model-pair"><select name="modelGemini" data-pair="gemini"></select><span class="pair-sep">思考</span><select name="effortGemini"></select></span></div>
+            <div class="form-row" id="field-model-dsh"><span class="with-icon"><span class="avatar av-dsh"></span>DeepSeek Harness</span>
+              <span class="model-pair"><select name="modelDsh" data-pair="dsh"></select><select name="effortDsh" aria-label="思考"></select></span></div>
+            <div class="form-row" id="field-model-deepseek"><span class="with-icon"><span class="avatar av-deepseek"></span>DeepSeek</span>
+              <span class="model-pair"><select name="modelDeepseek" data-pair="deepseek"></select><span class="pair-sep">思考</span><select name="effortDeepseek"></select></span></div>
+            <div class="form-row" id="field-model-claude"><span class="with-icon"><span class="avatar av-claude"></span>Claude</span>
+              <span class="model-pair"><select name="modelClaude" data-pair="claude"></select><span class="pair-sep">思考</span><select name="effortClaude"></select></span></div>
+            <div class="form-row" id="field-model-glm"><span class="with-icon"><span class="avatar av-glm"></span>GLM</span>
+              <span class="model-pair"><select name="modelGlm" data-pair="glm"></select><span class="pair-sep">思考</span><select name="effortGlm"></select></span></div>
             <div class="form-row" id="field-model-grok"><span class="with-icon"><span class="avatar av-grok"></span>Grok</span>
               <span class="model-pair"><select name="modelGrok" data-pair="grok"></select><span class="pair-sep">思考</span><select name="effortGrok"></select></span></div>
             <div class="form-row" id="field-model-cursor"><span class="with-icon"><span class="avatar av-cursor"></span>Cursor</span>
@@ -352,21 +379,52 @@
             <h3>外观</h3>
             <div class="group-box appearance-box">
               <div class="appearance" id="theme-switch" role="radiogroup" aria-label="外观">
-                <button data-theme-value="light" role="radio">
+                <button type="button" data-theme-value="light" role="radio" aria-checked="false" tabindex="-1">
                   <span class="thumb t-light"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span>
                   <span class="thumb-label">浅色</span>
                 </button>
-                <button data-theme-value="dark" role="radio">
+                <button type="button" data-theme-value="dark" role="radio" aria-checked="false" tabindex="-1">
                   <span class="thumb t-dark"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span>
                   <span class="thumb-label">深色</span>
                 </button>
-                <button data-theme-value="system" role="radio">
+                <button type="button" data-theme-value="system" role="radio" aria-checked="true">
                   <span class="thumb t-auto"><span class="half t-light"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span><span class="half t-dark"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span></span>
                   <span class="thumb-label">自动</span>
                 </button>
+                <button type="button" data-theme-value="prism-auto" role="radio" aria-checked="false" tabindex="-1">
+                  <span class="thumb t-auto"><span class="half t-prism t-prism-crystal"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span><span class="half t-dark t-prism t-prism-obsidian"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span></span>
+                  <span class="thumb-label">棱镜自动</span>
+                </button>
+                <button type="button" data-theme-value="prism" role="radio" aria-checked="false" tabindex="-1">
+                  <span class="thumb t-prism t-prism-obsidian"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span>
+                  <span class="thumb-label">黑曜深色</span>
+                </button>
+                <button type="button" data-theme-value="prism-charcoal" role="radio" aria-checked="false" tabindex="-1">
+                  <span class="thumb t-prism t-prism-charcoal"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span>
+                  <span class="thumb-label">暖炭深色</span>
+                </button>
+                <button type="button" data-theme-value="prism-crystal" role="radio" aria-checked="false" tabindex="-1">
+                  <span class="thumb t-prism t-prism-crystal"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span>
+                  <span class="thumb-label">日光水晶</span>
+                </button>
+                <button type="button" data-theme-value="prism-alabaster" role="radio" aria-checked="false" tabindex="-1">
+                  <span class="thumb t-prism t-prism-alabaster"><i class="t-side"></i><i class="t-main"><b></b><b class="me"></b><b></b></i></span>
+                  <span class="thumb-label">暖雪花石</span>
+                </button>
               </div>
             </div>
-            <p class="hint">「自动」会跟着系统外观在浅色和深色之间切换。</p>
+            <p class="hint">「棱镜自动」随系统切换黑曜深色和日光水晶。</p>
+            <div class="group-box prism-options" id="prism-options" hidden>
+              <label class="form-row"><span>点缀色</span><select data-prism-option="accent">
+                <option value="palette">主题默认</option><option value="cobalt">钴蓝</option><option value="iris">鸢尾紫</option><option value="amber">琥珀</option><option value="graphite">石墨灰</option>
+              </select></label>
+              <label class="form-row"><span>环境光</span><select data-prism-option="glow">
+                <option value="off">无环境光</option><option value="soft">柔和</option><option value="bright">明亮</option>
+              </select></label>
+              <label class="form-row"><span>圆角</span><select data-prism-option="radius">
+                <option value="compact">紧凑</option><option value="standard">标准</option><option value="round">圆润</option>
+              </select></label>
+            </div>
           </section>
           <section class="form-section">
             <h3>语言</h3>
@@ -376,19 +434,37 @@
             </div>
             <p class="hint">「跟随系统」时，系统是中文就用中文，否则用英文。换语言后，AI 也会用这种语言回复。</p>
           </section>
-          <section class="form-section" id="remote-section">
-            <h3>手机访问 <small>通过 Tailscale，在外面用手机看这个群聊</small></h3>
+          <section class="form-section" id="wechat-section" hidden>
+            <h3>微信</h3>
             <div class="group-box">
-              <label class="form-row"><span>允许手机访问</span><input type="checkbox" id="remote-toggle" class="switch"></label>
-              <p class="hint" id="remote-hint"></p>
-              <div class="form-row" id="remote-url-row" hidden><span>访问地址</span><span class="row"><a id="remote-url" href="#" target="_blank" rel="noopener"></a><button type="button" id="remote-copy" class="secondary">复制</button></span></div>
-              <div class="form-row android-row" id="android-row">
-                <span class="row-text"><b>安卓 App</b><small id="android-note"></small></span>
-                <a id="android-download" class="secondary android-link" href="/api/android/apk" download>下载安装</a>
-                <a id="android-settings" class="secondary android-link" href="clawchat://settings" hidden>App 设置</a>
+              <label class="form-row wechat-row"><span>绑定聊天</span><select id="wechat-room"></select></label>
+              <label class="form-row wechat-row" id="wechat-toggle-row" hidden>
+                <span>启用收发</span><input id="wechat-enabled" type="checkbox" class="switch" role="switch">
+              </label>
+              <div class="form-row wechat-row">
+                <span class="row-text" id="wechat-status" role="status"></span>
+                <span class="wechat-controls">
+                  <button class="secondary" type="button" id="wechat-scan">扫码绑定微信</button>
+                  <button class="secondary" type="button" id="wechat-cancel" hidden>取消扫码</button>
+                  <button class="secondary" type="button" id="wechat-unlink" hidden>解除绑定</button>
+                </span>
+              </div>
+              <div id="wechat-qr" hidden><img id="wechat-qr-image" width="180" height="180" alt="微信绑定二维码"></div>
+              <form class="form-row wechat-row" id="wechat-pin-form" hidden>
+                <label class="wechat-pin-field"><span>微信验证码</span><input id="wechat-pin" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required></label>
+                <button class="secondary" type="submit" id="wechat-confirm-pin">验证</button>
+              </form>
+            </div>
+            <p class="hint">绑定后，你和微信机器人的私聊文字会进入选中的聊天，并收到对应的公开回复。</p>
+          </section>
+          <section class="form-section" id="android-connection" hidden>
+            <h3>连接与通知</h3>
+            <div class="group-box">
+              <div class="form-row">
+                <span class="row-text"><small>换地址、开关通知</small></span>
+                <a class="secondary android-link" href="clawchat://settings">App 设置</a>
               </div>
             </div>
-            <p class="hint" id="android-hint" hidden></p>
           </section>
           <section class="form-section">
             <h3>存储</h3>
@@ -423,10 +499,24 @@
         </section>
 
         <section class="tab-panel" data-panel="engines" hidden>
-          <section class="form-section">
-            <h3 id="usage-title"></h3>
+          <section class="form-section" id="desktop-workspaces-settings" hidden>
+            <h3>桌面工作区</h3>
+            <div class="group-box">
+              <div class="list-row">
+                <span class="row-text"><b>Codex 和 DeepSeek Harness</b></span>
+                <button type="button" class="secondary" id="btn-connect-desktop-workspaces">连接桌面工作区…</button>
+              </div>
+            </div>
+            <p class="hint" id="desktop-workspaces-status" role="status" hidden></p>
+          </section>
+          <section class="form-section" id="subscription-usage" hidden>
+            <h3>订阅用量</h3>
             <div class="group-box" id="usage-list"></div>
-            <p class="hint" id="usage-hint"></p>
+          </section>
+          <section class="form-section" id="agent-names" hidden>
+            <h3>聊天称呼</h3>
+            <div class="group-box" id="agent-name-list"></div>
+            <p class="hint">群聊和微信里都可以用 @称呼 点名。留空恢复原名。</p>
           </section>
           <section class="form-section">
             <h3>程序</h3>
@@ -518,6 +608,7 @@
             <h3>ClawChat</h3>
             <p id="about-version" class="muted"></p>
             <p class="about-desc">本地 AI 群聊：你、Claude、ChatGPT、DeepSeek、GLM、Gemini、Grok 和 Cursor 在一个群里，一起在你的项目文件夹里干活。<br>全部在你自己的电脑上运行，用的是你自己的账号和 Key。</p>
+            <p class="about-credit muted"><span>鸣谢原项目作者</span> <a href="https://github.com/Lenka0605/ClawChat" target="_blank" rel="noopener noreferrer">Lenka0605</a></p>
             <div class="about-agents"><span class="avatar av-claude"></span><span class="plus">+</span><span class="avatar av-gpt"></span><span class="plus">+</span><span class="avatar av-deepseek"></span><span class="plus">+</span><span class="avatar av-glm"></span><span class="plus">+</span><span class="avatar av-gemini"></span><span class="plus">+</span><span class="avatar av-grok"></span></div>
             <p><a id="about-repo" href="#" target="_blank" rel="noopener"></a></p>
           </div>

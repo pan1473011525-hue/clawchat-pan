@@ -2,14 +2,14 @@ import Cocoa
 
 // 用法：swift make-icon.swift <输出的 .iconset 目录>   打包 Mac 应用时用（scripts/build-app.sh 会调用）
 //      swift make-icon.swift --windows              重新生成 public/favicon.png 和 windows/ClawChat.ico
-// 图标原图是同目录的 icon-art.jpg（用 ChatGPT 生图画的液态玻璃对话气泡），这里只负责裁成各处要的形状和尺寸：
+// 图标原图是同目录的 icon-art.png，这里按各平台的图标规格裁切并缩放：
 // Mac 按系统图标的规格四周留边、圆角、带一点投影；Windows 和网页图标留边少一些，缩得很小时也饱满。
-// 换图标时替换 icon-art.jpg（1024×1024，画面铺满、不留边、不带圆角），再运行一次 --windows，把生成的两个文件一起提交。
+// 换图标时替换 icon-art.png（1024×1024，直角画布），再运行一次 --windows，更新网页、安卓和 Windows 使用的图标。
 
 let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let root = here.deletingLastPathComponent()
-guard let art = NSImage(contentsOf: here.appendingPathComponent("icon-art.jpg")) else {
-    FileHandle.standardError.write("找不到 icon-art.jpg\n".data(using: .utf8)!)
+guard let art = NSImage(contentsOf: here.appendingPathComponent("icon-art.png")) else {
+    FileHandle.standardError.write("找不到 icon-art.png\n".data(using: .utf8)!)
     exit(1)
 }
 

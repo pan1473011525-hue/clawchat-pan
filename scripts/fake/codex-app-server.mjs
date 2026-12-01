@@ -14,7 +14,7 @@ const log = process.env.FAKE_CODEX_RPC_LOG;
 const send = (data) => process.stdout.write(`${JSON.stringify(data)}\n`);
 const reply = (id, result) => send({ id, result });
 const reject = (id, message) => send({ id, error: { code: -32602, message } });
-let sid, turn, timer, text = '', extras = [];
+let sid, turn, timer, approval, text = '', extras = [];
 const event = (method, data) => send({ method, params: { threadId: sid, turnId: turn, ...data } });
 const finish = (status = 'completed') => {
   if (!turn) return;
@@ -31,9 +31,30 @@ rl.on('line', (line) => {
   try { m = JSON.parse(line); } catch { return; }
   if (log) fs.appendFileSync(log, `${JSON.stringify(m)}\n`);
   const p = m.params || {};
-  if (!m.method) return;
+  if (!m.method) {
+    if (approval && m.id === approval) {
+      approval = null;
+      text = `（假的 ChatGPT）${m.result?.decision === 'accept' ? '已允许本次' : '已拒绝'}`;
+      finish();
+    }
+    return;
+  }
   if (m.method === 'initialize') reply(m.id, { userAgent: 'clawchat-fake' });
   else if (m.method === 'initialized') return;
+  else if (m.method === 'project/list' || m.method === 'project/create') {
+    const file = path.join(dir, 'projects.json');
+    const projects = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    if (m.method === 'project/list') return reply(m.id, { data: Object.values(projects), nextCursor: null });
+    const project = projects[p.idempotencyKey] || { ...p, id: crypto.randomUUID() };
+    projects[p.idempotencyKey] = project;
+    fs.writeFileSync(file, JSON.stringify(projects));
+    reply(m.id, { project });
+  } else if (m.method === 'thread/metadata/update') {
+    const file = path.join(dir, `${p.threadId}.json`);
+    const thread = { ...JSON.parse(fs.readFileSync(file, 'utf8')), projectId: p.projectId };
+    fs.writeFileSync(file, JSON.stringify(thread));
+    reply(m.id, { thread: { ...thread, id: p.threadId } });
+  }
   // 文件夹档建会话前会读实际生效的配置，确认 MCP 全关了。
   // FAKE_CODEX_RPC_SCENARIO=mcp-still-on 时假装还有一个开着的 MCP，用来测「拒绝开工」
   else if (m.method === 'config/read') {
@@ -47,7 +68,8 @@ rl.on('line', (line) => {
     if (scenario === 'wrong-session') sid = `fake-codex-${crypto.randomUUID()}`;
     if (scenario === 'fork-reuses-parent' && m.method === 'thread/fork') sid = p.threadId;
     if (!p.ephemeral && m.method === 'thread/start') fs.writeFileSync(path.join(dir, `${sid}.json`), JSON.stringify(p));
-    reply(m.id, { thread: { id: sid, historyMode: 'paginated' }, model: p.model || 'gpt-fake', reasoningEffort: 'medium' });
+    const projectId = m.method === 'thread/resume' ? JSON.parse(fs.readFileSync(path.join(dir, `${p.threadId}.json`), 'utf8')).projectId : p.projectId;
+    reply(m.id, { thread: { id: sid, projectId, historyMode: 'paginated' }, model: p.model || 'gpt-fake', reasoningEffort: 'medium' });
   } else if (m.method === 'turn/start') {
     turn = crypto.randomUUID();
     extras = [];
@@ -60,6 +82,11 @@ rl.on('line', (line) => {
     reply(m.id, { turn: { id: turn, status: 'inProgress', items: [] } });
     event('turn/started', { turn: { id: turn, status: 'inProgress', items: [] } });
     event('item/started', { item: { id: 'cmd', type: 'commandExecution', command: 'echo 假的 ChatGPT 在干活' } });
+    if (p.approvalPolicy === 'on-request' && /审批测试/.test(firstText)) {
+      approval = 903;
+      send({ method: 'item/commandExecution/requestApproval', id: approval, params: { threadId: sid, turnId: turn, itemId: 'cmd', command: 'echo test', cwd: p.cwd, reason: '测试权限请求', availableDecisions: ['accept', 'decline'] } });
+      return;
+    }
     if (scenario === 'usage') {
       const img = p.input.find((x) => x.type === 'localImage');
       // 模拟工具主动重看同图，随后同一事件重发；后者只按 item.id 去重，前者必须计入新图片。
