@@ -1278,46 +1278,65 @@ const expandedDms = new Set((() => {
     return [];
   }
 })());
-// 收纳组展开、收起时，下面的条目跟着平滑移动。
-function slideItem(li, opening) {
-  const cs = getComputedStyle(li);
-  const full = { height: `${li.offsetHeight}px`, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginBottom: cs.marginBottom, opacity: 1, transform: 'none' };
-  const zero = { height: '0px', paddingTop: '0px', paddingBottom: '0px', marginBottom: '0px', opacity: 0, transform: 'translateY(-6px)' };
-  li.style.overflow = 'hidden';
-  const anim = li.animate(opening ? [zero, full] : [full, zero], {
-    duration: opening ? 260 : 200,
-    easing: 'cubic-bezier(0.25, 0.8, 0.25, 1)',
-    fill: opening ? 'none' : 'forwards', // 收起的最后一帧停在 0 高度，等条目移除
-  });
-  anim.finished.then(() => (li.style.overflow = '')).catch(() => {});
-  return anim.finished.catch(() => {});
-}
+const sidebarListAnimations = new WeakMap();
+let sidebarRenderPending = false;
 
-const dmListAnimations = new WeakMap();
-
-function slideDmList(list, opening, inserted) {
+function slideSidebarChildren(list, opening, inserted) {
   // 只改变整组露出的高度。反向操作时从当前帧继续。
   const from = inserted ? 0 : list.getBoundingClientRect().height;
-  dmListAnimations.get(list)?.cancel();
-  dmListAnimations.delete(list);
+  sidebarListAnimations.get(list)?.cancel();
+  sidebarListAnimations.delete(list);
   list.inert = !opening;
-  const to = opening ? list.firstElementChild.getBoundingClientRect().height : 0;
+  const content = list.firstElementChild;
+  let to = opening ? content.getBoundingClientRect().height : 0;
   if (reduceMotion() || Math.abs(from - to) < 0.5) {
     if (!opening) list.remove();
     return;
   }
-  const anim = list.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+  const keyframes = () => [{ height: `${from}px` }, { height: `${to}px` }];
+  const anim = list.animate(keyframes(), {
     duration: opening ? 240 : 180,
     easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
     fill: 'both',
   });
-  dmListAnimations.set(list, anim);
+  sidebarListAnimations.set(list, anim);
+  // 展开收纳组时，里面的私聊也可能同时改变高度，跟随实际内容更新终点。
+  const resize = opening ? new ResizeObserver(([entry]) => {
+    if (sidebarListAnimations.get(list) !== anim) return;
+    const height = entry.contentRect.height;
+    if (Math.abs(height - to) < 0.5) return;
+    to = height;
+    anim.effect.setKeyframes(keyframes());
+  }) : null;
+  resize?.observe(content);
   anim.finished.then(() => {
-    if (dmListAnimations.get(list) !== anim) return;
-    dmListAnimations.delete(list);
+    resize?.disconnect();
+    if (sidebarListAnimations.get(list) !== anim) return;
+    sidebarListAnimations.delete(list);
     if (opening) anim.cancel();
     else list.remove();
-  }, () => {});
+  }, () => resize?.disconnect());
+}
+
+function renderConvsAfterMotion() {
+  if (sidebarRenderPending) return;
+  const pending = [...$('#conv-list').querySelectorAll('.conv-children')]
+    .map((list) => sidebarListAnimations.get(list)?.finished).filter(Boolean);
+  if (!pending.length) return renderConvs();
+  sidebarRenderPending = true;
+  Promise.allSettled(pending).then(() => {
+    sidebarRenderPending = false;
+    renderConvsAfterMotion();
+  });
+}
+
+function updateSidebarChildren(row, key, opening, childrenHtml) {
+  const existing = row.nextElementSibling?.dataset.childrenFor === key;
+  if (!existing) {
+    if (!opening || !childrenHtml) return;
+    row.insertAdjacentHTML('afterend', childrenHtml);
+  }
+  slideSidebarChildren(row.nextElementSibling, opening, !existing);
 }
 
 function toggleDms(roomId) {
@@ -1346,9 +1365,7 @@ function toggleDms(roomId) {
   const nextPreviewLine = template.content.querySelector('.conv-line:last-child');
   if (!previewLine.isEqualNode(nextPreviewLine)) previewLine.replaceWith(nextPreviewLine);
 
-  const existing = row.nextElementSibling?.dataset.dmsFor === roomId;
-  if (opening && !existing) row.insertAdjacentHTML('afterend', dmHtml);
-  if (opening || existing) slideDmList(row.nextElementSibling, opening, !existing);
+  updateSidebarChildren(row, entry.group.key, opening, dmHtml);
 }
 
 function convTitle(c) {
@@ -1904,6 +1921,10 @@ function convAvatar(c) {
   return `<div class="conv-avatar">${roomAvatarMark(c.room)}</div>`;
 }
 
+function sidebarDisclosure(open, target, id, label, title = label) {
+  return `<button type="button" class="disclosure${open ? ' open' : ''}" data-${target}="${esc(id)}" aria-expanded="${open}" title="${esc(title)}" aria-label="${esc(label)}">${uiIcon('chevron-right', 13)}</button>`;
+}
+
 function convItemHtml(c, extra = {}) {
   const busy = S.runs
     .filter((x) => runInConv(x, c))
@@ -1915,8 +1936,8 @@ function convItemHtml(c, extra = {}) {
   const preview = busy ? `<span class="busy">${esc(tr('{names} 正在干活…', { names: busy }))}</span>` : last ? esc(lastText) : c.dm ? tr('私聊') : tr('还没有消息');
   const unread = (S.unread.get(c.key) || 0) + (extra.hiddenUnread || 0);
   const toggle = extra.dmCount
-    ? `<button type="button" class="disclosure${extra.open ? ' open' : ''}" data-toggle="${esc(c.room.id)}" aria-expanded="${!!extra.open}" title="${extra.open ? tr('收起私聊（{n}）', { n: extra.dmCount }) : tr('展开私聊（{n}）', { n: extra.dmCount })}" aria-label="${extra.open ? tr('收起私聊') : tr('展开私聊')}">
-        ${uiIcon('chevron-right', 13)}</button>`
+    ? sidebarDisclosure(extra.open, 'toggle', c.room.id, extra.open ? tr('收起私聊') : tr('展开私聊'),
+      extra.open ? tr('收起私聊（{n}）', { n: extra.dmCount }) : tr('展开私聊（{n}）', { n: extra.dmCount }))
     : '';
   const name = c.dm ? `${esc(agentLabel(c.dm))}<span class="dm-tag">${tr('私聊')}</span>` : esc(convTitle(c));
   const drag = extra.drag ? ` draggable="true" data-drag-scope="${esc(extra.drag.scope)}" data-drag-key="${esc(extra.drag.key)}"` : '';
@@ -1986,14 +2007,17 @@ function folderIt(container, open) {
     tag = source(latest.conv);
     preview = esc(lastLine(latest.last, latest.conv));
   }
-  return `<li class="conv-item folder has-children${open ? ' open' : ''}" data-folder="${esc(folder.id)}" draggable="true" data-drag-scope="top" data-drag-key="f:${esc(folder.id)}">
-    <button type="button" class="disclosure${open ? ' open' : ''}" data-folder-toggle="${esc(folder.id)}" aria-expanded="${open}" title="${open ? tr('收起收纳组') : tr('展开收纳组')}" aria-label="${open ? tr('收起收纳组') : tr('展开收纳组')}">
-      ${uiIcon('chevron-right', 13)}</button>
+  const toggle = list.length ? sidebarDisclosure(open, 'folder-toggle', folder.id, open ? tr('收起收纳组') : tr('展开收纳组')) : '';
+  return `<li class="conv-item folder${toggle ? ' has-children' : ''}" data-folder="${esc(folder.id)}" draggable="true" data-drag-scope="top" data-drag-key="f:${esc(folder.id)}">
     ${folderAvatar(folder)}
     <div class="conv-meta">
       <div class="conv-line"><span class="name folder-name"><span class="folder-label">${esc(folder.name)}</span><span class="folder-count">${list.length}</span></span><span class="time">${latest ? fmtShort(latest.last.ts) : ''}</span></div>
       <div class="conv-line">${tag ? `<span class="tag folder-src" title="${esc(tag)}">${esc(tag)}</span>` : `<span class="conv-preview">${list.length ? tr('还没有消息') : tr('还没有群')}</span>`}<span class="conv-preview">${preview}</span>${unread ? `<span class="unread">${unread > 99 ? '99+' : unread}</span>` : ''}</div>
-    </div></li>`;
+    </div>${toggle}</li>`;
+}
+
+function sidebarChildrenHtml(key, label, items) {
+  return `<li class="conv-children" data-children-for="${esc(key)}" role="presentation"><ul aria-label="${esc(label)}">${items.join('')}</ul></li>`;
 }
 
 // 一个群连同它的私聊；在收纳组里就缩进
@@ -2006,9 +2030,14 @@ function roomItemsHtml({ group, dms }, inFolder = false, folderId = null) {
   if (open && dms.length) {
     const children = byOrder(dms, (x) => x.dm, SIDE_ORDER.dms[id])
       .map((d) => convItemHtml(d, { inFolder, folderId, drag: { scope: `d:${id}`, key: d.dm } }));
-    out.push(`<li class="conv-dms" data-dms-for="${esc(id)}" role="presentation"><ul aria-label="${esc(tr('私聊'))}">${children.join('')}</ul></li>`);
+    out.push(sidebarChildrenHtml(group.key, tr('私聊'), children));
   }
   return out;
+}
+
+function folderChildrenHtml(folder, entries) {
+  const items = entries.flatMap((entry) => roomItemsHtml(entry, true, folder.id));
+  return items.length ? sidebarChildrenHtml(`f:${folder.id}`, folder.name, items) : '';
 }
 
 // ---------------- 侧栏的排序（可以拖） ----------------
@@ -2028,6 +2057,10 @@ function byOrder(items, keyOf, saved) {
   const fresh = items.filter((it) => !pos.has(keyOf(it)));
   const placed = items.filter((it) => pos.has(keyOf(it))).sort((a, b) => pos.get(keyOf(a)) - pos.get(keyOf(b)));
   return [...fresh, ...placed];
+}
+
+function orderFolderRooms(id, entries) {
+  return byOrder(entries, ({ group }) => group.room.id, SIDE_ORDER.folders[id]);
 }
 
 function saveSideOrder(scope, keys) {
@@ -2069,7 +2102,7 @@ function roomAvatarMark(room) {
   return `<span class="room-avatar-mark" aria-hidden="true" style="--room-avatar-color:${color}">${esc(mark)}</span>`;
 }
 
-// 自定义过的（右键「更换头像…」）优先：图片 > 自己写的字 > 组名的第一个字
+// 自定义过的（右键「更换头像…」）优先：图片 > 内置图标 > 自己写的字 > 组名的第一个字
 // 图片存在服务端，界面上只拿地址（以前是把 data URL 塞在列表里跟着每次推送一起发）
 function folderImageUrl(folder) {
   const av = folder.avatar || {};
@@ -2079,12 +2112,15 @@ function folderImageUrl(folder) {
 function folderAvatar(folder) {
   const av = folder.avatar || {};
   const image = folderImageUrl(folder);
-  if (image) return `<span class="folder-avatar has-image" style="background-image:url('${esc(image)}')"></span>`;
+  if (image) return `<span class="folder-avatar has-image" aria-hidden="true" style="background-image:url('${esc(image)}')"></span>`;
   const [a, b] = AVATAR_COLORS[avatarColor(folder)];
+  const style = `background:linear-gradient(160deg,${a},${b});color:${folderInk(a, b)}`;
+  const preset = S.folderAvatarPresets?.find(([id]) => id === av.preset);
+  if (preset) return `<span class="folder-avatar" aria-hidden="true" style="${style}">${uiIcon(preset[0], 23)}</span>`;
   const first = graphemes(String(folder.name || '').trim())[0] || '·';
   const text = av.text || (/[a-z]/.test(first) ? first.toUpperCase() : first);
   // 浅色的头像上白字看不清（尤其是浅色模式），按底色自动换成深色字
-  return `<span class="folder-avatar${graphemes(text).length > 1 ? ' two' : ''}" style="background:linear-gradient(160deg,${a},${b});color:${folderInk(a, b)}">${esc(text)}</span>`;
+  return `<span class="folder-avatar${graphemes(text).length > 1 ? ' two' : ''}" aria-hidden="true" style="${style}">${esc(text)}</span>`;
 }
 
 // 渐变中间那个颜色上，白字够不够清楚（对比度 3.2 是粗体大字的下限）；不够就用深色字
@@ -2101,71 +2137,133 @@ function folderInk(a, b) {
   return 1.05 / (mix + 0.05) >= 3.2 ? '#fff' : 'rgba(20, 20, 22, 0.82)';
 }
 
-// 更换收纳组头像：颜色、文字、图片，改的时候上面实时预览
+// 更换收纳组头像时实时预览图标、颜色、文字或图片。
 async function openAvatarDialog(folderId) {
   const folder = S.folders.find((f) => f.id === folderId);
   if (!folder) return;
   const dlg = $('#dlg-avatar');
+  const form = dlg.querySelector('form');
+  const save = form.querySelector('button[type="submit"]');
+  const options = $('#folder-avatar-options');
+  const colors = $('#avatar-colors');
+  const text = $('#avatar-text');
+  const picker = $('#avatar-file');
   let draft = { ...(folder.avatar || {}) };
-  const preview = () => {
-    $('#avatar-preview').innerHTML = folderAvatar({ ...folder, avatar: draft });
-    $('#btn-avatar-remove').hidden = !draft.image && !draft.imageV;
-    const cur = avatarColor({ ...folder, avatar: draft });
-    $('#avatar-colors').innerHTML = AVATAR_COLORS.map(
-      ([a, b], i) => `<button type="button" class="avatar-color${i === cur ? ' on' : ''}" data-color="${i}" style="background:linear-gradient(160deg,${a},${b})" aria-label="${tr('颜色 {n}', { n: i + 1 })}"></button>`,
-    ).join('');
+  let uploadVersion = 0;
+  let uploading = false;
+  let saving = false;
+  const active = () => dlg.open && !dlg.classList.contains('closing') && form.onsubmit === submit;
+  const syncSave = () => { save.disabled = saving || uploading; };
+  const cancelUpload = () => {
+    uploadVersion++;
+    uploading = false;
+    syncSave();
   };
-  $('#avatar-text').value = draft.text || '';
-  $('#avatar-text').placeholder = tr('默认用组名的第一个字');
+  const clearImage = () => {
+    cancelUpload();
+    delete draft.image;
+    delete draft.imageV;
+  };
+  setHtml(options, (S.folderAvatarPresets || []).map(([id, label]) => `<button type="button" class="avatar-option" data-folder-preset="${esc(id)}" aria-pressed="false">
+    ${uiIcon(id, 22)}<small>${esc(tr(label))}</small></button>`).join(''));
+  setHtml(colors, AVATAR_COLORS.map(
+    ([a, b], i) => `<button type="button" class="avatar-color" data-color="${i}" style="background:linear-gradient(160deg,${a},${b})" aria-label="${esc(tr('颜色 {n}', { n: i + 1 }))}"></button>`,
+  ).join(''));
+  const preview = () => {
+    const edited = { ...folder, avatar: draft };
+    setHtml($('#avatar-preview'), folderAvatar(edited));
+    const hasImage = !!folderImageUrl(edited);
+    $('#btn-avatar-remove').hidden = !hasImage;
+    for (const button of options.children) {
+      button.setAttribute('aria-pressed', String(!hasImage && button.dataset.folderPreset === draft.preset));
+    }
+    const cur = avatarColor(edited);
+    for (const button of colors.children) {
+      const on = Number(button.dataset.color) === cur;
+      button.classList.toggle('on', on);
+      button.setAttribute('aria-pressed', String(on));
+    }
+  };
+  text.value = draft.text || '';
+  text.placeholder = tr('默认用组名的第一个字');
+  syncSave();
   preview();
-  $('#avatar-text').oninput = (e) => {
+  options.onclick = (e) => {
+    const button = e.target.closest('[data-folder-preset]');
+    if (!button) return;
+    clearImage();
+    draft.preset = button.dataset.folderPreset;
+    delete draft.text;
+    text.value = '';
+    preview();
+  };
+  text.oninput = (e) => {
+    cancelUpload();
+    delete draft.preset;
     draft.text = graphemes(e.target.value.trim()).slice(0, 2).join('');
     preview();
   };
-  $('#avatar-colors').onclick = (e) => {
+  colors.onclick = (e) => {
     const b = e.target.closest('[data-color]');
     if (!b) return;
     draft.color = Number(b.dataset.color);
-    delete draft.image; // 选了颜色就是不要图片了
-    delete draft.imageV;
+    clearImage(); // 选了颜色就是不要图片了
     preview();
   };
-  $('#btn-avatar-upload').onclick = () => $('#avatar-file').click();
-  $('#avatar-file').onchange = async (e) => {
+  $('#btn-avatar-upload').onclick = () => picker.click();
+  picker.onchange = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const version = ++uploadVersion;
+    const isCurrent = () => active() && version === uploadVersion;
+    uploading = true;
+    syncSave();
     try {
-      draft.image = await squareImage(file, 160);
+      const image = await squareImage(file, 160);
+      if (!isCurrent()) return;
+      draft.image = image;
       delete draft.imageV; // 换新图
       preview();
     } catch {
-      toast(tr('这张图片打不开，换一张试试'));
+      if (isCurrent()) toast(tr('这张图片打不开，换一张试试'));
+    } finally {
+      if (isCurrent()) {
+        uploading = false;
+        syncSave();
+      }
     }
   };
   $('#btn-avatar-remove').onclick = () => {
-    delete draft.image;
-    delete draft.imageV;
+    clearImage();
     preview();
   };
   $('#btn-avatar-reset').onclick = () => {
+    clearImage();
     draft = {};
-    $('#avatar-text').value = '';
+    text.value = '';
     preview();
   };
   $('#btn-avatar-cancel').onclick = () => closeDialog(dlg);
-  dlg.querySelector('form').onsubmit = async (e) => {
+  async function submit(e) {
     e.preventDefault();
+    if (save.disabled || !active()) return;
+    saving = true;
+    syncSave();
     const avatar = Object.keys(draft).filter((k) => draft[k] !== undefined && draft[k] !== '').length ? draft : null;
     try {
       const { folder: saved } = await api('PATCH', `/api/folders/${folderId}`, { avatar });
       S.folders = S.folders.map((f) => (f.id === folderId ? saved || { ...f, avatar: avatar || undefined } : f));
       renderConvs();
-      closeDialog(dlg);
+      if (active()) closeDialog(dlg);
     } catch (err) {
-      toast(err.message);
+      if (active()) toast(err.message);
+    } finally {
+      saving = false;
+      if (active()) syncSave();
     }
-  };
+  }
+  form.onsubmit = submit;
   dlg.showModal();
   reportDragRegions();
 }
@@ -2204,7 +2302,7 @@ function renderConvs() {
       box.ts = Math.max(box.ts, e.ts || 0);
     } else items.push({ type: 'room', entry: e, ts: e.ts || 0 });
   }
-  for (const box of boxes.values()) items.push({ type: 'folder', ...box, list: byOrder(box.list, (e) => e.group.room.id, SIDE_ORDER.folders[box.folder.id]), ts: box.ts || box.folder.createdAt || 0 });
+  for (const box of boxes.values()) items.push({ type: 'folder', ...box, list: orderFolderRooms(box.folder.id, box.list), ts: box.ts || box.folder.createdAt || 0 });
   items.sort((a, b) => b.ts - a.ts); // 组里一直没有动静的放到最后；空组按建组时间
   const html = [];
   for (const it of byOrder(items, (x) => (x.type === 'folder' ? `f:${x.folder.id}` : `r:${x.entry.group.room.id}`), SIDE_ORDER.top)) {
@@ -2216,10 +2314,17 @@ function renderConvs() {
     // 正在看的群在组里也照样能收起：只在打开它的时候（openConv）把组展开一次，不然点了收起马上又被展开回来
     const open = !collapsedFolders.has(it.folder.id);
     html.push(folderIt(it, open));
-    if (open) for (const e of it.list) html.push(...roomItemsHtml(e, true, it.folder.id));
+    if (open) html.push(folderChildrenHtml(it.folder, it.list));
   }
-  $('#conv-list').innerHTML = html.join('');
+  const list = $('#conv-list');
+  const focus = document.activeElement?.closest('#conv-list .disclosure');
+  list.innerHTML = html.join('');
   markSideNav();
+  if (focus) {
+    const { folderToggle, toggle } = focus.dataset;
+    const attr = folderToggle ? 'data-folder-toggle' : 'data-toggle';
+    list.querySelector(`[${attr}="${CSS.escape(folderToggle || toggle)}"]`)?.focus({ preventScroll: true });
+  }
   updateBadge();
 }
 
@@ -2246,24 +2351,20 @@ function revealSideItem(key) {
 const finePointer = () => matchMedia('(pointer: fine)').matches;
 
 function toggleFolder(id) {
-  if (toggleFolder.busy) return; // 动画没放完又点了一下：忽略，免得抖
-  const closing = !collapsedFolders.has(id);
-  const childrenOf = () => [...document.querySelectorAll(`.conv-item[data-parent-folder="${CSS.escape(id)}"]`)];
-  const apply = () => {
-    if (closing) collapsedFolders.add(id);
-    else collapsedFolders.delete(id);
-    storeSet('clawchat.folderCollapsed', JSON.stringify([...collapsedFolders]));
-    renderConvs();
-  };
-  if (reduceMotion()) return apply();
-  toggleFolder.busy = true;
-  const done = () => (toggleFolder.busy = false);
-  if (closing) {
-    Promise.all(childrenOf().map((li) => slideItem(li, false))).then(apply).finally(done);
-  } else {
-    apply();
-    Promise.all(childrenOf().map((li) => slideItem(li, true))).finally(done);
-  }
+  const row = $('#conv-list').querySelector(`[data-folder="${CSS.escape(id)}"]`);
+  const button = row?.querySelector('[data-folder-toggle]');
+  const folder = S.folders.find((f) => f.id === id);
+  if (!button || !folder) return;
+  const opening = collapsedFolders.delete(id);
+  if (!opening) collapsedFolders.add(id);
+  storeSet('clawchat.folderCollapsed', JSON.stringify([...collapsedFolders]));
+
+  button.classList.toggle('open', opening);
+  button.setAttribute('aria-expanded', String(opening));
+  button.title = opening ? tr('收起收纳组') : tr('展开收纳组');
+  button.setAttribute('aria-label', button.title);
+  const entries = opening ? orderFolderRooms(id, groupedConversations().filter(({ group }) => group.room.folder === id)) : [];
+  updateSidebarChildren(row, `f:${id}`, opening, folderChildrenHtml(folder, entries));
 }
 
 // ---------------- 收纳组：右键菜单和接口 ----------------
@@ -3920,6 +4021,7 @@ function applyState(st) {
   S.rooms = st.rooms || [];
   S.agents = st.agents || {};
   S.roomAvatarPresets = st.roomAvatarPresets || [];
+  S.folderAvatarPresets = st.folderAvatarPresets || [];
   S.jointMembers = {};
   syncJointMembers(); // 先把对方成员的名字/头像备好，消息先画也能对上名字
   S.folders = st.folders || [];
@@ -4241,6 +4343,7 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
     S.editMsg = null; // 正在改的消息是别的会话的，别带过去
   }
   S.current = key;
+  SIDE_NAV.key = key;
   if (switching) {
     S.newBelow = 0;
     loadDraft(key);
@@ -4440,7 +4543,7 @@ function onMessage(roomId, m) {
     const focused = document.hasFocus();
     if (S.current !== key || !focused) {
       S.unread.set(key, (S.unread.get(key) || 0) + 1);
-      renderConvs();
+      renderConvsAfterMotion();
     }
     if (!focused || (m.dm && S.current !== key)) native({ type: 'attention' });
     if (m.dm && S.current !== key) toast(tr('{name} 私聊你：{text}', { name: agentName(m.from), text: firstLine(m.text).slice(0, 40) }), 4000);
@@ -4499,7 +4602,7 @@ function handleEvent(ev) {
       if (ev.approvalMode) setApprovalMode(ev.approvalMode);
       S.queued = ev.queued || [];
       setRuns(ev.runs || []);
-      renderConvs();
+      renderConvsAfterMotion();
       keepBottom(renderLive);
       break;
     case 'permission-request':
@@ -4527,7 +4630,7 @@ function handleEvent(ev) {
       buildMentionRes();
       buildMentionItems();
       if (S.current && !currentConv()) S.current = null;
-      renderConvs();
+      renderConvsAfterMotion();
       renderShell();
       renderEngines(); // 侧栏的黄色提醒只管有聊天用到的程序
       break;
@@ -7049,7 +7152,7 @@ function renderRoomAvatarPicker() {
 function fillRoomAvatarPicker(room) {
   roomAvatarDraft = room?.avatar || null;
   const options = [['', '字', '群名首字'], ...(S.roomAvatarPresets || [])];
-  setHtml($('#room-avatar-options'), options.map(([id, mark, label]) => `<button type="button" class="room-avatar-option" data-avatar-preset="${esc(id)}" title="${esc(tr(label))}" aria-pressed="false">
+  setHtml($('#room-avatar-options'), options.map(([id, mark, label]) => `<button type="button" class="avatar-option" data-avatar-preset="${esc(id)}" title="${esc(tr(label))}" aria-pressed="false">
     <span aria-hidden="true">${esc(mark)}</span><small>${esc(tr(label))}</small></button>`).join(''));
   $('#btn-room-avatar-upload').disabled = false;
   renderRoomAvatarPicker();
@@ -7729,17 +7832,11 @@ function bind() {
   // （停在收纳组上是展开收起）。焦点其实落在侧栏里一个看不见的小输入框上：直接打字（包括拼音组字）先在它里面打，
   // 打完整段搬到真正的输入框。以前是按下字母再把焦点挪过去，拼音的第一下会变成一个裸字母
   const sink = $('#side-sink');
-  const sidebar = $('#sidebar');
   // 用鼠标点了侧栏才把焦点交给它（拖完放下时在 drop 里交）；用 Tab 键路过侧栏不接管，不然 Tab 会被困在这里出不去
   // 手机、平板（手指点的）不交：焦点落到这个看不见的输入框上，iPhone 会把键盘弹出来
   list.addEventListener('click', (e) => {
     if (e.detail > 0 && finePointer()) sink.focus();
   });
-  sink.addEventListener('focus', () => {
-    sidebar.classList.add('nav-on');
-    markSideNav();
-  });
-  sink.addEventListener('blur', () => sidebar.classList.remove('nav-on'));
   const flushSink = () => {
     const text = sink.value;
     if (!text) return;
@@ -7861,13 +7958,15 @@ function bind() {
   $('#conv-list').addEventListener('click', (e) => {
     const folderToggle = e.target.closest('[data-folder-toggle]');
     if (folderToggle) {
+      SIDE_NAV.key = `f:${folderToggle.dataset.folderToggle}`;
+      markSideNav();
       toggleFolder(folderToggle.dataset.folderToggle); // 收纳组的小三角：只展开收起
       return;
     }
     const folderRow = e.target.closest('.conv-item[data-folder]');
     if (folderRow) {
       SIDE_NAV.key = `f:${folderRow.dataset.folder}`;
-      toggleFolder(folderRow.dataset.folder); // 点整行也是展开 / 收起
+      markSideNav();
       return;
     }
     const toggle = e.target.closest('[data-toggle]');
@@ -7878,7 +7977,10 @@ function bind() {
     const li = e.target.closest('.conv-item');
     if (!li) return;
     SIDE_NAV.key = li.dataset.key;
-    if (S.current === li.dataset.key && !isNarrow()) return;
+    if (S.current === li.dataset.key && !isNarrow()) {
+      markSideNav();
+      return;
+    }
     openConv(li.dataset.key, { keepFocus: true });
   });
   // 右键：群和收纳组都有菜单（私聊不参与收纳组）

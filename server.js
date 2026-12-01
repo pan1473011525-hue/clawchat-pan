@@ -34,6 +34,10 @@ const ROOM_AVATAR_PRESETS = [
   ['notes', '📝', '文档', 1], ['idea', '💡', '创意', 6], ['work', '💼', '项目', 7], ['research', '🔬', '研究', 2],
   ['audio', '🎧', '音频', 4], ['target', '🎯', '目标', 3], ['archive', '🗂️', '归档', 0], ['launch', '🚀', '发布', 5],
 ];
+const FOLDER_AVATAR_PRESETS = [
+  ['folder', '文件夹'], ['file-cabinet', '文件柜'], ['storage-bag', '收纳袋'], ['archive-box', '归档盒'],
+  ['inbox-tray', '收件盘'], ['bookshelf', '书架'], ['briefcase', '公文包'], ['trash', '垃圾桶'],
+];
 // 新建群时项目文件夹留空：自动建在这里。测试、另起的实例（设了 CLAWCHAT_HOME）建在自己的数据目录里，
 // 不往老板的 ~/ClawChatProjects 里堆空的测试文件夹（以前留下过二十多个「甲群」「插话测试」这类）
 const PROJECTS_DIR = process.env.CLAWCHAT_PROJECTS
@@ -1025,6 +1029,7 @@ async function api(req, res, url, access = 'local') {
       engines,
       agents: joint.agentsView(),
       roomAvatarPresets: ROOM_AVATAR_PRESETS,
+      folderAvatarPresets: FOLDER_AVATAR_PRESETS,
       defaults: roomStartDefaults(),
       projectsDir: PROJECTS_DIR,
       platform: process.platform,
@@ -1308,12 +1313,13 @@ async function api(req, res, url, access = 'local') {
       hub.emit('event', { type: 'folders', folders: store.listFolders() });
       hub.emitRooms();
     };
-    // 自定义头像：颜色是第几种（0-7）、上面写的字（最多两个字或一个表情）、或者一张小图片（界面上已经缩成 160×160）。
+    // 自定义头像：颜色（0-7）、内置图标、文字，或一张界面上缩成 160×160 的图片。
     // 图片：image 传 data URL 是换新图；带上现在的 imageV 是留着原来那张；都不带就是去掉图片
     const folderAvatar = (v, folder) => {
       if (!v) return { avatar: null, image: null };
       const out = {};
       if (Number.isInteger(v.color) && v.color >= 0 && v.color < 8) out.color = v.color;
+      if (FOLDER_AVATAR_PRESETS.some(([id]) => id === v.preset)) out.preset = v.preset;
       const text = [...new Intl.Segmenter().segment(String(v.text || '').trim())].map((x) => x.segment).slice(0, 2).join(''); // 按字切，组合表情算一个
       if (text) out.text = text;
       let image = null;

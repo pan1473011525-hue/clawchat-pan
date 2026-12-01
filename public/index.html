@@ -269,7 +269,7 @@
               <button type="button" class="secondary" id="btn-room-avatar-upload">上传图片…</button>
               <input id="room-avatar-file" type="file" accept="image/*" hidden>
             </div>
-            <div id="room-avatar-options" class="room-avatar-options" role="group" aria-label="群头像"></div>
+            <div id="room-avatar-options" class="avatar-options" role="group" aria-label="群头像"></div>
           </div>
         </section>
         <section class="form-section" id="perm-section" data-room-page="general">
@@ -713,12 +713,16 @@
     </form>
   </dialog>
 
-  <!-- 收纳组头像：选颜色、改上面的字，或者上传一张图片（照飞书的做法） -->
+  <!-- 收纳组头像：可选内置图标、换颜色、改字或上传图片。 -->
   <dialog id="dlg-avatar" class="sheet small">
     <form method="dialog">
       <header class="sheet-head"><h2>收纳组头像</h2></header>
       <div class="sheet-body avatar-editor">
         <div id="avatar-preview" class="avatar-preview"></div>
+        <section class="form-section" aria-labelledby="folder-avatar-title">
+          <h3 id="folder-avatar-title">内置头像</h3>
+          <div id="folder-avatar-options" class="avatar-options" role="group" aria-labelledby="folder-avatar-title"></div>
+        </section>
         <label class="form-row"><span>文字</span><input id="avatar-text" type="text" maxlength="24" placeholder="默认用组名的第一个字" autocomplete="off" spellcheck="false"></label>
         <div class="form-row"><span>颜色</span><div id="avatar-colors" class="avatar-colors"></div></div>
         <div class="form-row"><span>图片</span><span class="row"><button type="button" id="btn-avatar-upload" class="secondary">上传图片…</button><button type="button" id="btn-avatar-remove" class="secondary" hidden>去掉图片</button></span></div>

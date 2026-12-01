@@ -246,15 +246,16 @@ html.native .logo { visibility: hidden; }
 }
 #conv-list.touch-dragging .conv-item.dragging { opacity: 0.55; transform: scale(0.98); transition: transform 0.15s var(--ease), opacity 0.15s; }
 dialog:focus, dialog:focus-visible { outline: none; box-shadow: var(--glass-edge), var(--shadow); } /* 手机上打开弹窗时焦点交给弹窗本身（免得弹键盘）：别给整个弹窗描一圈蓝框 */
-#sidebar.nav-on .conv-item.kbd { background: var(--fill); }
+.conv-item.folder.kbd { background: var(--fill); }
 /* 侧栏里看不见的小输入框：接键盘（上下切换、打字先打在这里再搬到输入框），不占位置 */
 #sidebar { position: relative; }
 .side-sink { position: absolute; left: 16px; top: 96px; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; overflow: hidden; }
 /* 收纳组头像编辑 */
-.avatar-editor { justify-items: stretch; }
+.avatar-editor { justify-items: stretch; gap: 10px; }
 .avatar-preview { display: grid; place-items: center; padding: 6px 0 4px; }
 .avatar-preview .folder-avatar { width: 72px; height: 72px; border-radius: 20px; font-size: 32px; }
 .avatar-preview .folder-avatar.two { font-size: 25px; }
+.avatar-preview .folder-avatar > .ui-icon { width: 40px; height: 40px; }
 .avatar-colors { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .avatar-color { width: 22px; height: 22px; border-radius: 50%; border: 0; padding: 0; box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35); cursor: pointer; }
 .avatar-color.on { box-shadow: 0 0 0 2px var(--bg, #fff), 0 0 0 3.5px var(--accent); }
@@ -271,14 +272,13 @@ dialog:focus, dialog:focus-visible { outline: none; box-shadow: var(--glass-edge
 /* 最新消息 / 正在干活是组里哪个聊天的：小标签写群名或「群名 · 私聊 某某」 */
 .folder-src { flex: 0 3 auto; max-width: 62%; }
 .conv-avatar > .avatar { width: 40px; height: 40px; }
-/* 收纳组的展开按钮在左侧，群聊头像统一对齐，私聊子项单独缩进。 */
+/* 收纳组和群聊头像对齐，展开按钮共用右侧位置。 */
 .conv-item { position: relative; }
-.conv-item.folder { padding-left: 4px; }
-.conv-item:not(.folder):not(.child) { padding-left: 18px; }
+.conv-item:not(.child) { padding-left: 18px; }
 .conv-item.child { margin-left: 30px; padding: 6px 10px; }
 .conv-item.child .conv-avatar, .conv-item.child .conv-avatar > .avatar { width: 30px; height: 30px; }
-.conv-dms { overflow: hidden; }
-.conv-dms > ul { display: flow-root; list-style: none; margin: 0; padding: 0; }
+.conv-children { overflow: hidden; }
+.conv-children > ul { display: flow-root; list-style: none; margin: 0; padding: 0; }
 .disclosure {
   border: 0; background: none; width: 14px; height: 24px; padding: 0; color: var(--muted); flex: none;
   display: grid; place-items: center; border-radius: 4px; margin-right: -6px;
