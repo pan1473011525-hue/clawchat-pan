@@ -22,7 +22,7 @@ process.env.FAKE_CODEX_RPC_LOG = path.join(root, 'rpc.jsonl');
 process.env.FAKE_CODEX_SECS = '0.25';
 fs.mkdirSync(process.env.CODEX_HOME, { recursive: true });
 fs.writeFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'service_tier = "priority"\n');
-const { runAgent, codexServerArgs, sessionUsage } = await import('../lib/agents.js');
+const { runAgent, codexServerArgs, sessionUsage, windowsAgentPath } = await import('../lib/agents.js');
 const { Store } = await import('../lib/store.js');
 const { Hub } = await import('../lib/hub.js');
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -44,6 +44,25 @@ function start(opts = {}) {
   const handle = runAgent('gpt', { room, prompt: '第一条要求', systemPrompt: '只在新会话传的群规', onStep: (s) => steps.push(s), ...opts });
   return { ...handle, steps };
 }
+
+test('Windows 从桌面启动时兼顾内置 Node、最新的用户 Path 和 Codex 默认安装目录', () => {
+  const home = 'C:\\Users\\测试';
+  const appData = `${home}\\AppData`;
+  const runtime = 'C:\\ClawChat\\runtime';
+  const system = 'C:\\Windows\\system32';
+  const custom = 'D:\\工作工具\\Codex CLI';
+  const npm = `${appData}\\Roaming\\npm`;
+  const native = `${appData}\\Local\\Programs\\OpenAI\\Codex\\bin`;
+  const env = { PATH: `${runtime};${system}`, APPDATA: `${appData}\\Roaming`, LOCALAPPDATA: `${appData}\\Local` };
+  const dirs = windowsAgentPath(env, home, `${system};"${custom}";`).split(';');
+  assert.deepEqual(dirs.slice(0, 3), [runtime, system, custom]);
+  assert.ok(dirs.includes(npm));
+  assert.ok(dirs.includes(native));
+  assert.ok(windowsAgentPath(env, home, '').split(';').includes(native));
+  const beforeInstall = { ...env, PATH: `${runtime};${system};${npm.toUpperCase()}` };
+  assert.deepEqual(windowsAgentPath(beforeInstall, home, `${system};${native};${npm}`).split(';').slice(0, 4), [runtime, system, native, npm]);
+  assert.deepEqual(windowsAgentPath(beforeInstall, home, `${system};${native}`).split(';').slice(0, 3), [runtime, system, native]);
+});
 
 test('Codex app-server：同一回合接收多次插话和图片，最终只交回一次；保存并精确续接旧会话', async () => {
   clearLog();
