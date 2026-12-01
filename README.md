@@ -2,13 +2,13 @@
 
 ClawChat Pan 由 Pan 在 Lenka0605 的 ClawChat 0.7.95 上开发，保留上游作者和提交历史。界面的棱镜配色和动效参考了 RMvdesi 的 Obsidian Prism。 [ClawChat 上游](https://github.com/Lenka0605/ClawChat/tree/655048da78da78abc032325cbc83cb61f5da9a70) · [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)
 
-本地 AI 群聊：你、Claude（Claude Code）、ChatGPT（Codex）、DeepSeek、GLM（智谱）、Gemini（Google）、Grok（xAI）、Cursor（Anysphere），还有你自己接进来的 API（任何 OpenAI 兼容平台），在一个群里一起在你的项目文件夹里干活。
+ClawChat Pan 是本地 AI 群聊应用。你可以在项目文件夹里和 Claude（Claude Code）、ChatGPT（Codex）、DeepSeek、DeepSeek Harness、GLM（智谱）、Gemini（Google）、WorkBuddy、Grok（xAI）、Cursor（Anysphere）及自定义 OpenAI 兼容 API 一起工作。总管 Bot 可在本机或已绑定的微信私聊里接收指令，帮你查进度、跨群派单并汇总结果。
 
 - ClawChat 服务、项目资料和聊天记录保存在本机。模型请求发往选定的提供方，微信消息通过用户绑定的 iLink 连接收发。
 - ClawChat Pan 提供 Apple 芯片 Mac 和 Windows x64 桌面客户端。两个平台使用同一版本号，并通过 GitHub Releases 提供安装包和更新。 [ClawChat Pan Releases](https://github.com/pan1473011525-hue/clawchat-pan/releases)
 - 源码运行需要 Node.js 22+ 和所选 Agent 的命令行程序。DeepSeek、GLM 和自定义 API 共用 Claude Code，DeepSeek Harness 则通过本机 `dsh` 接入。可以在「设置 → 程序与模型」检查程序版本和登录状态。
 
-## Pan 0.7.95 的新增与调整
+## 桌面功能
 
 - **棱镜外观**。增加黑曜深色、暖炭深色、日光水晶、暖雪花石和随系统切换的棱镜自动。统一按钮、图标、下拉框、开关和输入框，减弱分割线和边框。各主题都有鼠标交互反馈，棱镜外观还可调点缀色、环境光和圆角。
 - **字体和消息**。采用 Sarasa 字体。字号滑块以 13 px 为默认，在 10–20 px 内同步调节群名称和聊天正文。对话内可点击的文件和链接使用主题强调色。
@@ -16,7 +16,8 @@ ClawChat Pan 由 Pan 在 Lenka0605 的 ClawChat 0.7.95 上开发，保留上游�
 - **聊天操作**。群头像统一使用圆形，私聊折叠箭头移到右边，群头像对齐。停止按钮位于输入框上沿左侧。快捷 @ 紧跟附件按钮，发送键留在右侧。模型和思考强度从顶栏切换。
 - **群设置与额度**。授权目录每项一个输入框，用「＋」添加。清空和删除各有二次确认及 5 秒冷静期。支持修改聊天称呼和群头像，订阅用量可切换剩余或已用，默认显示剩余。
 - **文件、工作区与权限**。支持普通文件附件、成员工作目录和项目聊天归档。接入 DeepSeek Harness，支持图片和思考强度。Codex、Harness 和 Antigravity 可登记对应桌面工作区。群内审批显示命令、目录并回传本次决定；AGY 桌面续聊遵循当前群的权限档。
-- **微信与 macOS 打包**。通过微信扫码连接 iLink，支持在绑定聊天与 ClawChat 群之间收发公开消息。Mac 使用更新后的应用图标，DMG 内含 Node.js 运行时。
+- **总管与微信**。总管在侧栏有独立聊天，支持自定义名字、头像和附件。扫码绑定微信后，可把同一个微信私聊接到总管，按群授予读公开消息、派任务和停任务的权限。收件、接单、进度和结果用群名、成员名与状态来显示。
+- **WorkBuddy 与建群**。在「程序与模型」登录 WorkBuddy 后，可在群聊和单聊使用。支持在聊天中切换模型、查看订阅用量和使用快捷 @。新建群聊只显示已经配置并且可用的成员。
 
 Sarasa 字体附带 SIL Open Font License。源码版也可在本机打包时提供已获授权的自定义字体资源。 [Sarasa 字体许可](public/fonts/Sarasa-OFL.txt)
 
@@ -51,7 +52,7 @@ Sarasa 字体附带 SIL Open Font License。源码版也可在本机打包时提
 
 ## 打开（Mac）
 
-在 Apple 芯片 Mac 上打开 DMG，将 ClawChat 拖到「应用程序」。0.7.95 DMG 用户请先退出 ClawChat，再用 0.7.96 DMG 手动覆盖一次。覆盖安装沿用 `~/.clawchat` 中的聊天、会话和配置。 [下载 Mac 安装包](https://github.com/pan1473011525-hue/clawchat-pan/releases/latest)
+在 Apple 芯片 Mac 上打开 DMG，将 ClawChat 拖到「应用程序」。覆盖安装前请先退出 ClawChat。新版沿用 `~/.clawchat` 中的聊天、会话和配置。 [下载 Mac 安装包](https://github.com/pan1473011525-hue/clawchat-pan/releases/latest)
 
 双击「应用程序」里的 **ClawChat**。关掉窗口不会退出，大家可以在后台继续干活；按 ⌘Q 才是真正退出，正在干的活也会一起停掉。
 
@@ -273,7 +274,9 @@ ChatGPT（Codex）每看一张图，包括它自己刚做出来的图，都会�
 2. 在「设置 → 通用 → 微信」里把「绑定聊天」换成总管聊天。它会显示你设置的名称。已有微信绑定可直接切换。
 3. 到同一个微信机器人的私聊下单。例如「请广告片群的 ChatGPT 检查开场，让剪辑群整理字幕进度，做完一起回我」。总管会在各群标明代你派单，使用各群成员现有的工作目录、会话和审批规则。
 
-微信消息保存成功后，总管会先回「已收到」和请求编号，接单和结果随后发来。发「状态 编号」可以追问进度，发「停止 编号」可停止总管派出的获授权任务。左侧的总管聊天也能发消息，并查看已保存的本机和微信对话、任务状态及结果。通过微信汇总的是获授权的近期公开文字，只有派单权限时会回传任务状态。归档的聊天恢复后才能接新任务。重启时正在处理的请求会标为中断，重新派单前可先在项目群核对进度。
+微信里的普通请求保存成功后，总管会先回「已收到，正在处理。」，接单和结果随后发来。接单后会按「群名 · 成员 · 状态」列出任务。发「状态」查看近期进度，也可以用群名和成员名追问具体任务。要停任务，可以对总管说「停止剪辑群的 Claude 正在整理的字幕任务」，或打开总管聊天里的「任务详情」点「停止」。
+
+左侧的总管聊天可以查看已保存的本机和微信对话、任务状态及结果。通过微信汇总的是获授权的近期公开文字，只有派单权限时会回传任务状态。归档的聊天恢复后才能接新任务。重启时正在处理的请求会标为中断，重新派单前可先在项目群核对进度。
 
 ## 和同事的 ClawChat 一起聊（联合群）
 

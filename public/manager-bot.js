@@ -99,7 +99,7 @@ function renderManagerSettings(view) {
 function managerTaskList(request, open) {
   const tasks = request.tasks.map((task) => `<li>
     <span>${esc(task.roomName)} · ${esc(task.agentName)}</span>
-    <span class="manager-task-state">${esc(task.label)} <code>${esc(task.id)}</code>
+    <span class="manager-task-state">${esc(task.label)}
       ${task.canStop ? `<button type="button" class="secondary" data-stop-task="${esc(task.id)}">${esc(tr('停止'))}</button>` : ''}</span>
   </li>`).join('');
   return tasks ? `<details class="manager-task-list" data-request="${esc(request.id)}"${open ? ' open' : ''}>

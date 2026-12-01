@@ -188,17 +188,47 @@ test('已有微信绑定切换总管，由绑定本人一次派单给两个群�
   assert.equal(f.workerCalls[0].room.permission, 'project');
   assert.deepEqual(f.workerCalls.map(({ room, agent }) => [room.id, agent]), [[f.first.id, 'gpt'], [f.second.id, 'claude']]);
   assert.deepEqual(f.store.getMessages(f.first.id)[0].to, ['gpt']);
-  assert.match(replies[0].text, /已收到/);
-  assert.match(replies[1].text, /已接单/);
-  assert.match(replies[2].text, /开场完成[\s\S]*字幕完成/);
+  assert.equal(replies[0].text, '已收到，正在处理。');
+  assert.equal(replies[1].text, '已接单。\n\n广告片群 · ChatGPT · 排队中\n\n剪辑群 · Claude · 排队中');
+  assert.match(replies[2].text, /^总管任务结果\n\n广告片群 · ChatGPT · 已完成\n开场完成[\s\S]*剪辑群 · Claude · 已完成\n字幕完成/);
   assert.doesNotMatch(replies[2].text, /私密/);
   assert.doesNotMatch(f.store.getMessages(f.first.id).find((m) => m.from === 'gpt' && !m.dm).text, /私密/);
   assert.deepEqual(new Set(replies.map(({ roomId, context }) => roomId + '/' + context)), new Set([MANAGER_TARGET + '/source-context']));
   assert.doesNotMatch(JSON.stringify(f.saved()), /fixture-iLink-token|source-context|linked-user/);
   const [record] = f.manager.view('chat').requests;
+  for (const { text } of replies) assert.ok(!text.includes(record.id));
   assert.equal(record.viaWeChat, true);
   assert.equal(record.receipt, replies[0].text);
   assert.ok(record.replyAt >= record.at && record.resultAt >= record.replyAt);
+});
+
+test('旧版收件、派单和进度记录隐藏总管编号，保留业务内容', (t) => {
+  const f = fixture(t);
+  const business = '客户A · 发票 · 单号（0123456789-2）';
+  const ready = { id: 'ababababab', at: 1, state: 'done', tasks: [], binding: 'owner', text: '检查开场',
+    receipt: '已收到（ababababab），排队处理。',
+    reply: '已接单（ababababab）。可发「状态 ababababab」查询。\n\n广告片群 · ChatGPT · 排队中（ababababab-1）',
+    result: '总管任务结果（ababababab）\n\n广告片群 · ChatGPT · 已完成（ababababab-1）\n修订对应 Git 提交 d287c224d2。\n' + business,
+  };
+  const status = { id: 'cdcdcdcdcd', at: 2, state: 'done', tasks: [], text: 'status',
+    receipt: 'Received (cdcdcdcdcd). Queued for processing.',
+    reply: 'Editing · Claude · Completed (efefefefef-2)\n' + business,
+  };
+  const detail = { id: 'acacacacac', at: 3, state: 'done', tasks: [], text: '状态 efefefefef-2',
+    reply: '剪辑群 · Claude · 已完成（efefefefef-2）\n客户A · 发票 · 已完成（0123456789-2）',
+  };
+  const snapshot = { version: 1, settings: config([]), requests: [ready, status, detail], receipts: [] };
+  const adapted = new ManagerBot({ store: f.store, hub: f.hub, load: () => snapshot, save: () => {} });
+  t.after(() => adapted.close());
+  const [oldDetail, oldStatus, oldReady] = adapted.view('chat').requests;
+  assert.equal(oldReady.receipt, '已收到，正在处理。');
+  assert.equal(oldReady.reply, '已接单。\n\n广告片群 · ChatGPT · 排队中');
+  assert.equal(oldReady.result, '总管任务结果\n\n广告片群 · ChatGPT · 已完成\n修订对应 Git 提交 d287c224d2。\n' + business);
+  assert.equal(oldStatus.receipt, 'Received. Working on it.');
+  assert.equal(oldStatus.reply, 'Editing · Claude · Completed\n' + business);
+  assert.equal(oldDetail.reply, '剪辑群 · Claude · 已完成\n客户A · 发票 · 已完成（0123456789-2）');
+  assert.equal(adapted.view('preview').last.text, oldDetail.reply);
+  assert.match(snapshot.requests[0].reply, /ababababab/);
 });
 
 test('汇总输入只包含已授权群的公开文字，输出只回总管', async (t) => {
@@ -250,7 +280,13 @@ test('忙碌成员等空闲再派单，状态可追问，停止只作用于本�
   const managed = held();
   t.after(() => { normal.finish(''); other.finish(''); managed.finish(''); });
   const f = fixture(t, {
-    plan: ({ first, second }) => [assign(first, 'gpt', '派单关键词'), assign(second, 'claude', '项目乙任务')],
+    plan: ({ first, second }, input) => {
+      if (input.本轮请求.startsWith('停止')) {
+        const task = input.最近任务[0].tasks.find((item) => item.room === second.name && item.agent === 'Claude');
+        return [{ type: 'stop', id: task.id }];
+      }
+      return [assign(first, 'gpt', '派单关键词'), assign(second, 'claude', '项目乙任务')];
+    },
     worker: ({ room, prompt }) => {
       if (room.name === '剪辑群') return other;
       if (prompt.includes('派单关键词')) return managed;
@@ -262,23 +298,32 @@ test('忙碌成员等空闲再派单，状态可追问，停止只作用于本�
   f.hub.postUserMessage(f.first.id, '@ChatGPT 开始日常工作');
   const id = f.manager.submit('请两群检查', { binding: 'owner' });
   await until(() => getRequest(f.manager, id)?.tasks[1]?.state === 'running');
+  const recentStatus = f.manager.submit('状态', { binding: 'owner' });
+  assert.equal(getRequest(f.manager, recentStatus).reply, '广告片群 · ChatGPT · 排队中\n\n剪辑群 · Claude · 执行中');
   const status = f.manager.submit('状态 ' + id, { binding: 'owner' });
   await until(() => getRequest(f.manager, status)?.state === 'done');
   assert.match(getRequest(f.manager, status).reply, /排队中[\s\S]*执行中/);
   assert.throws(() => f.manager.stop('another-owner', id), /没有找到/);
   assert.equal(other.killed, false);
-  f.manager.stop('owner', id + '-2');
+  for (let i = 0; i < 16; i++) f.manager.submit('状态', { binding: 'owner' });
+  const stopByName = f.manager.submit('停止剪辑群 Claude 的任务', { binding: 'owner' });
+  await until(() => getRequest(f.manager, stopByName)?.state === 'done');
+  assert.equal(getRequest(f.manager, stopByName).reply, '已发出停止请求（1 项）。');
   await until(() => getRequest(f.manager, id)?.tasks[1]?.state === 'stopped');
+  assert.equal(getRequest(f.manager, id).tasks[0].state, 'queued');
   assert.equal(normal.killed, false);
   normal.finish('日常工作已完成');
   await until(() => getRequest(f.manager, id)?.tasks[0]?.state === 'running');
   f.hub.postUserMessage(f.first.id, '@ChatGPT 接下来人工补充');
-  managed.finish('派单做完 @Claude');
+  const business = '客户A · 发票 · 单号（0123456789-2）';
+  managed.finish('派单做完（' + id + '-1）\n' + business + '\n@Claude');
   await until(() => getRequest(f.manager, id)?.state === 'done' && f.workerCalls.length === 4);
   const next = f.workerCalls.at(-1);
   assert.match(next.prompt, /接下来人工补充/);
   assert.doesNotMatch(next.prompt, /派单关键词/);
   assert.equal(next.agent, 'gpt');
+  assert.doesNotMatch(getRequest(f.manager, id).result, new RegExp(id));
+  assert.ok(getRequest(f.manager, id).result.includes(business));
   f.hub.postUserMessage(f.first.id, '请在私聊中回答', [], 'claude');
   await until(() => f.store.getMessages(f.first.id).some((message) => message.from === 'claude'));
   assert.equal(f.store.getMessages(f.first.id).findLast((message) => message.from === 'claude').dm, 'claude');
@@ -428,13 +473,13 @@ test('微信即时回执先确认落盘，规划被阻塞时仍能回显收件�
   f.manager.save = save;
   receive('first', '检查开场');
   await until(() => sends.length === 1 && f.manager.view().requests[0].state === 'planning');
-  assert.match(sends[0].text, /已收到.*正在处理/);
+  assert.equal(sends[0].text, '已收到，正在处理。');
   receive('first', '检查开场');
   receive('second', '检查字幕');
   receive('status', '状态');
   await until(() => sends.length === 3);
   assert.deepEqual(sends.map((item) => item.context), ['first', 'second', 'status']);
-  assert.match(sends[1].text, /已收到.*排队处理/);
+  assert.equal(sends[1].text, '已收到，正在处理。');
   assert.match(sends[2].text, /没有找到相应的总管任务/);
   assert.equal(f.workerCalls.length, 0);
 
