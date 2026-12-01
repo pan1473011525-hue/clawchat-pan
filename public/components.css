@@ -93,6 +93,7 @@
 /* 群设置底栏两组操作分别靠左、靠右，按钮标签在窄屏可换行。 */
 .room-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
 .room-actions > div { display: flex; gap: 6px; min-width: 0; }
+.room-actions > .danger-actions { flex-wrap: wrap; }
 .room-save-actions { justify-content: flex-end; }
 #dlg-room .room-actions button {
   min-width: 0;
@@ -141,7 +142,7 @@
 :root .prefs-close { top: 10px; left: 14px; }
 :root .row-icon.folder { width: 32px; height: 32px; padding: 6px; border-radius: var(--ui-radius); background: var(--accent-soft); color: var(--accent); }
 
-:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .act-btn, .reply-cancel, .round-btn, .send-btn, .prefs-close, .target, .tier-pick, .model-chip, .dm-more, .chip, .switch, .disclosure, .room-avatar-option):focus-visible {
+:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .act-btn, .reply-cancel, .round-btn, .send-btn, .prefs-close, .target, .tier-pick, .model-chip, .dm-more, .chip, .switch, .disclosure, .avatar-option, .side-action, .conv-open):focus-visible {
   outline: 1.5px solid var(--ui-focus);
   outline-offset: 2px;
   box-shadow: none;
@@ -399,13 +400,31 @@
 #dlg-settings .agent-name-row > .row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
+  gap: var(--settings-action-gap, 8px);
   min-width: 0;
   align-items: center;
 }
 #dlg-settings .agent-name-row input { min-width: 0; }
 #dlg-settings .agent-name-row :is(input, .secondary) { height: var(--settings-control-height); }
 #dlg-settings .agent-name-row .secondary { min-width: 4.25rem; white-space: nowrap; }
+
+/* Penpot「设置 · 我的资料按钮」中标注的是最小宽度，较长的译文可按内容展开。 */
+#user-profile { --profile-action-min-width: 68px; --settings-action-gap: 9px; }
+#dlg-settings #user-profile .secondary {
+  inline-size: max-content;
+  min-inline-size: var(--profile-action-min-width);
+  block-size: var(--settings-control-height);
+  flex: none;
+  white-space: nowrap;
+}
+#btn-user-avatar-upload { --profile-action-min-width: 106px; }
+#dlg-settings .user-avatar-row { flex-wrap: wrap; }
+#user-avatar-preview .avatar { width: 38px; height: 38px; }
+.user-avatar-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: var(--settings-action-gap); margin-inline-start: auto;
+}
+.user-profile-status:empty { display: none; }
 
 /* 群头像的预览、上传和预设选择。 */
 #dlg-room .room-avatar-row {
@@ -416,13 +435,14 @@
 }
 #room-avatar-preview { width: 40px; height: 40px; }
 #dlg-room .room-avatar-row > .secondary { height: var(--settings-control-height); white-space: nowrap; }
-.room-avatar-options {
+.avatar-options {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
   padding-block: 10px;
 }
-.room-avatar-option {
+#folder-avatar-options { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-block: 0; }
+.avatar-option {
   display: grid;
   grid-template-rows: 22px 22px;
   align-content: center;
@@ -436,11 +456,11 @@
   color: var(--text);
   cursor: pointer;
 }
-.room-avatar-option:hover { background: var(--ui-hover); }
-.room-avatar-option[aria-pressed="true"] { border-color: var(--ui-focus); background: var(--accent-soft); }
-.room-avatar-option > span { font-size: 18px; line-height: 1; }
-.room-avatar-option > small { color: var(--muted); font-size: 11px; line-height: 1.15; text-align: center; text-wrap: balance; }
-.room-avatar-option[aria-pressed="true"] > small { color: var(--text); font-weight: 600; }
+.avatar-option:hover { background: var(--ui-hover); }
+.avatar-option[aria-pressed="true"] { border-color: var(--ui-focus); background: var(--accent-soft); }
+.avatar-option > span { font-size: 18px; line-height: 1; }
+.avatar-option > small { color: var(--muted); font-size: 11px; line-height: 1.15; text-align: center; text-wrap: balance; }
+.avatar-option[aria-pressed="true"] > small { color: var(--text); font-weight: 600; }
 
 /* 开关由拇指位置和颜色同时表达状态。 */
 :root .switch {
@@ -659,7 +679,7 @@
     background-position: right 7px center;
   }
   .conv-item > .disclosure { width: 44px; height: 44px; margin-inline-start: -7px; margin-inline-end: -7px; }
-  .room-avatar-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  #room-avatar-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 
 @media (max-width: 480px) {
@@ -668,7 +688,7 @@
   #dlg-room #basic-fields .form-row:not(.workspace-member) { grid-template-columns: minmax(0, 1fr); }
   #dlg-room #basic-fields #set-folder { width: 100%; }
   #basic-fields .workspace-row > label { min-height: 0; }
-  .room-avatar-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #room-avatar-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @media (max-width: 380px) {

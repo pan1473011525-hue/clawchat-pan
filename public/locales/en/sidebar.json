@@ -1,0 +1,15 @@
+{
+  "归档聊天": "Archive Chat",
+  "还没有归档的聊天": "No archived chats yet",
+  "已归档": "Archived",
+  "恢复到聊天列表": "Restore to Chats",
+  "聊天已归档": "Chat archived",
+  "聊天已恢复到列表": "Chat restored to the list",
+  "置顶": "Pin",
+  "已置顶": "Pinned",
+  "取消置顶": "Unpin",
+  "聊天已置顶": "Chat pinned",
+  "已取消置顶": "Chat unpinned",
+  "侧栏状态不正确": "Invalid sidebar state",
+  "请先恢复聊天再发送消息": "Restore this chat before sending messages"
+}

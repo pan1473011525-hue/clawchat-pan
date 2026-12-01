@@ -34,6 +34,10 @@ const ROOM_AVATAR_PRESETS = [
   ['notes', '📝', '文档', 1], ['idea', '💡', '创意', 6], ['work', '💼', '项目', 7], ['research', '🔬', '研究', 2],
   ['audio', '🎧', '音频', 4], ['target', '🎯', '目标', 3], ['archive', '🗂️', '归档', 0], ['launch', '🚀', '发布', 5],
 ];
+const FOLDER_AVATAR_PRESETS = [
+  ['folder', '文件夹'], ['file-cabinet', '文件柜'], ['storage-bag', '收纳袋'], ['archive-box', '归档盒'],
+  ['inbox-tray', '收件盘'], ['bookshelf', '书架'], ['briefcase', '公文包'], ['trash', '垃圾桶'],
+];
 // 新建群时项目文件夹留空：自动建在这里。测试、另起的实例（设了 CLAWCHAT_HOME）建在自己的数据目录里，
 // 不往老板的 ~/ClawChatProjects 里堆空的测试文件夹（以前留下过二十多个「甲群」「插话测试」这类）
 const PROJECTS_DIR = process.env.CLAWCHAT_PROJECTS
@@ -1025,7 +1029,9 @@ async function api(req, res, url, access = 'local') {
       queued: hub.queued(),
       engines,
       agents: joint.agentsView(),
+      userProfile: store.userProfile(),
       roomAvatarPresets: ROOM_AVATAR_PRESETS,
+      folderAvatarPresets: FOLDER_AVATAR_PRESETS,
       defaults: roomStartDefaults(),
       projectsDir: PROJECTS_DIR,
       platform: process.platform,
@@ -1033,6 +1039,27 @@ async function api(req, res, url, access = 'local') {
       restartPending: pendingRestart,
       updateRollback, // 上次升级后新版本没能启动，已经退回原来的版本：{ from, to, fromVersion, toVersion }
     });
+  }
+  if (parts[0] === 'user-profile') {
+    if (method === 'PATCH' && parts.length === 1) {
+      const { name, avatar } = (await readBody(req)) || {};
+      if (name === undefined && avatar === undefined) throw httpError(400, tr('请求格式不对'));
+      if (name !== undefined && typeof name !== 'string') throw httpError(400, tr('称呼格式不对'));
+      const trimmed = name?.trim().normalize('NFC');
+      if (trimmed && ([...trimmed].length > 32 || /[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/u.test(trimmed))) {
+        throw httpError(400, tr('称呼请用单行文字，最多 32 个字符'));
+      }
+      const profile = store.setUserProfile({ name: trimmed, avatar: avatar == null ? avatar : validateAvatarImage(avatar) });
+      hub.emit('event', { type: 'user-profile', profile });
+      return send(res, 200, { profile });
+    }
+    if (method === 'GET' && parts[1] === 'avatar' && parts.length === 2) {
+      const hit = store.userAvatarFile(url.searchParams.get('v'));
+      if (!hit) return send(res, 404, { error: 'not found' });
+      const image = fs.readFileSync(hit.file);
+      res.writeHead(200, { 'content-type': hit.type, 'content-length': image.length, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
+      return res.end(image);
+    }
   }
   if (method === 'POST' && parts[0] === 'lang') {
     // 前端告诉服务端现在界面是什么语言：群里的提示、AI 的回复语言都跟着它
@@ -1309,12 +1336,13 @@ async function api(req, res, url, access = 'local') {
       hub.emit('event', { type: 'folders', folders: store.listFolders() });
       hub.emitRooms();
     };
-    // 自定义头像：颜色是第几种（0-7）、上面写的字（最多两个字或一个表情）、或者一张小图片（界面上已经缩成 160×160）。
+    // 自定义头像：颜色（0-7）、内置图标、文字，或一张界面上缩成 160×160 的图片。
     // 图片：image 传 data URL 是换新图；带上现在的 imageV 是留着原来那张；都不带就是去掉图片
     const folderAvatar = (v, folder) => {
       if (!v) return { avatar: null, image: null };
       const out = {};
       if (Number.isInteger(v.color) && v.color >= 0 && v.color < 8) out.color = v.color;
+      if (FOLDER_AVATAR_PRESETS.some(([id]) => id === v.preset)) out.preset = v.preset;
       const text = [...new Intl.Segmenter().segment(String(v.text || '').trim())].map((x) => x.segment).slice(0, 2).join(''); // 按字切，组合表情算一个
       if (text) out.text = text;
       let image = null;
@@ -1377,6 +1405,19 @@ async function api(req, res, url, access = 'local') {
     const room = store.getRoom(parts[1]);
     if (!room) return send(res, 404, { error: tr('群聊不存在') });
     const sub = parts[2];
+    if ((sub === 'archive' || sub === 'pin') && parts.length === 3 && method === 'PATCH') {
+      const { enabled } = await readBody(req) || {};
+      if (typeof enabled !== 'boolean') throw httpError(400, tr('侧栏状态不正确'));
+      const updated = store.setRoomSidebarMark(room.id, sub === 'archive' ? 'archivedAt' : 'pinnedAt', enabled);
+      if (!updated) throw httpError(404, tr('群聊不存在'));
+      hub.emitRooms();
+      return send(res, 200, { room: joint.roomView(updated) });
+    }
+    const readRoomMessage = async () => {
+      const body = await readBody(req);
+      if (room.archivedAt) throw httpError(409, tr('请先恢复聊天再发送消息'));
+      return body;
+    };
     if (sub === 'avatar' && parts.length === 3 && method === 'GET') {
       const version = url.searchParams.get('v');
       const hit = version && version === room.avatar?.imageV && store.roomAvatarFile(room.id, version);
@@ -1389,7 +1430,7 @@ async function api(req, res, url, access = 'local') {
     let guestPatch = null;
     if (joint.isGuest(room)) {
       if (sub === 'messages' && method === 'POST') {
-        await joint.guestMessage(room, await readBody(req));
+        await joint.guestMessage(room, await readRoomMessage());
         return send(res, 200, { ok: true });
       }
       if (sub === 'stop' && method === 'POST') {
@@ -1548,7 +1589,7 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, { ok: true });
     }
     if (sub === 'messages' && method === 'POST') {
-      const body = await readBody(req);
+      const body = await readRoomMessage();
       if (hub.closing) return send(res, 503, { error: tr('ClawChat 正在退出，请稍后重试') });
       const text = String(body.text || '').trim();
       const ids = Array.isArray(body.images) ? body.images.slice(0, 20) : [];
@@ -1724,7 +1765,7 @@ async function api(req, res, url, access = 'local') {
     }
     // 把某位在私聊里的回复转到群里（老板点了「发到群里」）
     if (sub === 'forward' && method === 'POST') {
-      const { seq } = await readBody(req);
+      const { seq } = await readRoomMessage();
       if (!hub.forwardToGroup(room.id, Number(seq))) return send(res, 400, { error: tr('这条消息转不了') });
       return send(res, 200, { ok: true });
     }
