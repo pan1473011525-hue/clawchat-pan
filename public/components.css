@@ -408,6 +408,12 @@
 #dlg-settings .agent-name-row :is(input, .secondary) { height: var(--settings-control-height); }
 #dlg-settings .agent-name-row .secondary { min-width: 4.25rem; white-space: nowrap; }
 
+#dlg-settings .user-avatar-row { flex-wrap: wrap; }
+#user-avatar-preview .avatar { width: 38px; height: 38px; }
+.user-avatar-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+#dlg-settings .user-avatar-actions button { min-height: var(--settings-control-height); }
+.user-profile-status:empty { display: none; }
+
 /* 群头像的预览、上传和预设选择。 */
 #dlg-room .room-avatar-row {
   display: grid;

@@ -27,6 +27,7 @@ const IMAGE_EXT_TYPES = { heic: 'image/heic', heif: 'image/heif', png: 'image/pn
 const S = {
   rooms: [],
   archiveView: false,
+  userProfile: { name: '', avatarV: '', revision: 0 },
   permissions: new Map(),
   approvalMode: 'manual',
   approvalModeUpdates: 0,
@@ -1067,6 +1068,13 @@ function avatarHtml(who, extra = '') {
   return n ? `<span class="avatar av-${esc(baseOf(who))} clone" data-n="${n}" ${extra}></span>` : `<span class="avatar av-${esc(who)}" ${extra}></span>`;
 }
 
+function userAvatarHtml() {
+  const { avatarV } = S.userProfile;
+  return avatarV
+    ? `<img class="avatar av-user-photo" alt="${esc(tr('我的头像'))}" src="/api/user-profile/avatar?v=${encodeURIComponent(avatarV)}" decoding="async">`
+    : avatarHtml('user');
+}
+
 // 让路径在「从右往左截断」的样式里保持原顺序
 const ltr = (s) => `‎${s}‎`;
 
@@ -1742,6 +1750,53 @@ function renderEngines() {
   document.querySelectorAll('[data-solo]').forEach((b) => (b.hidden = !memberReady(b.dataset.solo)));
 }
 
+let savingUserProfile = false;
+
+function renderUserProfile() {
+  const { name, avatarV } = S.userProfile;
+  const input = $('#user-address');
+  if (input.value === input.defaultValue) input.value = name;
+  input.defaultValue = name;
+  setHtml($('#user-avatar-preview'), userAvatarHtml());
+  $('#btn-user-avatar-remove').hidden = !avatarV;
+  $('#btn-user-avatar-remove').disabled = $('#btn-user-avatar-upload').disabled = $('#btn-user-address-save').disabled = savingUserProfile;
+}
+
+function applyUserProfile(profile) {
+  // 保存回包、重连时的状态和实时推送可能按不同顺序到达。
+  if (profile.revision < S.userProfile.revision) return;
+  const oldAvatar = S.userProfile.avatarV;
+  S.userProfile = profile;
+  renderUserProfile();
+  if (profile.avatarV !== oldAvatar && currentConv()) keepBottom(renderMessages);
+}
+
+async function saveUserProfile(field, value) {
+  if (savingUserProfile) return;
+  const status = $('#user-profile-status');
+  status.textContent = '';
+  status.classList.remove('error');
+  savingUserProfile = true;
+  renderUserProfile();
+  try {
+    const avatar = field === 'avatar';
+    const data = avatar && value ? await squareImage(value, 256).catch(() => {
+      throw new Error(tr('这张图片打不开，换一张试试'));
+    }) : value;
+    const { profile } = await api('PATCH', '/api/user-profile', { [field]: data });
+    applyUserProfile(profile);
+    const input = $('#user-address');
+    if (!avatar && input.value === value) input.value = S.userProfile.name;
+    status.textContent = avatar ? (data ? tr('头像已更新') : tr('已恢复默认头像')) : tr('称呼已保存');
+  } catch (err) {
+    status.textContent = err.message;
+    status.classList.add('error');
+  } finally {
+    savingUserProfile = false;
+    renderUserProfile();
+  }
+}
+
 function renderMemberNames() {
   const list = $('#agent-name-list');
   const ids = AGENT_IDS.filter((id) => S.agents[id] && (memberReady(id) || S.agents[id].customName));
@@ -2292,14 +2347,19 @@ function squareImage(file, size) {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const side = Math.min(img.naturalWidth, img.naturalHeight);
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = size;
-      canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
-      URL.revokeObjectURL(url);
-      let data = canvas.toDataURL('image/png');
-      if (data.length > 380000) data = canvas.toDataURL('image/jpeg', 0.85);
-      resolve(data);
+      try {
+        const side = Math.min(img.naturalWidth, img.naturalHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+        let data = canvas.toDataURL('image/png');
+        if (data.length > 380000) data = canvas.toDataURL('image/jpeg', 0.85);
+        resolve(data);
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
@@ -3220,7 +3280,7 @@ function messageHtml(roomId, m, prev, conv) {
       return `${sep}<div class="msg user peer-user" data-seq="${m.seq}">${jointPeerAvatar({ peerName: jroom.joint.peerName })}<div class="msg-body"><div class="msg-name">${esc(jroom.joint.peerName || '')}<span class="side-tag joint-tag">${tr('远程')}</span></div>${quote}${imagesHtml(roomId, m.images)}${text}${actions}</div></div>`;
     }
     if (!archived && S.editMsg?.roomId === roomId && S.editMsg.seq === m.seq) {
-      return `${sep}<div class="msg user editing" data-seq="${m.seq}">${avatarHtml('user')}<div class="msg-body"><div class="edit-box">
+      return `${sep}<div class="msg user editing" data-seq="${m.seq}">${userAvatarHtml()}<div class="msg-body"><div class="edit-box">
         <div class="edit-field"><div class="input-mirror edit-mirror" aria-hidden="true" hidden></div><textarea class="edit-input" rows="1" aria-label="${tr('修改这条消息')}">${esc(S.editMsg.text)}</textarea></div>
         <div class="edit-actions"><span class="edit-hint">${tr('改好后会作为新消息发出，大家会知道你改了哪条')}</span><button class="secondary" data-edit-cancel>${tr('取消')}</button><button class="primary" data-edit-send>${tr('发送')}</button></div>
       </div></div></div>`;
@@ -3235,7 +3295,7 @@ function messageHtml(roomId, m, prev, conv) {
     const actions = `<div class="msg-actions">${time}${copyBtn}${editBtn}${replyBtn}</div>`;
     // 联合群里把自己发的标成「你」，和对方老板的消息区分开
     const mineName = jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
-    return `${sep}<div class="msg user" data-seq="${m.seq}">${avatarHtml('user')}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${filesHtml(roomId, m.files)}${text}${actions}</div></div>`;
+    return `${sep}<div class="msg user" data-seq="${m.seq}">${userAvatarHtml()}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${filesHtml(roomId, m.files)}${text}${actions}</div></div>`;
   }
   const dur = m.durationMs ? tr('用时 {time}', { time: fmtDur(m.durationMs) }) : '';
   // 过程步骤展开时才画出来（长对话里攒了上千步，一直放在页面上会拖慢整个聊天记录）
@@ -4127,6 +4187,7 @@ function applyState(st) {
   S.projectsDir = st.projectsDir || '';
   S.queued = st.queued || [];
   setRuns(st.runs || []);
+  applyUserProfile(st.userProfile || S.userProfile);
   if (st.restartPending) setRestartPending(st.restartPending, '', true);
   showUpdateRollback(st.updateRollback);
 }
@@ -4713,6 +4774,9 @@ function handleEvent(ev) {
       break;
     case 'agents':
       applyAgents(ev.agents);
+      break;
+    case 'user-profile':
+      applyUserProfile(ev.profile);
       break;
     case 'rooms': {
       const wasArchived = !!currentConv()?.room.archivedAt;
@@ -6283,6 +6347,7 @@ async function openSettings(tab = 'general') {
   }
   reportDragRegions();
   showSettingsTab(tab);
+  renderUserProfile();
   renderEngines();
   renderUsage();
   if (tab === 'engines') refreshUsage();
@@ -8456,6 +8521,17 @@ function bind() {
     renderUsage();
   });
   $('#agent-name-list').addEventListener('submit', submitMemberName);
+  $('#user-address-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveUserProfile('name', $('#user-address').value);
+  });
+  $('#btn-user-avatar-upload').onclick = () => $('#user-avatar-file').click();
+  $('#user-avatar-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) saveUserProfile('avatar', file);
+  });
+  $('#btn-user-avatar-remove').onclick = () => saveUserProfile('avatar', null);
   $('#btn-connect-desktop-workspaces').onclick = connectDesktopWorkspaces;
   $('#btn-back').onclick = () => {
     if (history.state?.clawchatKey) history.back();

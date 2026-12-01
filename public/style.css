@@ -443,6 +443,7 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18);
 }
 .av-user { background-color: var(--accent); }
+.av-user-photo { object-fit: cover; }
 /* 多开的成员（ChatGPT2 这类）：用本体的头像，右下角一个小圆标写着几号 */
 .avatar.clone { position: relative; }
 .avatar.clone::after {
@@ -589,6 +590,7 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .load-earlier:hover { background: var(--fill); color: var(--text); }
 .msg.user { justify-content: flex-end; }
 .msg.user > .avatar { display: none; }
+.msg.user > .av-user-photo { display: block; order: 1; }
 .msg-body { max-width: min(calc(100% - 42px), 760px); min-width: 0; display: flex; flex-direction: column; }
 .msg.user .msg-body { align-items: flex-end; }
 .msg.user:not(.peer-user) .msg-body { max-width: min(86%, 656px); }
