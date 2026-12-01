@@ -17,10 +17,10 @@ fs.copyFileSync(fake('codebuddy'), path.join(bin, 'codebuddy'));
 fs.chmodSync(path.join(bin, 'codebuddy'), 0o755);
 fs.copyFileSync(fake('codebuddy'), path.join(bin, 'codebuddy.mjs'));
 fs.writeFileSync(path.join(bin, 'codebuddy.cmd'), '@echo off\r\n"node" "%~dp0codebuddy.mjs" %*\r\n');
-const { runAgent, which, AGENTS } = await import('../lib/agents.js');
+const { runAgent, which, AGENTS, loginEngine } = await import('../lib/agents.js');
 const { buildIntro, parseMentions } = await import('../lib/hub.js');
 const { getUsage } = await import('../lib/usage.js');
-const { workBuddyModels } = await import('../lib/workbuddy.js');
+const { workBuddyModels, beginWorkBuddyLogin } = await import('../lib/workbuddy.js');
 const { agentEnv } = await import('../lib/agent-env.js');
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
@@ -107,4 +107,68 @@ test('WorkBuddy 点名、群规、ACP 续聊、模型图片能力、审批及单
   assert.equal(saved().images, 1);
   assert.equal(getUsage().workbuddy.lastTurnCredits, 1.75);
   assert.equal(getUsage().workbuddy.credits, undefined);
+});
+
+
+test('WorkBuddy 一键登录：保留已登录账号，登录链接先返回，授权后由 CLI 保存凭据', { skip: process.platform !== 'darwin' }, async () => {
+  fs.copyFileSync(fake('open'), path.join(bin, 'open'));
+  fs.chmodSync(path.join(bin, 'open'), 0o755);
+  fs.mkdirSync(process.env.CLAWCHAT_HOME, { recursive: true });
+  const browserLog = path.join(process.env.CLAWCHAT_HOME, 'fake-browser.jsonl');
+  const loggedOut = path.join(process.env.CLAWCHAT_HOME, 'fake-workbuddy-logged-out');
+  const openerFails = path.join(process.env.CLAWCHAT_HOME, 'fake-browser-fails');
+
+  const already = await loginEngine('workbuddy');
+  assert.deepEqual(already, { ok: true, done: true });
+  assert.equal(fs.existsSync(browserLog), false);
+
+  for (const opened of [true, false]) {
+    fs.writeFileSync(loggedOut, '');
+    if (!opened) fs.writeFileSync(openerFails, '');
+    const { promise: finished, resolve } = Promise.withResolvers();
+    const start = await loginEngine('workbuddy', { onDone: (ok, result) => resolve({ ok, ...result }) });
+    assert.equal(start.ok, true, start.error);
+    assert.equal(start.opened, opened);
+    assert.equal(start.url, 'https://copilot.tencent.com/fake-sign-in');
+    assert.equal(fs.existsSync(loggedOut), true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(browserLog, 'utf8').trim().split('\n').at(-1)), [start.url]);
+    fs.unlinkSync(loggedOut);
+    const completion = await finished;
+    assert.deepEqual(completion, { ok: true, attemptId: start.attemptId, error: '' });
+    assert.doesNotMatch(JSON.stringify([start, completion]), /fake-token|fake-user/);
+  }
+});
+
+test('WorkBuddy 登录拒绝第三方跳转、超时后停止应答进程', async () => {
+  for (const authUrl of ['https://copilot.tencent.com.example.test/login', null]) {
+    let killed = false;
+    const flow = beginWorkBuddyLogin({
+      bin: 'fake-codebuddy', startTimeout: 65,
+      spawnJsonl(_bin, _args, { onEvent }) {
+        const { promise: done, resolve } = Promise.withResolvers();
+        return {
+          done, end() { resolve({ code: 0 }); }, kill() { killed = true; resolve({ code: 1 }); return true; },
+          write(line) {
+            const req = JSON.parse(line);
+            queueMicrotask(() => {
+              if (req.method === 'initialize') onEvent({ id: req.id, result: { protocolVersion: 1, authMethods: [{ id: 'internal' }] } });
+              if (req.method === '_codebuddy.ai/getUserInfo') onEvent({ id: req.id, result: {} });
+              if (req.method === 'authenticate' && authUrl) onEvent({ method: '_codebuddy.ai/authUrl', params: { authUrl } });
+            });
+            return true;
+          },
+        };
+      },
+    });
+    const keepAlive = setTimeout(() => {}, 1000);
+    try {
+      const result = await flow.ready;
+      assert.equal(result.ok, false);
+      assert.equal(result.url, undefined);
+      assert.equal((await flow.done).ok, false);
+      assert.equal(killed, true);
+    } finally {
+      clearTimeout(keepAlive);
+    }
+  }
 });

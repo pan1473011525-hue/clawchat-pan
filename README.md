@@ -72,7 +72,7 @@ Sarasa 字体附带 SIL Open Font License。源码版也可在本机打包时提
 - **ChatGPT 生图**。同一轮的成品放在一条图片消息里。右侧的缩略图可以上下滚动，点选后在左侧看大图。点大图打开预览，用触控板双指捏合，或按住 ⌘ Command（Windows 上是 Ctrl）滚动来缩放，放大后拖动可看细节。可以在预览里切换历史版本、修改当前图，也可以用聊天里的工具按钮继续出图。修订版会作为一条新的图片消息出现。
 - 建群时勾选 **DeepSeek Harness**，可用 `@DeepSeek Harness` 或 `@dsh` 点名。已建的群可以从「多开一位」加入。ClawChat 会查找 PATH 上的 `dsh`，在 macOS 上也会识别 Harness 安装包自带的 CLI。登录在 Harness 内完成。ClawChat 可选 DeepSeek-V4.1-Flash，支持图片输入，思考强度可选低、高、最高。
 - 在群设置的「常规」选主工作目录，再用「+」选择授权目录，或手动输入路径。每个授权目录都有独立的输入框，可单独编辑或移除。选好后，可以给各成员指定其中一个作为工作目录。群聊公开消息会写入各成员工作区的 `.clawchat/chats/<群编号>.md`，共用工作区的成员共用一份。
-- **WorkBuddy**。在「设置 → 程序与模型」安装 WorkBuddy Code CLI，然后在终端运行 `codebuddy` 并用 WorkBuddy 账号登录。在新建聊天或群设置中加入 WorkBuddy，使用 `@WorkBuddy` 点名。模型和思考强度来自当前 CLI 账号。订阅用量会显示 CLI 回报的最近一轮积分消耗，账户总余额通过同一行的官方明细查看。
+- **WorkBuddy**。在「设置 → 程序与模型」安装 WorkBuddy Code CLI。打开的浏览器中用 WorkBuddy 账号授权，已有 CLI 的用户可以直接点 WorkBuddy 旁的「登录」。授权后 ClawChat 自动更新登录状态和模型列表。在新建聊天或群设置中加入 WorkBuddy，使用 `@WorkBuddy` 点名。模型和思考强度来自当前 CLI 账号。订阅用量会显示 CLI 回报的最近一轮积分消耗，账户总余额通过同一行的官方明细查看。
 - **在桌面端续聊**。普通群会按 Agent 自己的工作目录登记原生会话。macOS 上的 Antigravity 订阅会话可以从同名桌面项目点开，首次同步后 ClawChat 和桌面接着使用同一个会话。个别已经打开的项目可以先在桌面搜索会话，再从项目里进入。
 - **连接桌面工作区**。Mac DMG 版在「设置 → 程序与模型」选择「连接桌面工作区…」，然后重新打开 DeepSeek Harness。源码版可以在项目目录运行 `node scripts/connect-harness-desktop.mjs <ClawChat 数据目录>` 来连接 Harness。组件在 Harness 桌面把成功的群会话挂到对应工作区。已有会话在下次完成一轮公开群聊后也会登记。
 - **Codex 项目**。ClawChat 通过 Codex 本机服务创建或复用项目，并写入会话归属。使用独立侧栏索引的 Codex 桌面版本时，可在该实例的数据目录配置 `codexDesktopIndex` 为 `true`，或用 `CLAWCHAT_CODEX_DESKTOP_INDEX=1` 临时启用。群聊成功回复后，如果工作目录唯一匹配桌面已有项目，实例会补齐空的侧栏归属。已有群会话可在下一次公开群聊回复后同步。如果已打开的桌面侧栏没刷新，打开 Mac 本机的群设置，进入「会话（记忆）」，点「在 Codex 中打开」即可打开原会话。

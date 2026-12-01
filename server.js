@@ -1225,15 +1225,17 @@ async function api(req, res, url, access = 'local') {
     // 只在电脑本机上点的安装才这么做：手机上点的，浏览器会在电脑上打开，手机这边看不到
     let login = null;
     if (result.ok && LOGINS[engine] && engines[engine]?.loggedIn === false && access === 'local') {
-      login = await loginEngine(engine, { onDone: () => refreshEngines(true).catch(() => {}) });
+      login = await loginEngine(engine, engineLoginOptions(engine));
+      if (engine === 'workbuddy' && login.ok && login.done) await refreshEngines(true);
     }
     return send(res, 200, { ...result, login, engines });
   }
-  // 帮用户登录 ChatGPT（Codex）、Grok、Cursor：在电脑上跑官方登录命令，它会打开浏览器；登完自动重新检测
+  // 在电脑上启动官方登录流程，登完自动重新检测
   if (method === 'POST' && parts[0] === 'engines' && parts[1] === 'login') {
     const { engine } = await readBody(req);
     if (!LOGINS[engine]) return send(res, 400, { error: tr('不认识这个程序') });
-    const result = await loginEngine(engine, { onDone: () => refreshEngines(true).catch(() => {}) });
+    if (engine === 'workbuddy' && access !== 'local') return send(res, 403, { error: tr('请在运行 ClawChat 的电脑上登录 WorkBuddy') });
+    const result = await loginEngine(engine, engineLoginOptions(engine));
     if (result.done) await refreshEngines(true);
     return send(res, 200, { ...result, engines });
   }
@@ -1994,6 +1996,13 @@ function migrateGeminiModels() {
     }
     if (Object.keys(patch).length) store.updateRoom(room.id, patch);
   }
+}
+
+function engineLoginOptions(engine) {
+  return { onDone(ok, result) {
+    if (result) hub.emit('event', { type: 'engine-login-done', engine, ok, attemptId: result.attemptId, error: result.error });
+    if (!result?.canceled) refreshEngines(true).catch(() => {});
+  } };
 }
 
 async function refreshEngines(force = false) {

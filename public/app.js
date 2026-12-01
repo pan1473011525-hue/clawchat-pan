@@ -60,7 +60,8 @@ const S = {
   engines: {},
   installing: {}, // 正在安装的程序：engine -> true（安装过程由服务端跑，完成前会推 installing 事件）
   loggingIn: {}, // 正在等登录的程序：engine -> true
-  loginLinks: {}, // 点过登录后官方命令打印出来的登录网址：engine -> { url, code }（浏览器没自动打开时用）
+  loginLinks: {}, // 登录网页打不开时的备用链接
+  workBuddyLoginResults: new Map(), // 完成通知可能先于登录请求返回
   usage: {}, // 订阅额度最近一次的用量（Claude、ChatGPT）
   agents: {},
   jointMembers: {}, // 联合群里对方成员：key -> { name, owner, base, online }
@@ -1400,7 +1401,8 @@ function engineState(e, key) {
   }
   if (key === 'workbuddy') {
     if (!e.path) return tr('请先安装 WorkBuddy Code CLI');
-    return [e.version && esc(e.version), !e.ok && esc(e.error || tr('在终端运行 codebuddy 登录 WorkBuddy 账号'))].filter(Boolean).join(' · ') || tr('已就绪');
+    const signIn = isLocalHost() ? tr('点击登录，在浏览器授权 WorkBuddy 账号') : tr('请在运行 ClawChat 的电脑上登录 WorkBuddy');
+    return [e.version && esc(e.version), !e.ok && esc(e.error || signIn)].filter(Boolean).join(' · ') || tr('已就绪');
   }
   if (key === 'cursor') {
     // Cursor 也是账号登录：装好、登录以后才有模型列表
@@ -1435,7 +1437,7 @@ const claudeMissing = () => !!S.engines.claude && !S.engines.claude.path;
 
 // 各家的命令行：装的什么、登录要跑什么命令（登录由服务端在电脑上跑，浏览器会自己打开）
 const INSTALL_NAMES = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI', workbuddy: 'WorkBuddy Code CLI' };
-const LOGIN_NAMES = { codex: 'ChatGPT', grok: 'Grok', cursor: 'Cursor' };
+const LOGIN_NAMES = { codex: 'ChatGPT', grok: 'Grok', cursor: 'Cursor', workbuddy: 'WorkBuddy' };
 const CAN_INSTALL = ['claude', 'codex', 'grok', 'cursor', 'workbuddy'];
 // 登录是在电脑上打开浏览器：手机上点了没用，所以只在电脑上显示登录按钮。
 // 判断的是「页面是不是在这台电脑上打开的」（127.0.0.1 / localhost），不按窗口宽度：
@@ -1451,6 +1453,17 @@ function refreshInstallButtons() {
   document.querySelectorAll('[data-install]').forEach((b) => (b.outerHTML = installButtonHtml(b.className, b.dataset.install)));
 }
 
+function acceptLoginResponse(engine, login, engines) {
+  const finished = S.workBuddyLoginResults.get(login?.attemptId);
+  if (finished) {
+    S.workBuddyLoginResults.delete(login.attemptId);
+    return finished;
+  }
+  S.engines = engines || S.engines;
+  if (login?.ok && login.url) S.loginLinks[engine] = { url: login.url, code: login.code || '', attemptId: login.attemptId };
+  return login;
+}
+
 // 帮用户装一个程序：用各家官方的安装脚本，装在用户自己的目录里，不用管理员密码
 async function installEngineUI(engine) {
   const name = INSTALL_NAMES[engine] || engine;
@@ -1461,26 +1474,29 @@ async function installEngineUI(engine) {
   toast(tr('正在安装 {name}（官方的安装程序），大概要一两分钟…', { name }), 8000);
   try {
     const res = await api('POST', '/api/engines/install', { engine });
-    S.engines = res.engines || S.engines;
     // 刚装好、还没登录时服务端会自动打开一次登录页（只在电脑本机上）：像点了「登录」那样把网址接过来
-    const login = res.login;
-    if (res.ok && login?.url) S.loginLinks[engine] = { url: login.url, code: login.code || '' };
-    toast(
-      !res.ok
-        ? tr('{name} 没装上：{output}', { name, output: res.output || tr('未知错误') })
-        : engine === 'claude'
-          ? tr('Claude Code 装好了：DeepSeek、GLM 现在就能干活。要用 Claude 的话，还要在终端运行一次 claude 登录 Claude 账号。')
-          : engine === 'workbuddy'
-            ? tr('WorkBuddy Code CLI 装好了。在终端运行 codebuddy，用 WorkBuddy 账号登录。')
-            : login?.url
-            ? tr('{name} 装好了，已经在电脑上打开浏览器：登录以后这里会自动变成已就绪。', { name })
-            : login?.ok
-              ? tr('{name} 装好了，登录窗口也打开了：按里面的提示操作就行。', { name })
-              : login
-                ? tr('{name} 装好了，但登录页没能自动打开：{error}。点旁边的「登录」再试一次。', { name, error: login.error || tr('没有说明原因') })
-                : tr('{name} 装好了：点旁边的「登录」，在打开的浏览器里登录一下就能用。', { name }),
-      res.ok ? 9000 : 12000,
-    );
+    const login = acceptLoginResponse(engine, res.ok ? res.login : null, res.engines);
+    let message;
+    if (!res.ok) {
+      message = tr('{name} 没装上：{output}', { name, output: res.output || tr('未知错误') });
+    } else if (engine === 'claude') {
+      message = tr('Claude Code 装好了：DeepSeek、GLM 现在就能干活。要用 Claude 的话，还要在终端运行一次 claude 登录 Claude 账号。');
+    } else if (engine === 'workbuddy' && (S.engines.workbuddy?.ok || (login?.ok && login.done))) {
+      message = tr('{name} 已安装并登录。', { name });
+    } else if (engine === 'workbuddy' && !isLocalHost()) {
+      message = tr('WorkBuddy Code CLI 已安装，请在运行 ClawChat 的电脑上登录 WorkBuddy。');
+    } else if (login?.url && login.opened === false) {
+      message = tr('{name} 装好了，点下方链接打开登录页。', { name });
+    } else if (login?.url) {
+      message = tr('{name} 装好了，已经在电脑上打开浏览器：登录以后这里会自动变成已就绪。', { name });
+    } else if (login?.ok) {
+      message = tr('{name} 装好了，登录窗口也打开了：按里面的提示操作就行。', { name });
+    } else if (login) {
+      message = tr('{name} 装好了，但登录页没能自动打开：{error}。点旁边的「登录」再试一次。', { name, error: login.error || tr('没有说明原因') });
+    } else {
+      message = tr('{name} 装好了：点旁边的「登录」，在打开的浏览器里登录一下就能用。', { name });
+    }
+    toast(message, res.ok ? 9000 : 12000);
   } catch (err) {
     toast(err.message, 8000);
   } finally {
@@ -1501,20 +1517,23 @@ const installClaudeCode = () => installEngineUI('claude');
 async function loginEngineUI(engine) {
   if (S.loggingIn[engine]) return;
   const name = LOGIN_NAMES[engine] || engine;
+  if (engine === 'workbuddy') delete S.loginLinks[engine];
   S.loggingIn[engine] = true;
   renderEngines();
   try {
     const res = await api('POST', '/api/engines/login', { engine });
-    S.engines = res.engines || S.engines;
-    if (res.ok && res.url) {
-      S.loginLinks[engine] = { url: res.url, code: res.code || '' };
-      toast(tr('已经在电脑上打开浏览器：用你的 {name} 账号登录，登完这里会自动变成已就绪。', { name }), 9000);
-    } else if (res.ok && res.done) {
+    const login = acceptLoginResponse(engine, res, res.engines);
+    if (login.ok && login.url) {
+      toast(
+        login.opened === false ? tr('登录页已就绪，点下方链接打开。')
+          : tr('已经在电脑上打开浏览器：用你的 {name} 账号登录，登完这里会自动变成已就绪。', { name }), 9000,
+      );
+    } else if (login.ok && login.done) {
       toast(tr('{name} 登录好了。', { name }), 5000);
-    } else if (res.ok) {
+    } else if (login.ok) {
       toast(tr('已经打开 {name} 的登录窗口，按里面的提示操作就行。', { name }), 9000);
     } else {
-      toast(res.error || tr('登录没有开始，可以再点一次。'), 8000);
+      toast(login.error || tr('登录没有开始，可以再点一次。'), 8000);
     }
   } catch (err) {
     toast(err.message, 8000);
@@ -1615,12 +1634,13 @@ function renderEngines() {
   // 登录完成了（或者换了程序）：之前留下的登录网址收起来
   for (const k of Object.keys(S.loginLinks)) {
     const en = S.engines[k];
-    if (!en?.path || en.loggedIn !== false) delete S.loginLinks[k];
+    if (!en?.path || (k === 'workbuddy' ? en.ok : en.loggedIn !== false)) delete S.loginLinks[k];
   }
   $('#set-engines').innerHTML = ENGINE_INFO.map(({ key, name, agent }) => {
     const e = S.engines[key];
     const installed = !!e?.path;
     const loggedOut = installed && e?.loggedIn === false;
+    const needsLogin = installed && (loggedOut || (key === 'workbuddy' && !e.ok));
     const busyLogin = !!S.loggingIn[key];
     const link = S.loginLinks[key];
     const bad = key === 'api'
@@ -1654,14 +1674,13 @@ function renderEngines() {
     let action = '';
     if (CAN_INSTALL.includes(key) && !installed) action = installButtonHtml('secondary', key);
     else if (BYOK[key] && !installed) action = installButtonHtml('secondary', 'claude');
-    else if (loggedOut && LOGIN_NAMES[key] && isLocalHost()) action = `<button class="secondary engine-login" data-login="${key}"${busyLogin ? ' disabled' : ''}>${busyLogin ? tr('等待登录…') : tr('登录')}</button>`;
+    else if (needsLogin && LOGIN_NAMES[key] && isLocalHost()) action = `<button class="secondary engine-login" data-login="${key}"${busyLogin ? ' disabled' : ''}>${busyLogin ? tr('等待登录…') : tr('登录')}</button>`;
     else if (installed && !loggedOut && !BYOK[key] && key !== 'api' && key !== 'dsh' && (key !== 'workbuddy' || e.ok)) action = `<button class="secondary engine-update" data-engine="${key}">${tr('更新')}</button>`;
-    else if (key === 'workbuddy' && installed && !e.ok) action = `<a class="secondary" href="https://www.workbuddy.cn/docs/cli/quickstart" target="_blank" rel="noopener noreferrer">${tr('登录说明')}</a>`;
     // DeepSeek、GLM、API 借 Claude Code 干活：它们这一行的「更新」更新的就是 Claude Code
     else if ((BYOK[key] || key === 'api') && S.engines.claude?.path) action = `<button class="secondary engine-update" data-engine="claude" title="${esc(tr('{name} 借 Claude Code 干活，更新的就是 Claude Code', { name }))}">${tr('更新')}</button>`;
     // 浏览器没自动打开时：官方命令打印出来的登录网址（有验证码的话一起显示）
-    const extra = link && loggedOut
-      ? `<small class="engine-login-hint">${link.code ? `${tr('验证码 {code} · ', { code: esc(link.code) })}` : ''}<a href="${esc(link.url)}" target="_blank" rel="noopener">${tr('浏览器没打开？点这里')}</a></small>`
+    const extra = link && needsLogin
+      ? `<small class="engine-login-hint">${link.code ? `${tr('验证码 {code} · ', { code: esc(link.code) })}` : ''}<a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${tr('浏览器没打开？点这里')}</a></small>`
       : '';
     return `<div class="list-row">${avatarHtml(agent)}<span class="row-text"><b>${name}</b><small>${maker[key]} · ${engineState(e, key)}</small>${extra}</span>${status}${action}</div>`;
   }).join('');
@@ -4597,6 +4616,19 @@ function handleEvent(ev) {
         syncMemberFields(); // 登录、安装完成时，建群提示跟着更新
       }
       offerClaudeCode('start');
+      break;
+    case 'engine-login-done':
+      if (ev.engine === 'workbuddy') {
+        if (S.loginLinks.workbuddy?.attemptId === ev.attemptId) {
+          delete S.loginLinks.workbuddy;
+          renderEngines();
+          if (ev.ok) toast(tr('{name} 登录好了。', { name: 'WorkBuddy' }));
+          else if (ev.error) toast(ev.error, 8000);
+        } else {
+          S.workBuddyLoginResults.set(ev.attemptId, { ok: ev.ok, done: true, error: ev.error });
+          if (S.workBuddyLoginResults.size > 8) S.workBuddyLoginResults.delete(S.workBuddyLoginResults.keys().next().value);
+        }
+      }
       break;
     case 'installing':
       S.installing[ev.engine] = !!ev.on;

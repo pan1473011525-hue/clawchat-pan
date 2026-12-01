@@ -10,6 +10,8 @@ export function fakeAcp(engine) {
   const dir = path.join(dataDir, 'fake-acp', engine);
   fs.mkdirSync(dir, { recursive: true });
   const workbuddy = engine === 'workbuddy';
+  const loggedOut = () => workbuddy && fs.existsSync(path.join(dataDir, 'fake-workbuddy-logged-out'));
+  let waitingForLogin;
   const label = engine === 'dsh' ? 'DeepSeek Harness' : workbuddy ? 'WorkBuddy' : 'Gemini';
   const valueOf = (flag) => process.argv[process.argv.indexOf(flag) + 1];
   const transient = workbuddy && process.argv.includes('--no-session-persistence');
@@ -80,9 +82,30 @@ export function fakeAcp(engine) {
     }
     switch (req.method) {
       case 'initialize':
-        reply(req.id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: engine === 'agy' || workbuddy || hasVision }, loadSession: workbuddy, sessionCapabilities: { close: {}, resume: {} } } });
+        reply(req.id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: engine === 'agy' || workbuddy || hasVision }, loadSession: workbuddy, sessionCapabilities: { close: {}, resume: {} } },
+          ...(workbuddy && { authMethods: [{ id: 'internal', name: 'WeChat' }] }),
+        });
+        break;
+      case '_codebuddy.ai/getUserInfo':
+        reply(req.id, loggedOut() ? {} : { userInfo: { userId: 'fake-user', token: 'fake-token' } });
+        break;
+      case 'authenticate':
+        if (!workbuddy || p.methodId !== 'internal' || !loggedOut()) {
+          send({ id: req.id, error: { code: -32602, message: 'unexpected authentication request' } });
+          break;
+        }
+        send({ method: '_codebuddy.ai/authUrl', params: { authUrl: 'https://copilot.tencent.com/fake-sign-in' } });
+        waitingForLogin = setInterval(() => {
+          if (loggedOut()) return;
+          clearInterval(waitingForLogin);
+          reply(req.id, { _meta: { 'codebuddy.ai/userinfo': { userId: 'fake-user', token: 'fake-token' } } });
+        }, 30);
         break;
       case 'session/new':
+        if (loggedOut()) {
+          send({ id: req.id, error: { code: -32000, message: 'Authentication required' } });
+          break;
+        }
         session = { id: randomUUID(), cwd: p.cwd, turns: [], decisions: [], config, args: process.argv.slice(2),
           ...(engine === 'dsh' && { model: hasVision ? flash : legacyFlash, effort: 'high' }),
           ...(workbuddy && { model: 'default', effort: 'low', mode: valueOf('--permission-mode') }) };
@@ -141,5 +164,8 @@ export function fakeAcp(engine) {
       case 'session/close': reply(req.id, {}); break;
     }
   });
-  return new Promise((resolve) => input.once('close', resolve));
+  return new Promise((resolve) => input.once('close', () => {
+    clearInterval(waitingForLogin);
+    resolve();
+  }));
 }
