@@ -27,6 +27,8 @@ const IMAGE_EXT_TYPES = { heic: 'image/heic', heif: 'image/heif', png: 'image/pn
 const S = {
   rooms: [],
   permissions: new Map(),
+  approvalMode: 'manual',
+  approvalModeUpdates: 0,
   current: null, // 当前会话 key
   drafts: {}, // 会话 key -> 还没发出去的字（启动时从本机读）
   openSteps: new Set(), // 展开着的「过程」：roomId:seq（重画后保持展开）
@@ -2980,9 +2982,10 @@ function messageHtml(roomId, m, prev, conv) {
   const stepsOpen = S.openSteps.has(`${roomId}:${m.seq}`);
   // 分页取回来的消息不带过程，只有步数；展开时再去取（长对话一次带上千步，光传过来就慢了）
   const stepCount = m.steps?.length || m.stepCount || 0;
+  const autoApproval = m.autoApproved ? `<span class="msg-auto-approval">${tr('本次对话使用了自动授权')}</span>` : '';
   const foot = stepCount
-    ? `<details class="steps" data-steps="${m.seq}"${m.steps?.length ? '' : ' data-steps-lazy'}${stepsOpen ? ' open' : ''}><summary>${tr('过程 · {n} 步', { n: stepCount })}${dur ? ` · ${dur}` : ''}</summary>${stepsOpen ? (m.steps?.length ? stepsListHtml(m.steps) : loadingStepsHtml()) : ''}</details>`
-    : dur;
+    ? `<details class="steps" data-steps="${m.seq}"${m.steps?.length ? '' : ' data-steps-lazy'}${stepsOpen ? ' open' : ''}><summary>${tr('过程 · {n} 步', { n: stepCount })}${dur ? ` · ${dur}` : ''}${autoApproval}</summary>${stepsOpen ? (m.steps?.length ? stepsListHtml(m.steps) : loadingStepsHtml()) : ''}</details>`
+    : `${dur}${autoApproval}`;
   const remoteAgent = S.jointMembers?.[m.from] && !S.jointMembers[m.from].mine;
   const canDm = !conv.dm && conv.room.members.length > 1 && !remoteAgent; // 第一期不能和对方的 AI 私聊
   const avatar = canDm ? `<button class="dm-btn" data-dm="${esc(m.from)}" title="${esc(tr('私聊 {name}', { name: agentLabel(m.from) }))}">${avatarHtml(m.from)}</button>` : avatarHtml(m.from);
@@ -3824,6 +3827,12 @@ function keepBottom(fn) {
 
 // ---------------- 状态与事件 ----------------
 
+function setApprovalMode(mode) {
+  S.approvalMode = mode === 'auto' ? 'auto' : 'manual';
+  S.approvalModeUpdates++;
+  $('#approval-mode').value = S.approvalMode;
+}
+
 function applyState(st) {
   S.permissions = new Map((st.permissions || []).map((item) => [item.id, item]));
   S.rooms = st.rooms || [];
@@ -4390,6 +4399,7 @@ function handleEvent(ev) {
       break;
     }
     case 'status':
+      if (ev.approvalMode) setApprovalMode(ev.approvalMode);
       S.queued = ev.queued || [];
       setRuns(ev.runs || []);
       renderConvs();
@@ -4402,6 +4412,9 @@ function handleEvent(ev) {
     case 'permission-done':
       S.permissions.delete(ev.id);
       if (currentConv()?.roomId === ev.roomId) keepBottom(renderLive);
+      break;
+    case 'approval-mode':
+      setApprovalMode(ev.mode);
       break;
     case 'usage':
       S.usage = ev.usage || {};
@@ -7751,6 +7764,21 @@ function bind() {
     if (next === I18N.lang) return;
     location.reload(); // 整个界面按新语言重画
   };
+  const approvalMode = $('#approval-mode');
+  approvalMode.onchange = async () => {
+    const updates = S.approvalModeUpdates;
+    approvalMode.disabled = true;
+    try {
+      const { mode } = await api('POST', '/api/app/approval-mode', { mode: approvalMode.value });
+      // 另一个窗口可能又切了模式：以已经收到的最新状态为准。
+      if (S.approvalModeUpdates === updates) setApprovalMode(mode);
+    } catch (err) {
+      approvalMode.value = S.approvalMode;
+      toast(err.message);
+    } finally {
+      approvalMode.disabled = false;
+    }
+  };
   $('#notify-switch').checked = notifyOn();
   $('#notify-switch').onchange = (e) => {
     storeSet('clawchat.notify', e.target.checked ? 'on' : 'off');
@@ -8995,7 +9023,9 @@ async function init() {
   bindFind();
   bindSearch();
   try {
-    applyState(await api('GET', '/api/state'));
+    const state = await api('GET', '/api/state');
+    setApprovalMode(state.approvalMode);
+    applyState(state);
   } catch {
     toast(tr('连不上 ClawChat 服务'), 6000);
   }

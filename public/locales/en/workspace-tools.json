@@ -28,6 +28,8 @@
   "附件是空的": "The attachment is empty",
   "附件找不到了": "Attachment not found",
   "权限选择无效": "Invalid permission decision",
+  "审批模式无效": "Invalid approval mode",
+  "本次对话使用了自动授权": "Automatic approval was used in this turn",
   "这条权限请求已经结束": "This permission request has ended",
   "命令权限": "Command permission",
   "文件修改权限": "File edit permission",
