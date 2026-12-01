@@ -1,4 +1,27 @@
 /* 界面、消息正文与代码从打包的用户字体加载。 */
+/* 基于 Sarasa UI SC，按原始字形生成子集。完整字体为生僻字提供回退。 */
+@font-face {
+  font-family: 'ClawChat UI';
+  src: url('/fonts/sarasa-ui-sc-ui-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ClawChat UI';
+  src: url('/fonts/sarasa-ui-sc-ui-semibold.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ClawChat Status';
+  src: url('/fonts/sarasa-ui-sc-status.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* WebKit 重绘计时时会复制所用字体，小字库限制每次重绘的开销。 */
+:is(.elapsed, .live-idle > span, .msg-ago) { font-family: 'ClawChat Status', var(--font); }
+
 @font-face {
   font-family: 'Sarasa UI SC';
   src: url('/fonts/sarasa-ui-sc-regular.woff2') format('woff2');
@@ -12,18 +35,6 @@
   font-display: swap;
 }
 @font-face {
-  font-family: 'Anthropic Serif';
-  src: url('/fonts/anthropic-serif.woff2') format('woff2');
-  font-weight: 300 800;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Anthropic Mono';
-  src: url('/fonts/anthropic-mono.woff2') format('woff2');
-  font-weight: 300 800;
-  font-display: swap;
-}
-@font-face {
   font-family: 'Sarasa Mono Slab SC';
   src: url('/fonts/sarasa-mono-slab-sc-regular.woff2') format('woff2');
   font-weight: 400;
@@ -32,7 +43,7 @@
 
 #messages .bubble {
   font-family: 'Anthropic Serif', var(--font);
-  font-size: 15px;
+  font-size: var(--chat-font-size);
   line-height: 1.55;
 }
 

@@ -15,16 +15,13 @@
   --seg-selected: #ffffff;
   --sheet: #f5f5f7;
   --group: #ffffff;
+  --group-box-inline-padding: 12px;
   --toolbar: #ececee;
   --field: #ffffff;
   --accent: #007aff;
   --accent-hover: #0068d9;
   --accent-soft: rgba(0, 122, 255, 0.12);
   --on-accent: #ffffff;
-  --bubble-agent: #e9e9eb;
-  --bubble-agent-text: #000000;
-  --bubble-user: #007aff;
-  --bubble-user-text: #ffffff;
   --danger: #ff3b30;
   --green: #34c759;
   --code-bg: rgba(0, 0, 0, 0.05);
@@ -33,15 +30,6 @@
   --accent-ring: rgba(0, 122, 255, 0.5);
   --menu-bg: rgba(246, 246, 248, 0.94);
   --fast: #e68600;
-  /* 每位 AI 的气泡（贴近各自的官方配色）：上下两个颜色做渐变，描边和光晕带一点品牌色 */
-  --claude-b1: #fdf8f3; --claude-b2: #f6ece3; --claude-edge: rgba(217, 119, 87, 0.26); --claude-glow: rgba(217, 119, 87, 0.3);
-  --gpt-b1: #f9f9fa; --gpt-b2: #eeeff1; --gpt-edge: rgba(16, 163, 127, 0.22); --gpt-glow: rgba(0, 0, 0, 0.16);
-  --ds-b1: #f4f6ff; --ds-b2: #e8edff; --ds-edge: rgba(77, 107, 254, 0.26); --ds-glow: rgba(77, 107, 254, 0.3);
-  --glm-b1: #f8f5ff; --glm-b2: #f0eaff; --glm-edge: rgba(124, 92, 255, 0.26); --glm-glow: rgba(124, 92, 255, 0.3);
-  --gem-b1: #f0fbfa; --gem-b2: #e2f6f4; --gem-edge: rgba(26, 167, 160, 0.26); --gem-glow: rgba(26, 167, 160, 0.3);
-  --grok-b1: #f7f7f8; --grok-b2: #ebebee; --grok-edge: rgba(24, 24, 27, 0.22); --grok-glow: rgba(0, 0, 0, 0.16);
-  --user-b1: #3b9aff;
-  --bubble-hi: rgba(255, 255, 255, 0.95);
   /* Liquid Glass：半透明 + 背景模糊 + 顶部一道高光边 */
   --glass: rgba(255, 255, 255, 0.6);
   --glass-strong: rgba(252, 252, 253, 0.8);
@@ -59,8 +47,9 @@
   --glm: #7c5cff;
   --gem: #1aa7a0;
   --warn: #b25f00;
-  --font: "Sarasa UI SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  --font: "ClawChat UI", "Sarasa UI SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Helvetica Neue", sans-serif;
   --mono: "Anthropic Mono", "Sarasa Mono Slab SC", ui-monospace, "SF Mono", Menlo, Consolas, "Cascadia Mono", monospace;
+  --chat-font-size: 13px;
   color-scheme: light;
 }
 
@@ -85,9 +74,6 @@
     --accent: #0a84ff;
     --accent-hover: #409cff;
     --accent-soft: rgba(10, 132, 255, 0.2);
-    --bubble-agent: #3a3a3c;
-    --bubble-agent-text: #ffffff;
-    --bubble-user: #0a84ff;
     --danger: #ff453a;
     --green: #30d158;
     --code-bg: rgba(255, 255, 255, 0.08);
@@ -96,14 +82,6 @@
     --accent-ring: rgba(10, 132, 255, 0.6);
     --menu-bg: rgba(44, 44, 46, 0.94);
     --fast: #ffb340;
-    --claude-b1: #3c2e27; --claude-b2: #2f241f; --claude-edge: rgba(217, 119, 87, 0.36); --claude-glow: rgba(217, 119, 87, 0.22);
-    --gpt-b1: #343436; --gpt-b2: #29292b; --gpt-edge: rgba(16, 163, 127, 0.32); --gpt-glow: rgba(0, 0, 0, 0.55);
-    --ds-b1: #272e4c; --ds-b2: #1f253e; --ds-edge: rgba(77, 107, 254, 0.42); --ds-glow: rgba(77, 107, 254, 0.24);
-    --glm-b1: #2d2749; --glm-b2: #231e39; --glm-edge: rgba(124, 92, 255, 0.42); --glm-glow: rgba(124, 92, 255, 0.24);
-    --gem-b1: #163635; --gem-b2: #112a29; --gem-edge: rgba(26, 167, 160, 0.42); --gem-glow: rgba(26, 167, 160, 0.24);
-    --grok-b1: #333335; --grok-b2: #28282a; --grok-edge: rgba(255, 255, 255, 0.18); --grok-glow: rgba(0, 0, 0, 0.5);
-    --user-b1: #3d9dff;
-    --bubble-hi: rgba(255, 255, 255, 0.09);
     --glass: rgba(50, 50, 52, 0.55);
     --glass-strong: rgba(34, 34, 36, 0.78);
     --glass-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
@@ -139,9 +117,6 @@
   --accent: #0a84ff;
   --accent-hover: #409cff;
   --accent-soft: rgba(10, 132, 255, 0.2);
-  --bubble-agent: #3a3a3c;
-  --bubble-agent-text: #ffffff;
-  --bubble-user: #0a84ff;
   --danger: #ff453a;
   --green: #30d158;
   --code-bg: rgba(255, 255, 255, 0.08);
@@ -150,14 +125,6 @@
   --accent-ring: rgba(10, 132, 255, 0.6);
   --menu-bg: rgba(44, 44, 46, 0.94);
   --fast: #ffb340;
-  --claude-b1: #3c2e27; --claude-b2: #2f241f; --claude-edge: rgba(217, 119, 87, 0.36); --claude-glow: rgba(217, 119, 87, 0.22);
-  --gpt-b1: #343436; --gpt-b2: #29292b; --gpt-edge: rgba(16, 163, 127, 0.32); --gpt-glow: rgba(0, 0, 0, 0.55);
-  --ds-b1: #272e4c; --ds-b2: #1f253e; --ds-edge: rgba(77, 107, 254, 0.42); --ds-glow: rgba(77, 107, 254, 0.24);
-  --glm-b1: #2d2749; --glm-b2: #231e39; --glm-edge: rgba(124, 92, 255, 0.42); --glm-glow: rgba(124, 92, 255, 0.24);
-  --gem-b1: #163635; --gem-b2: #112a29; --gem-edge: rgba(26, 167, 160, 0.42); --gem-glow: rgba(26, 167, 160, 0.24);
-  --grok-b1: #333335; --grok-b2: #28282a; --grok-edge: rgba(255, 255, 255, 0.18); --grok-glow: rgba(0, 0, 0, 0.5);
-  --user-b1: #3d9dff;
-  --bubble-hi: rgba(255, 255, 255, 0.09);
   --glass: rgba(50, 50, 52, 0.55);
   --glass-strong: rgba(34, 34, 36, 0.78);
   --glass-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
@@ -217,7 +184,6 @@ button { cursor: default; }
   width: 272px;
   flex: none;
   background: var(--side);
-  border-right: 0.5px solid var(--line);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -253,14 +219,13 @@ html.native .logo { visibility: hidden; }
   display: flex; gap: 10px; padding: 8px 10px; border-radius: 9px; align-items: center; margin-bottom: 1px;
 }
 .conv-item:hover { background: var(--fill); }
-/* 不同的群（连同它下面的私聊）之间：一条物理像素的细线，两头淡出 */
-.conv-sep { list-style: none; height: 1px; margin: 6px 10px; pointer-events: none; transform: scaleY(0.5);
-  background: linear-gradient(90deg, transparent, var(--sep-line) 14%, var(--sep-line) 86%, transparent); }
+/* 用固定空隙分隔各群，私聊列表移除时不会触发外边距折叠。 */
+.conv-sep { list-style: none; height: 10px; margin: 0; pointer-events: none; }
 .conv-item.active, .conv-item.active:hover { background: var(--select); }
 .conv-avatar { position: relative; width: 40px; height: 40px; flex: none; }
 .room-avatar-mark {
   display: grid; place-items: center; width: 100%; height: 100%; object-fit: cover;
-  border-radius: 25%; background: color-mix(in srgb, var(--room-avatar-color, var(--fill)) 38%, var(--group));
+  border-radius: 50%; background: color-mix(in srgb, var(--room-avatar-color, var(--fill)) 38%, var(--group));
   color: var(--text); font-size: 18px; font-weight: 600; line-height: 1;
   box-shadow: inset 0 0 0 0.5px var(--line);
 }
@@ -299,18 +264,21 @@ dialog:focus, dialog:focus-visible { outline: none; box-shadow: var(--glass-edge
 .conv-item.child.in-folder { margin-left: 46px; }
 .conv-item.folder .folder-name { flex: 1; }
 .conv-item.folder .folder-name { display: flex; align-items: baseline; gap: 4px; }
+.folder-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .folder-count { flex: none; font-weight: 400; color: var(--muted); font-size: 12px; }
 .folder-count::before { content: "("; }
 .folder-count::after { content: ")"; }
 /* 最新消息 / 正在干活是组里哪个聊天的：小标签写群名或「群名 · 私聊 某某」 */
 .folder-src { flex: 0 3 auto; max-width: 62%; }
 .conv-avatar > .avatar { width: 40px; height: 40px; }
-/* 群下面的私聊：缩进、头像小一号；群前面的小三角用来展开收起 */
+/* 收纳组的展开按钮在左侧，群聊头像统一对齐，私聊子项单独缩进。 */
 .conv-item { position: relative; }
-.conv-item.has-children { padding-left: 4px; }
-.conv-item:not(.has-children):not(.child) { padding-left: 18px; }
+.conv-item.folder { padding-left: 4px; }
+.conv-item:not(.folder):not(.child) { padding-left: 18px; }
 .conv-item.child { margin-left: 30px; padding: 6px 10px; }
 .conv-item.child .conv-avatar, .conv-item.child .conv-avatar > .avatar { width: 30px; height: 30px; }
+.conv-dms { overflow: hidden; }
+.conv-dms > ul { display: flow-root; list-style: none; margin: 0; padding: 0; }
 .disclosure {
   border: 0; background: none; width: 14px; height: 24px; padding: 0; color: var(--muted); flex: none;
   display: grid; place-items: center; border-radius: 4px; margin-right: -6px;
@@ -321,7 +289,7 @@ dialog:focus, dialog:focus-visible { outline: none; box-shadow: var(--glass-edge
 .dm-tag { font-size: 10px; font-weight: 500; color: var(--muted); background: var(--fill); border-radius: 4px; padding: 0 4px; margin-left: 5px; }
 .conv-meta { min-width: 0; flex: 1; }
 .conv-line { display: flex; gap: 6px; align-items: center; }
-.conv-line .name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.conv-line .name { font-weight: 600; font-size: var(--chat-font-size); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .conv-line .name.short { flex: none; }
 .conv-line .time { font-size: 11px; color: var(--muted); flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
 .tag { font-size: 10px; color: var(--muted); background: var(--fill); border-radius: 4px; padding: 0 5px; flex: 0 20 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -394,7 +362,7 @@ mark.found { background: rgba(255, 204, 0, 0.45); color: inherit; border-radius:
   flex: 1; white-space: nowrap; padding-left: 10px; padding-right: 10px; border: 0; background: transparent; border-radius: 6px; padding: 3px 0; font-size: 11px; color: var(--text);
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
 }
-.segmented button[aria-checked="true"] { background: var(--seg-selected); box-shadow: var(--control-shadow); font-weight: 500; }
+.segmented button:is([aria-checked="true"], [aria-pressed="true"]) { background: var(--seg-selected); box-shadow: var(--control-shadow); font-weight: 500; }
 
 /* ---------- 头像 ---------- */
 .avatar {
@@ -469,16 +437,19 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 
 /* ---------- 主区域 ---------- */
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
-#chat { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; }
+#chat {
+  --chat-inline: max(16px, calc((100% - 1040px) / 2));
+  display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative;
+}
 /* 顶栏和输入区浮在消息上面：消息从后面滚过去，透过玻璃隐约看得见（app.js 的 trackChrome 量好高度留出空间） */
 #room-head {
   position: absolute; top: 0; left: 0; right: 0; z-index: 6;
   display: flex; align-items: center; gap: 10px; padding: 0 12px 0 20px; height: 52px;
-  border-bottom: 0.5px solid var(--line); background: var(--glass-strong);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
 .head-main { flex: 1; min-width: 0; }
-.room-title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; display: flex; gap: 4px; align-items: baseline; white-space: nowrap; min-width: 0; }
+.room-title { font-size: var(--chat-font-size); font-weight: 600; letter-spacing: -0.01em; display: flex; gap: 4px; align-items: baseline; white-space: nowrap; min-width: 0; }
 #room-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #room-count { color: var(--muted); font-weight: 400; flex: none; }
 /* 一行放不下时（app.js 的 fitHead 判断）：模型切换挪到第二行 */
@@ -595,40 +566,30 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 #room-head.compact .model-more { display: inline-flex; }
 #room-head.compact .model-chip[data-menu] { display: none; }
 
-#scroller { flex: 1; overflow-y: auto; padding: calc(var(--head-h, 52px) + 14px) 20px calc(var(--composer-h, 96px) + 8px); min-height: 0; -webkit-user-select: text; user-select: text; }
-.msg { display: flex; gap: 8px; margin: 0 0 4px; align-items: flex-start; }
+#scroller { flex: 1; overflow-y: auto; padding: calc(var(--head-h, 52px) + 18px) var(--chat-inline) calc(var(--composer-h, 96px) + 12px); min-height: 0; -webkit-user-select: text; user-select: text; }
+.msg { display: flex; gap: 10px; margin: 0 0 16px; align-items: flex-start; }
 .msg.live { margin-bottom: 12px; }
 .load-earlier { display: block; margin: 0 auto 14px; border: 0; background: none; color: var(--muted); font-size: 12px; padding: 4px 10px; border-radius: 8px; }
 .load-earlier:hover { background: var(--fill); color: var(--text); }
 .msg.user { justify-content: flex-end; }
 .msg.user > .avatar { display: none; }
-.msg-body { max-width: min(70%, 680px); min-width: 0; display: flex; flex-direction: column; }
+.msg-body { max-width: min(calc(100% - 42px), 760px); min-width: 0; display: flex; flex-direction: column; }
 .msg.user .msg-body { align-items: flex-end; }
-.msg-name { font-size: 11px; color: var(--muted); font-weight: 500; margin: 0 0 3px; display: flex; align-items: center; gap: 5px; }
-.msg-model { font-size: 11px; font-weight: 400; color: var(--faint); }
+.msg.user:not(.peer-user) .msg-body { max-width: min(86%, 656px); }
+.msg-name {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 6px; margin: 0 0 5px;
+  font-size: 12px; font-weight: 600; color: var(--text); overflow-wrap: anywhere;
+}
+.msg-model { font-size: 11px; font-weight: 400; color: var(--muted); }
 .msg-model::before { content: "·"; margin-right: 5px; }
 .bubble {
-  background: var(--bubble-agent); color: var(--bubble-agent-text); border-radius: 18px; padding: 7px 12px;
-  word-wrap: break-word; overflow-wrap: anywhere; font-size: 14px; line-height: 1.45; position: relative;
-  /* 气泡是纵向 flex 的子项，默认 min-width:auto 会被长代码行撑到内容宽度；
-     放开以后气泡不会超出消息区，代码块自己在里面横向滚动 */
-  min-width: 0; max-width: 100%;
+  color: var(--text); word-wrap: break-word; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6;
+  position: relative; min-width: 0; max-width: 100%;
 }
-.msg.user .bubble { background: var(--bubble-user); color: var(--bubble-user-text); white-space: pre-wrap; }
-/* 气泡的质感：上亮下暗的渐变 + 顶上一道细高光 + 半像素的品牌色描边 + 同色的柔和光晕 */
-.msg.agent .bubble {
-  background: linear-gradient(180deg, var(--b1, var(--bubble-agent)), var(--b2, var(--bubble-agent)));
-  box-shadow: inset 0 1px 0 var(--bubble-hi), inset 0 0 0 0.5px var(--b-edge, transparent), 0 1px 1px rgba(0, 0, 0, 0.03), 0 10px 26px -16px var(--b-glow, transparent);
-}
-.msg.from-claude { --b1: var(--claude-b1); --b2: var(--claude-b2); --b-edge: var(--claude-edge); --b-glow: var(--claude-glow); }
-.msg.from-gpt { --b1: var(--gpt-b1); --b2: var(--gpt-b2); --b-edge: var(--gpt-edge); --b-glow: var(--gpt-glow); }
-.msg.from-deepseek { --b1: var(--ds-b1); --b2: var(--ds-b2); --b-edge: var(--ds-edge); --b-glow: var(--ds-glow); }
-.msg.from-glm { --b1: var(--glm-b1); --b2: var(--glm-b2); --b-edge: var(--glm-edge); --b-glow: var(--glm-glow); }
-.msg.from-gemini { --b1: var(--gem-b1); --b2: var(--gem-b2); --b-edge: var(--gem-edge); --b-glow: var(--gem-glow); }
-.msg.from-grok { --b1: var(--grok-b1); --b2: var(--grok-b2); --b-edge: var(--grok-edge); --b-glow: var(--grok-glow); }
-.msg.user .bubble {
-  background: linear-gradient(180deg, var(--user-b1), var(--bubble-user));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 24px -14px rgba(0, 122, 255, 0.6);
+.msg.user .bubble { white-space: pre-wrap; }
+.msg.user:not(.peer-user) .bubble {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg)); padding: 8px 12px;
+  border-radius: var(--prism-corner, 12px);
 }
 /* AI 之间的私聊：名字一栏写明谁发给谁、什么时候 */
 .pm-arrow { margin: 0 3px; color: var(--faint); font-weight: 400; }
@@ -636,7 +597,7 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 :root[data-theme="dark"] .side-tag.pm-tag { color: #ffb340; background: rgba(255, 159, 10, 0.18); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .side-tag.pm-tag { color: #ffb340; background: rgba(255, 159, 10, 0.18); } }
 .pm-time { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-.msg-foot { font-size: 11px; color: var(--muted); margin: 3px 0 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.msg-foot { font-size: 11px; color: var(--muted); margin: 7px 0 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 /* 消息底部右边：这条是多久前发的（过程展开时也留在第一行的右边） */
 .msg-foot .msg-ago { margin-left: auto; align-self: flex-start; padding-top: 1px; white-space: nowrap; font-variant-numeric: tabular-nums; opacity: 0.8; }
 .msg-foot .steps[open] { flex: 1 1 100%; order: 2; }
@@ -644,16 +605,14 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .notice { text-align: center; margin: 0 0 12px; }
 .notice span { display: inline-block; font-size: 11px; color: var(--muted); max-width: 80%; overflow-wrap: anywhere; line-height: 1.5; }
 /* 消息里的 @：和输入框里一样的小标签，@ 某一位时前面是它的图标 */
-.mention { color: var(--accent); font-weight: 600; background: var(--accent-soft); border-radius: 6px; padding: 1px 5px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.mention { color: var(--ui-link); font-weight: 600; background: var(--accent-soft); border-radius: 6px; padding: 1px 5px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .mention.has-icon { padding-left: 3px; }
 /* 看不见、但复制得出来的「@」（头像已经代表了 @） */
 .mention-at-text { font-size: 0; }
 .mention .avatar { display: inline-block; width: 1.05em; height: 1.05em; border-radius: 4px; margin-right: 0.22em; vertical-align: -0.12em; }
-.msg.user .mention { color: #fff; background: rgba(255, 255, 255, 0.2); }
 /* 群里点一下消息里的 @，输入框里也 @ 它 */
 #chat.can-mention .mention { cursor: pointer; transition: background-color 0.15s ease; }
 #chat.can-mention .mention:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
-#chat.can-mention .msg.user .mention:hover { background: rgba(255, 255, 255, 0.32); }
 
 .msg-images { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
 .msg.user .msg-images { justify-content: flex-end; }
@@ -667,30 +626,25 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 #lightbox img { max-width: 92vw; max-height: 92vh; border-radius: 10px; box-shadow: var(--shadow); }
 
 /* 气泡里的 Markdown */
-.bubble p { margin: 0 0 6px; }
+.bubble p { margin: 0 0 0.68em; }
 .bubble > :last-child { margin-bottom: 0; }
-.bubble h3, .bubble h4, .bubble h5, .bubble h6 { margin: 8px 0 4px; font-size: 14px; font-weight: 600; }
-.bubble h3 { font-size: 15px; }
-.bubble ul, .bubble ol { margin: 0 0 6px; padding-left: 20px; }
+.bubble h3, .bubble h4, .bubble h5, .bubble h6 { margin: 0.85em 0 0.35em; font-size: 1em; font-weight: 600; }
+.bubble h3 { font-size: 1.08em; }
+.bubble ul, .bubble ol { margin: 0 0 0.68em; padding-left: 20px; }
 .bubble li { margin: 2px 0; }
-.bubble blockquote { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid var(--faint); color: var(--muted); }
-.bubble code { font: 12px/1.5 var(--mono); background: var(--code-bg); padding: 1px 4px; border-radius: 4px; }
-.msg.user .bubble code { background: rgba(255, 255, 255, 0.2); }
-/* 自己发的消息也会排版：代码块、表格在蓝色气泡里换成半透明白，别用浅色的底把字盖掉 */
-.msg.user .bubble pre { background: rgba(255, 255, 255, 0.18); }
-.msg.user .bubble th { background: rgba(255, 255, 255, 0.16); }
-.msg.user .bubble th, .msg.user .bubble td { border-color: rgba(255, 255, 255, 0.3); }
-.msg.user .bubble blockquote { border-left-color: rgba(255, 255, 255, 0.45); color: inherit; }
-.bubble pre { background: var(--code-bg); padding: 8px 10px; border-radius: 8px; overflow-x: auto; margin: 2px 0 6px; }
+.bubble blockquote { margin: 0 0 0.68em; padding-left: 12px; border-left: 1px solid var(--ui-border); color: var(--muted); }
+.bubble code { font: 0.88em/1.5 var(--mono); background: var(--ui-code); padding: 1px 4px; border-radius: 4px; }
+.bubble pre { background: var(--ui-code); padding: 10px 12px; border-radius: 8px; overflow-x: auto; margin: 2px 0 0.68em; }
 .bubble pre code { background: none; padding: 0; white-space: pre; }
-.bubble a { color: var(--accent); text-decoration: none; }
-.bubble a:hover { text-decoration: underline; }
-.msg.user .bubble a { color: #fff; text-decoration: underline; }
-.bubble hr { border: 0; border-top: 0.5px solid var(--faint); margin: 8px 0; }
-.table-wrap { overflow-x: auto; margin: 2px 0 6px; }
-.bubble table { border-collapse: collapse; font-size: 12.5px; }
-.bubble th, .bubble td { border: 0.5px solid var(--faint); padding: 3px 8px; text-align: left; vertical-align: top; }
-.bubble th { background: var(--code-bg); font-weight: 600; }
+.bubble a { color: var(--ui-link); text-decoration: underline; text-underline-offset: 0.15em; }
+.bubble hr { border: 0; border-top: 0.5px solid var(--ui-hairline); margin: 14px 0; }
+.table-wrap { overflow-x: auto; margin: 4px 0 0.68em; }
+.bubble table { border-collapse: collapse; font-size: 0.92em; }
+.bubble th, .bubble td {
+  border-bottom: 0.5px solid var(--ui-hairline); padding: 0.37em 0.62em; text-align: start; vertical-align: top;
+}
+.bubble th { font-weight: 600; }
+.bubble tbody > tr:last-child > td { border-bottom: 0; }
 
 /* 过程记录 */
 .steps { font-size: 11px; color: var(--muted); }
@@ -716,20 +670,13 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .live-stop { border: 0; background: none; color: var(--danger); font-size: 12px; padding: 0; margin-left: auto; }
 
 /* ---------- 输入区 ---------- */
-#composer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; padding: 6px 16px 14px; pointer-events: none; }
+#composer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; padding: 6px var(--chat-inline) 14px; pointer-events: none; }
 #composer > * { pointer-events: auto; }
 /* 最底下一小段淡淡地过渡到背景色，输入框下面的字不会和消息混在一起（仿 macOS 的滚动边缘效果） */
 #composer::before {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; z-index: -1; pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--bg) 85%);
 }
-.composer-tools { display: flex; gap: 6px; align-items: center; margin: 0 0 8px 40px; flex-wrap: nowrap; min-height: 22px; overflow-x: auto; scrollbar-width: none; }
-.composer-tools::-webkit-scrollbar { display: none; }
-/* 私聊 / 单聊时 @ 那一排收起来，「不 @ 时」这个下拉也一起藏掉（它只对群里有意义） */
-#group-tools[hidden] + .target { display: none; }
-/* 一行放不下时（app.js 的 fitTools）：@ 按钮只留头像，「不 @ 时」收起来 */
-.composer-tools.compact .target-label { display: none; } /* 名字一直留着：只剩头像分不清是谁家的 */
-.composer-tools.compact .mention-chip { padding: 0 8px 0 4px; }
 .stop-controls .chip-stack .avatar { width: 14px; height: 14px; }
 .stop-controls .chip-stack .avatar + .avatar { box-shadow: 0 0 0 1.5px var(--danger); }
 .chip {
@@ -748,16 +695,11 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .chip-stack { gap: 0; }
 .chip-stack .avatar + .avatar { margin-left: -3px; box-shadow: 0 0 0 1.5px var(--bg); }
 .stop-controls { display: inline-flex; gap: 6px; align-items: center; }
-#group-tools { display: inline-flex; gap: 6px; align-items: center; flex-wrap: nowrap; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-#group-tools::-webkit-scrollbar { display: none; }
-#group-tools > * { flex: none; }
 .target {
-  font-size: 12px; color: var(--muted); display: inline-flex; gap: 2px; align-items: center; margin-left: 4px; height: 24px; padding: 0 4px 0 10px;
+  font-size: 12px; color: var(--muted); display: inline-flex; gap: 2px; align-items: center; height: 24px; padding: 0 4px 0 10px;
   border-radius: 12px; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-edge), var(--glass-shadow);
 }
-.target select { color: var(--text); min-width: 96px; max-width: 200px; } /* 联合群里名字带主人，别截断 */
-/* 手机横过来时窗口变宽、走桌面布局：那一排按钮多，别把下拉框挤成竖排字 */
-.target { flex: none; }
+.target select { color: var(--text); min-width: 0; max-width: none; text-overflow: ellipsis; }
 /* 回复某位 AI 时，「不 @ 时」那个下拉换成这句说明；取消回复就换回来（不改群设置） */
 .reply-target-note { font-size: 12px; color: var(--muted); padding: 0 6px; white-space: nowrap; }
 .attachments { display: flex; gap: 8px; margin: 0 0 8px 40px; flex-wrap: wrap; }
@@ -778,10 +720,6 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
   position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0;
   background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 13px; line-height: 18px;
 }
-.workspace-row { align-items: flex-start; }
-.workspace-dirs-control { display: flex; flex: 1; gap: 6px; align-items: flex-start; min-width: 0; }
-.workspace-dirs-control textarea { min-width: 0; flex: 1; background: var(--fill); color: var(--text); border: 0; border-radius: 8px; padding: 7px 8px; resize: vertical; font: inherit; }
-.workspace-dirs-control button { flex: none; }
 .workspace-member > span { display: flex; gap: 6px; align-items: center; }
 .workspace-member .avatar { width: 19px; height: 19px; }
 .workspace-member select { max-width: 66%; }
@@ -936,7 +874,7 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
 /* 群设置 / 新建聊天的分页：macOS 分段控件 */
 /* 群设置的标题和操作栏固定，只滚动当前页的内容。 */
 #dlg-room > form { height: min(620px, calc(100dvh - 56px)); }
-#dlg-room .sheet-head { display: grid; gap: 10px; justify-items: center; }
+#dlg-room .sheet-head { display: grid; gap: 12px; justify-items: center; }
 .room-tabs { width: 100%; max-width: 380px; overflow-x: auto; scrollbar-width: none; }
 .room-tabs::-webkit-scrollbar { display: none; }
 .room-tabs { position: relative; }
@@ -956,9 +894,9 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
   .room-tabs button { font-size: 10.5px; padding-left: 3px; padding-right: 3px; }
 }
 .page-hidden { display: none !important; }
-.sheet-body { padding: 4px 20px 16px; overflow-y: auto; flex: 1; min-height: 0; display: grid; gap: 16px; align-content: start; grid-template-columns: minmax(0, 1fr); }
-.sheet-foot { padding: 12px 20px 14px; border-top: 0.5px solid var(--line); flex: none; display: grid; gap: 8px; }
-.form-section { display: grid; gap: 6px; }
+.sheet-body { padding: 8px 20px 16px; overflow-y: auto; flex: 1; min-height: 0; display: grid; gap: 20px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+.sheet-foot { padding: 12px 20px 14px; flex: none; display: grid; gap: 8px; }
+.form-section { display: grid; gap: 8px; }
 .form-section h3 { margin: 0 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text); }
 .form-section h3 small { font-weight: 400; color: var(--muted); margin-left: 4px; }
 .hint { margin: 0 4px; font-size: 11px; color: var(--muted); }
@@ -966,22 +904,6 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
   display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 13px; padding: 6px 0;
 }
 .form-row.top { align-items: flex-start; }
-.room-avatar-row { justify-content: flex-start; }
-#room-avatar-preview { width: 42px; height: 42px; }
-.room-avatar-row .secondary { flex: none; }
-.room-avatar-options {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 4px; padding: 8px 0;
-}
-.room-avatar-option {
-  min-width: 0; min-height: 48px; display: grid; place-content: center; gap: 4px; padding: 4px 2px;
-  border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text);
-}
-.room-avatar-option:hover { background: var(--fill); }
-.room-avatar-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
-.room-avatar-option > span { font-size: 19px; line-height: 1; }
-.room-avatar-option small { font-size: 10px; line-height: 1.15; }
-.agent-name-row { min-width: 0; }
-.agent-name-row .row > button { flex: none; }
 .form-row > span:first-child { flex: none; }
 .form-row > .row-text:first-child { flex: 1 1 auto; } /* 说明文字能换行：英文长句不会撑出框外 */
 .form-row > input:not([type="checkbox"]), .form-row .row { flex: 1; max-width: 340px; }
@@ -1022,8 +944,7 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
 .field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .row { display: flex; gap: 8px; }
 .row input:not(.switch) { flex: 1; min-width: 0; }
-.group-box { background: var(--group); border-radius: 10px; padding: 2px 12px; display: grid; box-shadow: 0 0 0 0.5px var(--line); }
-.group-box > * + * { border-top: 0.5px solid var(--line); }
+.group-box { background: var(--ui-group); border-radius: 10px; padding: 4px var(--group-box-inline-padding); display: grid; }
 .radio { display: flex; gap: 9px; align-items: flex-start; padding: 9px 0; font-weight: 400; font-size: 13px; }
 .radio input {
   -webkit-appearance: none; appearance: none; flex: none; width: 16px; height: 16px; margin: 2px 0 0; border-radius: 50%;
@@ -1091,7 +1012,6 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
 .group-fields { display: grid; }
 .error { color: var(--danger); font-size: 12px; margin: 0; }
 .dlg-actions { display: flex; gap: 8px; align-items: center; margin-top: 2px; }
-.danger-actions { display: flex; gap: 12px; align-items: center; }
 
 #chat > #drop-overlay {
   position: absolute; inset: 8px; background: var(--accent-soft); border: 2px dashed var(--accent); border-radius: 14px;
@@ -1131,7 +1051,6 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
   #room-count { display: none; }
   .model-more .chip-model { display: none; }
   #btn-find { display: none; } /* 还能用 ⌘F / Ctrl+F */
-  .composer-tools { margin-left: 36px; }
   .room-sub { overflow: hidden; }
 }
 
@@ -1143,9 +1062,10 @@ dialog.prefs {
 .prefs-window { display: flex; flex-direction: column; height: var(--prefs-height); }
 .prefs-toolbar {
   position: relative; flex: none; padding: 9px 16px 6px; display: grid; justify-items: center; gap: 4px;
-  background: var(--toolbar); border-bottom: 0.5px solid var(--line);
+  background: var(--sheet);
 }
 .prefs-toolbar h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+#prefs-title:focus { box-shadow: none; }
 /* 左上角的关闭按钮做成红绿灯里的红灯，悬停时出现 × */
 .prefs-close {
   position: absolute; left: 13px; top: 11px; width: 12px; height: 12px; border-radius: 50%; border: 0; padding: 0;
@@ -1164,7 +1084,7 @@ dialog.prefs {
 .prefs-tabs button[aria-selected="true"] span { color: var(--text); font-weight: 500; }
 .prefs-tabs .update-dot { position: absolute; top: 5px; right: calc(50% - 18px); margin: 0; box-shadow: 0 0 0 2px var(--toolbar); }
 .prefs-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 26px 24px; background: var(--sheet); }
-.prefs .tab-panel { display: grid; gap: 18px; align-content: start; }
+.prefs .tab-panel { display: grid; gap: 22px; align-content: start; }
 .prefs .form-section h3 { font-size: 13px; margin-left: 2px; }
 
 /* 外观预览图按设置面板宽度一起缩放 */
@@ -1228,6 +1148,13 @@ dialog.prefs {
 .row-text small.fresh-tip { margin-top: 2px; line-height: 1.45; opacity: 0.85; }
 
 /* 订阅用量：设置 → 程序与模型最上面的那一组 */
+.usage-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-inline-end: var(--group-box-inline-padding);
+}
+#usage-mode { flex: none; }
+#usage-mode button { min-inline-size: 60px; min-block-size: 24px; padding-inline: 8px; font-size: 12px; }
+#usage-mode button[aria-pressed="false"]:hover { background: var(--fill-hover); }
 .usage-row { align-items: flex-start; }
 .usage-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .usage-plan {
@@ -1320,16 +1247,16 @@ dialog.prefs {
 .model-pair { display: inline-flex; align-items: center; gap: 6px; }
 .model-pair select { max-width: 200px; }
 .pair-sep { font-size: 11px; color: var(--muted); padding-left: 6px; border-left: 0.5px solid var(--line); }
-/* 群设置里的下拉框：和「轮数」输入框一样带框，宽度刚好包住选中的字（app.js 的 fitSelects） */
+/* 分组卡片里的原生下拉框基础样式。 */
 .group-box select {
   height: 24px; padding: 0 22px 0 9px; border: 0.5px solid var(--faint); border-radius: 6px; background-color: var(--field);
   background-position: right 7px center; max-width: 220px;
 }
 .group-box select:hover { border-color: var(--muted); }
 /* 文件路径：点一下在访达中显示；图片悬停时弹出缩略图 */
-.file-ref { cursor: pointer; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
-.file-ref:hover { color: var(--accent); text-decoration-color: var(--accent); }
-.file-ref.missing, .file-ref.missing:hover, .file-ref.maybe:not([data-checked]), .file-ref.maybe:not([data-checked]):hover { cursor: text; color: inherit; text-decoration: none; }
+.file-ref { cursor: pointer; color: var(--ui-link); text-decoration: underline dotted currentColor; text-underline-offset: 3px; }
+.file-ref:hover { text-decoration-style: solid; }
+.file-ref.missing, .file-ref.maybe:not([data-checked]) { cursor: text; color: inherit; text-decoration: none; }
 .file-preview {
   position: fixed; z-index: 45; padding: 6px; border-radius: 12px; pointer-events: none; display: grid; gap: 5px; max-width: 340px;
   background: var(--menu-bg); box-shadow: var(--glass-edge), var(--shadow);
@@ -1403,6 +1330,7 @@ dialog.prefs {
 :root.theme-swap.theme-swap { --glass: var(--bg); --glass-strong: var(--bg); --menu-bg: var(--sheet); --sheet-glass: var(--sheet); }
 
 .confirm-text { margin: 0; font-size: 13px; line-height: 1.65; white-space: pre-line; max-width: 380px; }
+.confirm-cooldown { margin: 0; min-height: 1.4em; font-size: 12px; line-height: 1.4; color: var(--muted); text-align: end; font-variant-numeric: tabular-nums; }
 
 /* 换新会话：选谁来交代。单选框后面跟一个小头像 */
 #dlg-fresh .sheet-body { gap: 12px; }
@@ -1726,37 +1654,15 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   #room-head .model-chip { height: 44px; }
   #room-head .model-chip .avatar { width: 22px; height: 22px; }
   #btn-back { width: 44px; height: 44px; margin-left: -6px; }
-  .room-title { font-size: 15px; }
 
   /* 消息和输入区：字大一点，按钮手指好点；底部横条留白 */
   #scroller { padding-left: 12px; padding-right: 12px; }
   #composer { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
   /* 模型按钮和私聊按钮长得像：手机上把「模型」两个字留着，分得清 */
   #room-head .model-more .chip-model { display: inline; }
-  /* 输入框上面的工具只占一行：@ 按钮带头像和短名字，放不下就横着滑；「接着上一位」和「停止」固定在右边 */
-  /* 手机上一整行 @ 按钮、接着谁、停止收掉：@ 放到输入行，停止并入发送键 */
-  .composer-tools { display: none !important; }
+  /* 手机用底部的 @ 面板，发送键兼作停止键。 */
+  .composer-target, #group-tools, #stop-controls { display: none !important; }
   #btn-at { display: grid; width: 44px; height: 44px; }
-  .composer-tools { margin-left: 0; flex-wrap: nowrap; gap: 6px; min-width: 0; overflow: visible; }
-  .composer-tools .mention-chip {
-    height: 44px; min-height: 44px; min-width: 44px; padding: 0 10px 0 6px; font-size: 13px;
-    border-radius: 22px; gap: 6px; flex: none;
-  }
-  .composer-tools .chip-name, .composer-tools .target-label { white-space: nowrap; }
-  .composer-tools.compact .chip-name { display: inline; } /* 手机上不缩成只剩头像，看不清是谁 */
-  .composer-tools.compact .mention-chip { padding: 0 10px 0 6px; }
-  .composer-tools .mention-chip .avatar { width: 22px; height: 22px; border-radius: 7px; }
-  #group-tools { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
-  #group-tools > * { flex: none; } /* 放不下时横着滚，不要把按钮挤得只剩一半 */
-  #group-tools::-webkit-scrollbar { display: none; }
-  /* 不 @ 时怎么接：收成一个短下拉，不占两行，也不会被右边的「停止」挤没 */
-  .target { flex: none; height: 44px; margin-left: 0; padding: 0 8px; border-radius: 22px; font-size: 13px; max-width: 184px; }
-  .target-label { display: none; }
-  .target select { min-width: 0; max-width: 184px; font-size: 13px; }
-  #stop-controls { flex: none; margin-left: auto; justify-content: flex-end; min-width: 0; }
-  .stop-controls { gap: 0; }
-  .stop-controls .chip { height: 44px; padding: 0 12px; max-width: 132px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .composer-tools .spacer { display: none; } /* 只去掉输入区那一排的占位块；弹窗底部靠它把「取消」「保存」推到右边 */
   /* 输入框和两边的按钮一样高、半径一致（都在底边对齐，多行输入时按钮跟着往下） */
   .composer-row { gap: 6px; }
   .at-panel { left: 10px; right: 10px; bottom: calc(100% + 6px); }
@@ -1797,13 +1703,8 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .sheet-body { padding: 4px 14px 14px; }
   .sheet-foot { padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); }
 
-  /* 群设置的删除 / 清空单独占一行、和「取消 / 保存」隔开，手机上不容易误点 */
   .dlg-actions { flex-wrap: wrap; row-gap: 12px; }
-  .danger-actions { flex: 1 1 100%; gap: 18px; padding-bottom: 10px; border-bottom: 0.5px solid var(--line); }
-  .danger-actions:not(:has(button:not([hidden]))) { display: none; }
-  .danger-actions .danger-text { min-height: 40px; padding: 0 4px; font-size: 14px; }
   .dlg-actions .spacer { display: none; }
-  .dlg-actions #btn-cancel { margin-left: auto; }
 
   /* 设置窗口：手机上靠顶部显示，左上角的红点换成「完成」 */
   dialog.prefs { --prefs-height: calc(100dvh - 24px); width: calc(100vw - 12px); margin: 12px auto auto; }
@@ -1813,6 +1714,7 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .prefs-body { padding: 14px 14px calc(18px + env(safe-area-inset-bottom)); }
   .prefs-tabs button { min-width: 64px; padding: 5px 4px 4px; font-size: 10px; }
   .prefs-tabs button svg { width: 22px; height: 22px; }
+  #usage-mode button { min-block-size: 44px; }
   .form-row { flex-wrap: wrap; gap: 8px; }
   .form-row > span:first-child { min-width: 0; }
   .form-row > .row, .form-row > input:not([type="checkbox"]) { flex: 1 1 100%; max-width: 100%; }
@@ -1872,16 +1774,6 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .side-foot .update-badge { width: 32px; height: 32px; }
   #btn-new { width: 44px; height: 44px; }
   #btn-new svg { width: 20px; height: 20px; }
-}
-
-/* 窄屏同时又在干活：一行放不下「@ 名字 + 接着谁（带名字）+ 停止」，先把「不 @ 时」收起来，
-   把位置留给 @ 名字和停止；停下以后它会自动回来。
-   393 宽只有一个「停止」时还放得下，两位同时干活（「全部停止」更长）才收。 */
-@media (max-width: 430px) {
-  .composer-tools.has-stop-all .target { display: none; }
-}
-@media (max-width: 360px) {
-  .composer-tools.has-stop .target { display: none; }
 }
 
 /* ---------- 联合群（第一期） ---------- */
@@ -2007,7 +1899,6 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
 .msg.user.peer-user { justify-content: flex-start; }
 .msg.user.peer-user > .avatar { display: grid; } /* 用回头像的居中格，字头不会贴在左边 */
 .msg.user.peer-user .msg-body { align-items: flex-start; }
-.msg.user.peer-user .bubble { background: var(--bubble-agent); color: var(--bubble-agent-text); }
 .msg.user.peer-user .mention { color: var(--accent); background: var(--accent-soft); }
 #chat.can-mention .msg.user.peer-user .mention:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 .msg.user.peer-user .msg-actions { justify-content: flex-start; }
@@ -2043,7 +1934,7 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
 #auto-switch-fields .form-row > select { min-width: 0; max-width: 100%; }
 /* 每位 AI 一行：左边头像和名字，右边两个下拉框（「能换的模型」是按钮，长得和下拉框一样，点开是打勾的菜单） */
 .auto-tier-list > * { border-top: 0; }
-.auto-tier-list > :not([hidden]) ~ :not([hidden]) { border-top: 0.5px solid var(--line); }
+.auto-tier-list > :not([hidden]) ~ :not([hidden]) { border-top: 0.5px solid var(--ui-hairline); }
 .tier-row[hidden] { display: none; }
 #auto-switch-fields .tier-row > span.with-icon:first-child { display: inline-flex; flex: 0 1 auto; min-width: 0; gap: 8px; }
 .tier-row .with-icon > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2187,13 +2078,13 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
 .live-head .live-fresh-mini { margin-left: 0; }
 .live-head .live-stop { margin-left: auto; }
 .live-head .live-fresh-mini + .live-stop { margin-left: 8px; }
-/* 输入框上面那一排：@ 按钮放不下就在自己那一段里横着滑（右边淡出），「不 @ 时」和「停止 xx」不被挤扁 */
-#group-tools { display: inline-flex; gap: 6px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* 输入框底部的快捷 @ 有自己的滚动区。 */
+#group-tools { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 #group-tools.overflowing { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
 #group-tools::-webkit-scrollbar { display: none; }
 #group-tools > * { flex: none; }
-.composer-tools .target, #stop-controls { flex: none; }
-.stop-controls .chip { white-space: nowrap; flex: none; }
+.stop-controls > .chip { max-width: 100%; white-space: nowrap; }
+.stop-controls .stop-label { overflow: hidden; text-overflow: ellipsis; }
 /* 弹窗中间滚动的那块：只能上下滚，不出横向滚动条（有的安卓浏览器会把竖滚动条的宽度也算进去） */
 .sheet-body { overflow-x: hidden; }
 
@@ -2214,27 +2105,10 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .live-head .live-toggle, .live-head .live-fresh-mini, .live-head .live-stop { min-height: 0; height: 34px; line-height: 34px; padding: 0 14px; font-size: 13px; }
   .sheet-body { scrollbar-width: none; }
   .sheet-body::-webkit-scrollbar { display: none; }
-  /* 删除 / 清空：两颗一样宽的玻璃按钮、红字，不再是两行裸文字 */
-  .danger-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .danger-actions .danger-text {
-    position: relative; isolation: isolate; height: 40px; min-height: 40px; border-radius: 999px; text-align: center;
-    background: var(--lg-sheen), var(--lg-fill); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur);
-    box-shadow: var(--lg-rim), 0 1px 2px rgba(0, 0, 0, 0.12);
-  }
-  .danger-actions .danger-text[hidden] { display: none; }
-  .danger-actions:has(.danger-text[hidden]) { grid-template-columns: 1fr; }
 }
 
-/* 弹窗底部：「取消」「保存」「清空聊天记录」字永远一行；点了删除之后那句长的确认话单独占一整行，不把别的按钮挤成竖排 */
 .dlg-actions { flex-wrap: wrap; row-gap: 10px; }
-.dlg-actions > button, .danger-actions .danger-text { white-space: nowrap; flex: none; }
-.danger-actions:has(> [data-armed]) { display: contents; }
-.danger-actions .danger-text[data-armed] { white-space: normal; text-align: left; flex: 1 1 100%; }
-@media (max-width: 600px) {
-  /* 手机：确认删除那句话占一整行（圆角块、字可以折行），「清空聊天记录」在它下面 */
-  .danger-actions:has(> [data-armed]) { display: grid; grid-template-columns: 1fr; }
-  .danger-actions .danger-text[data-armed] { height: auto; padding: 9px 16px; border-radius: 14px; text-align: center; line-height: 1.4; }
-}
+.dlg-actions > button { white-space: nowrap; flex: none; }
 
 /* 改不了的（比如联合群加入方的群名、成员）：看得出是灰的，鼠标也提示点不了 */
 #dlg-room .members .member:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }

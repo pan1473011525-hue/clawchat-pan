@@ -1,0 +1,692 @@
+/* 同一套控件尺寸与状态，颜色和玻璃材质跟随当前主题。 */
+:root {
+  --ui-control: 32px;
+  --ui-tool: 28px;
+  --ui-composer-key: 34px;
+  --ui-composer-text: 46px;
+  --ui-composer-max: 240px;
+  --ui-radius: clamp(6px, calc(var(--prism-corner, 12px) - 3px), 12px);
+  --ui-composer-radius: calc(var(--prism-corner, 12px) + 3px);
+  --ui-border: color-mix(in srgb, var(--line) 82%, var(--muted) 8%);
+  --ui-hairline: color-mix(in srgb, var(--text) 11%, transparent);
+  --ui-group: color-mix(in srgb, var(--glass) 42%, transparent);
+  --ui-link: color-mix(in srgb, var(--accent) 64%, var(--text));
+  --ui-code: color-mix(in srgb, var(--text) 7%, transparent);
+  --ui-plate: color-mix(in srgb, var(--glass) 86%, var(--field));
+  --ui-hover: color-mix(in srgb, var(--glass) 64%, var(--fill-hover));
+  --ui-pressed: color-mix(in srgb, var(--glass) 42%, var(--fill-hover));
+  --ui-focus: var(--accent);
+  --ui-primary: color-mix(in srgb, var(--accent) 78%, #0a1228);
+  --ui-primary-hover: color-mix(in srgb, var(--ui-primary) 84%, #080a13);
+  --ui-primary-ink: #fff;
+  --ui-send: var(--ui-primary);
+  --ui-danger: color-mix(in srgb, var(--danger) 13%, var(--glass));
+  --ui-select-indicator: url("/ui-icons/select-indicator.svg");
+  --ui-hover-light-color: color-mix(in srgb, var(--accent) 17%, transparent);
+  --ui-rim-light-color: color-mix(in srgb, var(--accent) 84%, var(--text));
+  --ui-rim-light-opacity: 66%;
+  --ui-composer-focus-opacity: 44%;
+  --ui-light-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-prism] {
+  --ui-primary: var(--accent);
+  --ui-primary-hover: var(--accent-hover);
+  --ui-primary-ink: var(--on-accent);
+  --ui-send: linear-gradient(145deg, var(--prism-send-start), var(--accent) 60%, var(--prism-send-end));
+  --ui-hover-light-color: color-mix(in srgb, var(--accent) calc(8% + var(--prism-ambient) / 4), transparent);
+  --ui-rim-light-color: color-mix(in srgb, var(--accent) 70%, var(--prism-glint-b));
+  --ui-rim-light-opacity: calc(50% + var(--prism-ambient));
+  --ui-composer-focus-opacity: calc(34% + var(--prism-ambient));
+}
+
+.ui-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 主要操作、次要操作、图标操作与危险操作。 */
+:root :is(.primary, .secondary, .danger-text, .live-head .live-toggle, .live-head .live-fresh-mini, .live-head .live-stop) {
+  min-height: var(--ui-control);
+  border: 0.5px solid transparent;
+  border-radius: var(--ui-radius);
+  padding-inline: 12px;
+  font-weight: 600;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+:root :is(.primary, .secondary, .danger-text) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  line-height: 1.3;
+}
+:root .primary { background: var(--ui-primary); color: var(--ui-primary-ink); }
+:root .primary:hover:not(:disabled) { background: var(--ui-primary-hover); }
+:root :is(.secondary, .live-head .live-toggle, .live-head .live-fresh-mini) {
+  background: var(--fill);
+  color: var(--text);
+}
+:root :is(.secondary, .live-head .live-toggle, .live-head .live-fresh-mini):hover:not(:disabled) { background: var(--ui-hover); }
+:root :is(.danger-text, .live-head .live-stop, .chip.danger) {
+  background: var(--ui-danger);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 23%, var(--ui-border));
+}
+:root :is(.danger-text, .live-head .live-stop, .chip.danger):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 20%, var(--glass));
+}
+:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .round-btn, .send-btn, .tier-pick):disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .round-btn):active:not(:disabled) { transform: translateY(1px); }
+
+/* 群设置底栏两组操作分别靠左、靠右，按钮标签在窄屏可换行。 */
+.room-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.room-actions > div { display: flex; gap: 6px; min-width: 0; }
+.room-save-actions { justify-content: flex-end; }
+#dlg-room .room-actions button {
+  min-width: 0;
+  height: auto;
+  min-height: var(--settings-control-height);
+  padding: 5px clamp(7px, 1.6vw, 12px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+#dlg-confirm[data-destructive] .dlg-actions { justify-content: flex-end; }
+#dlg-confirm[data-destructive] .dlg-actions > button {
+  max-width: 100%;
+  height: auto;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#dlg-confirm[data-destructive] .danger-text:disabled {
+  background: var(--fill);
+  color: var(--muted);
+  border-color: var(--line);
+  opacity: 1;
+  cursor: not-allowed;
+}
+:root :is(.secondary, .icon-btn, .find-btn, .round-btn):active:not(:disabled) { background: var(--ui-pressed); }
+
+:root :is(.icon-btn, .find-btn, .act-btn, .reply-cancel, .to-bottom, .prefs-close, .disclosure) {
+  border-radius: var(--ui-radius);
+  box-shadow: none;
+  color: var(--muted);
+}
+:root :is(.icon-btn, .find-btn, .act-btn, .reply-cancel, .prefs-close) {
+  background: transparent;
+  border: 0.5px solid transparent;
+  cursor: pointer;
+}
+:root :is(.icon-btn, .prefs-close) { width: var(--ui-tool); height: var(--ui-tool); }
+:root :is(.icon-btn, .find-btn, .act-btn, .reply-cancel, .prefs-close, .disclosure):hover:not(:disabled) {
+  background: var(--ui-hover);
+  color: var(--text);
+}
+:root :is(.act-btn.on, #btn-find.on, .icon-btn[aria-pressed="true"]) { background: var(--accent-soft); color: var(--accent); }
+.conv-item > .disclosure { width: 24px; height: 28px; margin-inline-end: -3px; cursor: pointer; }
+.conv-item > .disclosure:hover { background: var(--fill); }
+:root .prefs-close { top: 10px; left: 14px; }
+:root .row-icon.folder { width: 32px; height: 32px; padding: 6px; border-radius: var(--ui-radius); background: var(--accent-soft); color: var(--accent); }
+
+:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .act-btn, .reply-cancel, .round-btn, .send-btn, .prefs-close, .target, .tier-pick, .model-chip, .dm-more, .chip, .switch, .disclosure, .room-avatar-option):focus-visible {
+  outline: 1.5px solid var(--ui-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* 下拉仍由系统接管操作，入口、边框和箭头统一。 */
+:root :is(.field, .form-row, .group-box, .inline-num, .model-chip) select,
+:root .tier-pick {
+  min-width: 0;
+  min-height: var(--ui-control);
+  border: 0.5px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  padding: 0 28px 0 10px;
+  background: var(--ui-plate) var(--ui-select-indicator) no-repeat right 8px center / 14px 14px;
+  box-shadow: none;
+  color: var(--text);
+}
+:root :is(.field, .form-row, .group-box, .inline-num, .model-chip) select:hover:not(:disabled),
+:root .tier-pick:hover:not(:disabled) { border-color: var(--muted); }
+:root .tier-pick { min-height: var(--ui-tool); }
+:root .tier-pick.open { border-color: var(--ui-focus); box-shadow: 0 0 0 2px var(--accent-soft); }
+:root .target { min-height: var(--ui-tool); max-width: 100%; color: var(--text); }
+:root .target select {
+  height: var(--ui-tool);
+  padding: 0 19px 0 2px;
+  background: transparent var(--ui-select-indicator) no-repeat right 2px center / 14px 14px;
+}
+
+:root :is(.model-chip, .dm-more, .target, .chip:not(.danger), .spot-chip) {
+  background: var(--ui-group);
+  border: 0.5px solid transparent;
+  border-radius: var(--ui-radius);
+  box-shadow: none;
+}
+:root #room-head :is(.model-chip, .model-more, .dm-more, .icon-btn) {
+  background: transparent;
+  border-radius: var(--ui-radius);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root #room-head :is(.model-chip, .model-more, .dm-more, .icon-btn)::before,
+:root .live-head :is(.live-toggle, .live-fresh-mini, .live-stop)::before { content: none; }
+.dm-more .dm-icon { display: none; }
+:root :is(.model-chip.open, .spot-chip.on),
+:root #room-head :is(.model-chip.open, .icon-btn.on) { background: var(--accent-soft); }
+:root :is(.model-chip, .dm-more, .chip:not(.danger), .spot-chip):hover:not(:disabled),
+:root #room-head :is(.model-chip, .dm-more, .icon-btn):hover:not(:disabled) { background: var(--ui-hover); }
+:root .spot-chip.pick:focus-within { outline: 1.5px solid var(--ui-focus); outline-offset: 1px; }
+:root .menu { border-radius: calc(var(--ui-radius) + 3px); }
+/* 模型名先占足宽度，窄窗口里按内容换行。 */
+:is(#ctx-menu[data-for="model"], #model-menu) {
+  max-width: min(34rem, calc(100vw - 16px));
+  min-width: min(250px, calc(100vw - 16px));
+  overflow-x: hidden;
+}
+:is(#ctx-menu[data-for="model"], #model-menu) .menu-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#model-menu .menu-text { flex-wrap: wrap; row-gap: 2px; }
+#model-menu .menu-text small { white-space: normal; overflow-wrap: anywhere; }
+:root .menu-item { min-height: var(--ui-tool); border: 0.5px solid transparent; border-radius: var(--ui-radius); align-items: center; }
+:root .menu-item:not(.danger):is(:hover, :focus-visible) {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--ui-border);
+}
+:root .menu-item:not(.danger):is(:hover, :focus-visible) small { color: var(--muted); }
+:root .menu-item:not(.danger):is(:hover, :focus-visible) .menu-check { color: var(--accent); }
+:root .menu-item:not(.danger):is(:hover, :focus-visible) .menu-fast svg { color: var(--fast); }
+:root :is(.prefs-tabs, .room-tabs) button { border-radius: var(--ui-radius); }
+#dlg-settings .prefs-toolbar { grid-template-columns: minmax(0, 1fr); }
+#dlg-settings .prefs-tabs {
+  display: grid;
+  width: min(100%, 318px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+#dlg-settings .prefs-tabs button {
+  min-width: 0;
+  grid-template-rows: auto minmax(22px, 1fr);
+  align-items: center;
+  padding-inline: 4px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+}
+#dlg-settings .prefs-tabs button span { text-wrap: balance; }
+
+/* 表单、搜索框与编辑框使用同一种输入状态。 */
+:root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea),
+:root :is(.spot-box, .edit-box, .search input, .find) {
+  min-height: var(--ui-control);
+  background: var(--ui-plate);
+  border: 0.5px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  box-shadow: none;
+}
+:root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea) { padding-inline: 10px; }
+:root :is(.search input, .spot-box input, .find-bar input)::placeholder,
+:root dialog :is(input, textarea)::placeholder { color: var(--muted); }
+:root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea):focus,
+:root :is(.field, .form-row, .group-box, .inline-num, .target) select:focus-visible,
+:root :is(.spot-box, .find, .edit-box):focus-within,
+:root .search input:focus-visible {
+  border-color: var(--ui-focus);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+:root .search input { padding-left: 32px; }
+:root .search > .ui-icon { left: 10px; }
+:root :is(.edit-input, .edit-mirror) { font-size: var(--chat-font-size); line-height: 1.45; }
+:root .edit-actions :is(.primary, .secondary) { border-radius: var(--ui-radius); }
+
+/* 应用与群设置共用名称列和控件列。原生下拉只负责选择，不随当前值调整外宽。 */
+:is(#dlg-settings, #dlg-room) {
+  --settings-control-height: 34px;
+  --settings-control-width: 10.5rem;
+  --settings-model-width: 19rem;
+}
+:is(#dlg-settings, #dlg-room) :is(.form-section, .group-box) {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+:is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range, > .model-pair, > .tier-controls),
+#dlg-settings .agent-name-row {
+  display: grid;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: calc(var(--settings-control-height) + 12px);
+  line-height: 1.4;
+}
+:is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-control-width));
+}
+#dlg-room .form-row:has(> .model-pair, > .tier-controls) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-model-width));
+}
+:is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range, > .model-pair, > .tier-controls) > :is(span, label):first-child,
+#dlg-settings .agent-name-row > label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:is(#dlg-settings, #dlg-room) .form-row > select,
+#dlg-room :is(.model-pair, .tier-controls) > :is(select, .tier-pick) {
+  width: 100%;
+  max-width: none;
+  height: var(--settings-control-height);
+  padding-inline: 10px 30px;
+  border-width: 1px;
+  background-position: right 9px center;
+  text-align: start;
+  text-overflow: ellipsis;
+  font: inherit;
+}
+:is(#dlg-settings, #dlg-room) .form-row :is(select, .tier-pick):disabled { opacity: 0.55; }
+#dlg-room .form-row > :is(.model-pair, .tier-controls) {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+#dlg-room .form-row > .model-pair { grid-template-columns: minmax(0, 1fr) auto minmax(0, 40%); }
+#dlg-room .model-pair .pair-sep { padding: 0; border: 0; line-height: 1.3; }
+#dlg-room .form-row > .tier-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#dlg-room .tier-controls > :only-child { grid-column: 2; }
+#dlg-room .tier-none { white-space: normal; text-align: end; }
+
+/* 基本信息的路径输入与按钮对齐，一个目录占一行。 */
+#basic-fields {
+  --workspace-label-width: clamp(6rem, 23%, 7rem);
+  --workspace-action-width: 5rem;
+}
+#dlg-room #basic-fields .form-row:not(.workspace-member) {
+  display: grid;
+  grid-template-columns: var(--workspace-label-width) minmax(0, 1fr);
+  gap: 6px 12px;
+  min-height: calc(var(--settings-control-height) + 12px);
+}
+#basic-fields .form-row > :is(label, span):first-child { min-width: 0; overflow-wrap: anywhere; }
+#dlg-room #basic-fields .form-row > input,
+#dlg-room #basic-fields .workspace-path > input {
+  min-width: 0;
+  max-width: none;
+  height: var(--settings-control-height);
+}
+#dlg-room #basic-fields #set-folder { justify-self: end; width: min(100%, var(--settings-control-width)); }
+#dlg-room #basic-fields .workspace-row { align-items: start; }
+.workspace-row > label { display: flex; align-items: center; min-height: var(--settings-control-height); }
+.workspace-dirs, #workspace-path-list { display: grid; min-width: 0; gap: 6px; }
+#workspace-path-list:empty { display: none; }
+.workspace-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--workspace-action-width);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#dlg-room .workspace-action {
+  width: 100%;
+  height: var(--settings-control-height);
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+
+/* 字号滑块和右侧数值共用设置的控件列。 */
+.settings-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-range output {
+  min-width: 2.8rem;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+#dlg-settings .settings-range input {
+  --range-track: linear-gradient(to right, var(--ui-focus) var(--range-progress, 30%), var(--ui-border) 0);
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: var(--settings-control-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+#dlg-settings .settings-range input:focus-visible { outline: 1.5px solid var(--ui-focus); outline-offset: 2px; }
+.settings-range input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--range-track); }
+.settings-range input::-moz-range-track { height: 4px; border-radius: 2px; background: var(--range-track); }
+.settings-range input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ui-focus);
+}
+.settings-range input::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ui-focus); }
+@media (forced-colors: active) {
+  #dlg-settings .settings-range input { appearance: auto; }
+}
+
+/* 聊天称呼：每位成员共用一个输入宽度和保存按钮尺寸。 */
+#dlg-settings .agent-name-row { grid-template-columns: minmax(0, 1fr) minmax(0, 17rem); }
+#dlg-settings .agent-name-row > .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  min-width: 0;
+  align-items: center;
+}
+#dlg-settings .agent-name-row input { min-width: 0; }
+#dlg-settings .agent-name-row :is(input, .secondary) { height: var(--settings-control-height); }
+#dlg-settings .agent-name-row .secondary { min-width: 4.25rem; white-space: nowrap; }
+
+/* 群头像的预览、上传和预设选择。 */
+#dlg-room .room-avatar-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+#room-avatar-preview { width: 40px; height: 40px; }
+#dlg-room .room-avatar-row > .secondary { height: var(--settings-control-height); white-space: nowrap; }
+.room-avatar-options {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  padding-block: 10px;
+}
+.room-avatar-option {
+  display: grid;
+  grid-template-rows: 22px 22px;
+  align-content: center;
+  place-items: center;
+  min-width: 0;
+  min-height: 56px;
+  padding: 4px 2px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.room-avatar-option:hover { background: var(--ui-hover); }
+.room-avatar-option[aria-pressed="true"] { border-color: var(--ui-focus); background: var(--accent-soft); }
+.room-avatar-option > span { font-size: 18px; line-height: 1; }
+.room-avatar-option > small { color: var(--muted); font-size: 11px; line-height: 1.15; text-align: center; text-wrap: balance; }
+.room-avatar-option[aria-pressed="true"] > small { color: var(--text); font-weight: 600; }
+
+/* 开关由拇指位置和颜色同时表达状态。 */
+:root .switch {
+  width: 38px;
+  height: 22px;
+  border: 0.5px solid var(--ui-border);
+  border-radius: 11px;
+  background: var(--fill-hover);
+  cursor: pointer;
+}
+:root .switch::after {
+  inset: 2.5px auto auto 2.5px;
+  width: 16px;
+  height: 16px;
+  background: var(--control);
+  box-shadow: inset 0 0 0 0.5px var(--ui-border), 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: transform 150ms ease-out, background 150ms ease-out;
+}
+:root .switch:checked { background: var(--ui-primary); border-color: transparent; }
+:root .switch:checked::after { transform: translateX(16px); background: var(--ui-primary-ink); box-shadow: none; }
+:root .switch:disabled { opacity: 0.5; cursor: default; }
+:root .form-row:has(.switch) { min-height: 44px; }
+:root .member:has(input:checked) .check-mark {
+  color: var(--ui-primary-ink);
+  background: var(--ui-primary);
+  display: grid;
+  place-items: center;
+}
+:root .member:has(input:checked) .check-mark::after {
+  content: '';
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  -webkit-mask: url('/ui-icons/check-mark.svg') center / contain no-repeat;
+  mask: url('/ui-icons/check-mark.svg') center / contain no-repeat;
+}
+
+/* 附件、输入区与发送键共用一张玻璃底板。 */
+:root :is(.composer-target .target, .composer-actions #group-tools .mention-chip) {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root :is(.composer-target .target, .composer-actions #group-tools .mention-chip):hover { background: var(--ui-group); }
+:root .composer-target {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: min(42%, 19rem);
+  min-width: 0;
+  margin-inline-end: 12px;
+}
+:root .composer-target .target { flex: 0 1 auto; min-width: 0; }
+:root .composer-target .target-label { flex: none; white-space: nowrap; }
+:root .composer-target select { field-sizing: content; }
+:root .composer-target .reply-target-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:root .composer-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  padding: 0 5px 5px;
+  border-radius: var(--ui-composer-radius);
+  border: 0.5px solid var(--ui-border);
+  background: color-mix(in srgb, var(--sheet) 74%, var(--glass));
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  position: relative;
+}
+:root .composer-row:focus-within { border-color: var(--ui-focus); box-shadow: 0 0 0 2px var(--accent-soft); }
+:root .composer-row > .input-wrap {
+  --input-fs: var(--chat-font-size);
+  --input-lh: calc(var(--input-fs) * 1.4);
+  --input-py: 11px;
+  --input-px: 12px;
+  flex: 0 0 auto;
+  min-height: var(--ui-composer-text);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root #input { min-height: var(--ui-composer-text); max-height: var(--ui-composer-max); border-radius: 0; }
+:root .composer-actions {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px 0;
+}
+:root .composer-actions > :is(.round-btn, .send-btn) { flex: none; }
+:root .composer-actions #group-tools { margin-inline: 2px 6px; padding-block: 2px; }
+:root .composer-row :is(.round-btn, .send-btn) {
+  width: var(--ui-composer-key);
+  height: var(--ui-composer-key);
+  border-radius: var(--ui-radius);
+  border: 0.5px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  cursor: pointer;
+}
+:root .composer-row :is(.round-btn, .send-btn)::before { content: none; }
+:root .composer-row .round-btn:hover:not(:disabled) { background: var(--ui-hover); color: var(--text); }
+:root .composer-row .send-btn:not(:disabled, .stopping) { background: var(--ui-send); color: var(--ui-primary-ink); }
+:root .composer-row .send-btn:hover:not(:disabled, .stopping) { background: var(--ui-primary-hover); }
+:root .composer-row .send-btn:disabled { background: var(--fill); color: var(--muted); opacity: 0.58; }
+:root .composer-row .send-btn.stopping { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); background: var(--ui-danger); }
+:root .composer-row .send-btn.stopping .send-stop { width: 20px; height: 20px; filter: none; }
+
+/* 输入区与设置窗口使用窄高光轮廓；侧栏、按钮与菜单项用局部底色。 */
+.composer-row::after {
+  content: '';
+  position: absolute;
+  inset: 0 12% auto;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--prism-rim-a, var(--accent)) 28%, var(--prism-rim-b, var(--accent)) 69%, transparent);
+  transition: opacity 160ms var(--ui-light-ease);
+}
+:root[data-prism] .composer-row::after { opacity: 0.30; }
+:root:not([data-prism][data-prism-glow="off"]) .composer-row:focus-within {
+  border-color: color-mix(in srgb, var(--ui-focus) 57%, var(--ui-border));
+}
+:root:not([data-prism][data-prism-glow="off"]) .composer-row:focus-within::after {
+  opacity: var(--ui-composer-focus-opacity);
+}
+
+@media (any-hover: hover) {
+  :root :is(.field, .form-row) :is(select, textarea, input:not([type]), input[type="text"], input[type="password"], input[type="url"]):hover:not(:disabled, [readonly], :focus) {
+    border-color: color-mix(in srgb, var(--ui-focus) 30%, var(--ui-border));
+  }
+}
+
+@media (any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference) {
+  @keyframes ui-light-in { from { opacity: 0; } }
+
+  :where([data-ui-hover-light]) { position: relative; }
+  [data-ui-hover-light]::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(ellipse var(--ui-hover-light-size, 38px 30px) at var(--ui-light-x, 50%) var(--ui-light-y, 50%),
+      var(--ui-hover-light-color), transparent);
+    opacity: 0;
+    transition: opacity 160ms var(--ui-light-ease);
+  }
+  :is(.conv-item, .menu-item, .find-item, .mention-item, .search)[data-ui-hover-light]::after { --ui-hover-light-size: 110px 52px; }
+  .appearance button[data-ui-hover-light]::after { border-radius: var(--ui-radius); }
+  [data-ui-hover-light="on"]::after { opacity: 1; animation: ui-light-in 120ms var(--ui-light-ease); }
+  button[data-ui-hover-light="on"]:active::after { opacity: 0.64; }
+
+  @supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+    [data-ui-rim-light]::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      padding: 2px;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 1;
+      background: radial-gradient(ellipse 148px 88px at var(--ui-light-x, 50%) var(--ui-light-y, 0px),
+        var(--ui-rim-light-color), color-mix(in srgb, var(--accent) 48%, transparent) 58%, transparent);
+      -webkit-mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+      mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      opacity: 0;
+      transition: opacity 200ms var(--ui-light-ease);
+    }
+    [data-ui-rim-light="on"]::before {
+      opacity: var(--ui-rim-light-opacity);
+      animation: ui-light-in 140ms var(--ui-light-ease);
+    }
+  }
+
+  :where(.icon-btn, .round-btn, .act-btn, .prefs-tabs button) > .ui-icon {
+    transition: scale 160ms var(--ui-light-ease);
+  }
+  :where(.icon-btn, .round-btn, .act-btn, .prefs-tabs button):hover:not(:disabled) > .ui-icon { scale: 1.07; }
+  :where(.icon-btn, .round-btn, .act-btn, .prefs-tabs button):active:not(:disabled) > .ui-icon {
+    scale: 0.96;
+    transition-duration: 80ms;
+  }
+}
+
+@media (any-hover: hover) and (prefers-reduced-motion: reduce) {
+  :root:not([data-prism][data-prism-glow="off"]) .composer-row:hover::after {
+    opacity: var(--ui-composer-focus-opacity);
+  }
+}
+
+@media (max-width: 600px) {
+  :root { --ui-composer-key: 44px; --ui-composer-text: 52px; --ui-composer-max: clamp(80px, calc(var(--vvh, 100dvh) * 0.34), 132px); }
+  :root :is(.primary, .secondary, .danger-text) { min-height: 44px; }
+  :root .prefs-close { left: auto; right: 10px; top: 7px; width: auto; height: 32px; color: var(--accent); }
+  :root .composer-row > .input-wrap { --input-fs: max(16px, var(--chat-font-size)); --input-px: 10px; }
+  :root :is(.edit-input, .edit-mirror) { font-size: max(16px, var(--chat-font-size)); }
+  :root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea) { font-size: 16px; }
+  :root .target select { height: 42px; }
+  :is(#dlg-settings, #dlg-room) {
+    --settings-control-height: 44px;
+    --settings-control-width: clamp(9.75rem, 60%, 10.5rem);
+    --settings-model-width: 16rem;
+  }
+  :is(#dlg-settings, #dlg-room) .form-row > select,
+  #dlg-room :is(.model-pair, .tier-controls) > :is(select, .tier-pick) { font-size: 16px; }
+  :is(#dlg-settings, #dlg-room) .form-row > select {
+    padding-inline-end: 26px;
+    background-position: right 7px center;
+  }
+  .conv-item > .disclosure { width: 44px; height: 44px; margin-inline-start: -7px; margin-inline-end: -7px; }
+  .room-avatar-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+@media (max-width: 480px) {
+  #dlg-settings .agent-name-row,
+  #dlg-room .form-row:has(> .model-pair, > .tier-controls) { grid-template-columns: minmax(0, 1fr); }
+  #dlg-room #basic-fields .form-row:not(.workspace-member) { grid-template-columns: minmax(0, 1fr); }
+  #dlg-room #basic-fields #set-folder { width: 100%; }
+  #basic-fields .workspace-row > label { min-height: 0; }
+  .room-avatar-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (max-width: 380px) {
+  :is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    padding-block: 8px;
+  }
+}
+
+@media (max-width: 360px) {
+  :root #room-head .dm-more { width: 44px; padding: 0; justify-content: center; }
+  #room-head .dm-more :is(.dm-label, svg:not(.dm-icon)) { display: none; }
+  #room-head .dm-more .dm-icon { display: block; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(dialog.prefs, #dlg-room)[open] { animation: none; }
+  :root .switch::after, .disclosure svg { transition: none; }
+  :root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .round-btn, .send-btn):active:not(:disabled) { transform: none; }
+}

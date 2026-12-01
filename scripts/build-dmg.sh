@@ -42,8 +42,33 @@ cp -X "$NODE_DIST/bin/node" "$BIN/node"
 cp -X "$NODE_DIST/LICENSE" "$RESOURCES/Node-LICENSE.txt"
 cp -X "$ROOT/server.js" "$ROOT/package.json" "$BACKEND/"
 for directory in android integrations lib public; do
-  /usr/bin/rsync -r --exclude=.DS_Store "$ROOT/$directory/" "$BACKEND/$directory/"
+  /usr/bin/rsync -r --exclude=.DS_Store --exclude='/fonts/anthropic-*.woff2' "$ROOT/$directory/" "$BACKEND/$directory/"
 done
+if [[ -n "${CLAWCHAT_LOCAL_FONT_DIR:-}" ]]; then
+  for font in anthropic-serif.woff2 anthropic-mono.woff2; do
+    [[ -s "$CLAWCHAT_LOCAL_FONT_DIR/$font" ]] || { echo "本机字体目录缺少 $font" >&2; exit 1; }
+    cp -X "$CLAWCHAT_LOCAL_FONT_DIR/$font" "$BACKEND/public/fonts/"
+  done
+  cat >> "$BACKEND/public/fonts.css" <<'FONTS'
+
+@font-face {
+  font-family: 'Anthropic Serif';
+  src: url('/fonts/anthropic-serif.woff2') format('woff2');
+  font-weight: 300 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Anthropic Mono';
+  src: url('/fonts/anthropic-mono.woff2') format('woff2');
+  font-weight: 300 800;
+  font-display: swap;
+}
+FONTS
+fi
+if [[ -n "${CLAWCHAT_LOCAL_ICON_DIR:-}" ]]; then
+  mkdir -p "$BACKEND/public/icons"
+  /usr/bin/rsync -r --include='*.png' --exclude='*' "$CLAWCHAT_LOCAL_ICON_DIR/" "$BACKEND/public/icons/"
+fi
 cp -X "$ROOT/scripts/build-apk.sh" "$ROOT/scripts/connect-harness-desktop.mjs" "$BACKEND/scripts/"
 cp -X "$WORK/ClawChat.iconset/icon_256x256.png" "$BACKEND/public/app-icon.png"
 VERSION="$("$BIN/node" -p 'require(process.argv[1]).version' "$BACKEND/package.json")"

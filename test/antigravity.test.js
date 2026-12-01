@@ -179,6 +179,55 @@ test('订阅：实际假进程经 Hub 收发，退出重开后沿用原生会话
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
 
+test('订阅：完全放开的桌面续聊应用 ACP 权限，额外审批返回当前会话', { skip: process.platform !== 'darwin' }, async (t) => {
+  const desktop = path.join(root, '.gemini', 'antigravity', 'conversations');
+  fs.mkdirSync(desktop, { recursive: true });
+  t.mock.method(os, 'homedir', () => root);
+  const existsSync = fs.existsSync;
+  t.mock.method(fs, 'existsSync', (file) => file === '/Applications/Antigravity.app/Contents/Resources/bin/language_server' || existsSync(file));
+  const originalAcp = agyState.acp;
+  agyState.acp = true;
+  const store = new Store();
+  const hub = new Hub(store);
+  t.after(() => { hub.shutdown(); agyState.acp = originalAcp; });
+  const { id } = store.createRoom({ cwd: fs.realpathSync(root), members: ['gemini'], permission: 'project' });
+  const wait = async (until) => {
+    const deadline = Date.now() + 5000;
+    while (!until()) {
+      assert.ok(Date.now() < deadline, '假 ACP 进程响应超时');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  const idle = () => hub.runs.size === 0;
+
+  hub.postUserMessage(id, '建立原生会话');
+  await wait(idle);
+  const session = store.getState(id).sessions.gemini;
+  assert.match(session, /^agy:/);
+  const nativeId = session.slice(4);
+  fs.writeFileSync(path.join(desktop, `${nativeId}.db`), '');
+  store.updateRoom(id, { permission: 'full' });
+  const log = path.join(process.env.CLAWCHAT_HOME, 'fake-acp', 'agy', `${nativeId}.json`);
+
+  for (const approve of [true, false]) {
+    hub.postUserMessage(id, `审批测试 ${approve ? '通过' : '拒绝'}`);
+    await wait(() => hub.pendingPermissions(id).length || idle());
+    const [ask] = hub.pendingPermissions(id);
+    assert.ok(ask, 'AGY 发出的请求应显示给用户');
+    assert.equal(ask.command, 'echo test');
+    assert.equal(ask.path, fs.realpathSync(root));
+    assert.equal(hub.resolvePermission(id, ask.id, approve), true);
+    await wait(idle);
+    assert.equal(store.getState(id).sessions.gemini, session);
+  }
+
+  const record = JSON.parse(fs.readFileSync(log, 'utf8'));
+  assert.deepEqual(record.args.slice(record.args.indexOf('acp'), record.args.indexOf('acp') + 4),
+    ['acp', '--app-data-dir', 'antigravity', '--dangerously-skip-permissions']);
+  assert.ok(!record.args.includes('--sandbox'));
+  assert.deepEqual(record.decisions, [true, false]);
+});
+
 test('订阅：中途插话写进同一个进程，它做完手上这一轮接着做，两轮的回复都发出来；收尾后再插话由 hub 排到下一轮', { skip: process.platform === 'win32' }, async () => {
   const prev = process.env.FAKE_SECS;
   process.env.FAKE_SECS = '0.3';

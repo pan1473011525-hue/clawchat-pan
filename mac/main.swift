@@ -28,8 +28,28 @@ final class DragView: NSView {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
-    var window: NSWindow!
+final class ChatWindow: NSWindow {
+    var beforeMiniaturize: ((@escaping () -> Void) -> Void)?
+    private(set) var preparingToMiniaturize = false
+
+    override func miniaturize(_ sender: Any?) {
+        guard !preparingToMiniaturize else { return }
+        guard isVisible, !isMiniaturized, !styleMask.contains(.fullScreen), let beforeMiniaturize else {
+            super.miniaturize(sender)
+            return
+        }
+        preparingToMiniaturize = true
+        beforeMiniaturize { [weak self] in self?.completeMiniaturize(sender) }
+    }
+
+    private func completeMiniaturize(_ sender: Any?) {
+        preparingToMiniaturize = false
+        super.miniaturize(sender)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
+    var window: ChatWindow!
     var webView: WKWebView!
     let dragView = DragView()
     var server: Process?
@@ -45,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
     private var quitting = false
     private var enrollmentQueued = false
+    private var minimizingWindow = false
     enum ServiceHealth { case offline, ready, occupied }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -58,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView.uiDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
 
-        window = NSWindow(
+        window = ChatWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
@@ -67,6 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 760, height: 520)
         window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.beforeMiniaturize = { [weak self] done in
+            if let self { self.prepareToMiniaturize(done) } else { done() }
+        }
 
         // 底层是系统的侧栏毛玻璃，网页背景透明，侧栏透出毛玻璃，聊天区自己画不透明背景
         let container = NSView()
@@ -91,6 +116,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    // 图层移除后先给 WebKit 一次提交画面的机会，再进入 Dock 动画。
+    private func prepareToMiniaturize(_ completion: @escaping () -> Void) {
+        var finished = false
+        let finish = {
+            guard !finished else { return }
+            finished = true
+            completion()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: finish)
+        webView.callAsyncJavaScript("""
+            const root = document.documentElement;
+            if (!root) return false;
+            const needsPaint = document.querySelector('#chat-gradient > *, #chat-background[data-renderer], .chat-companion canvas');
+            root.setAttribute('data-window-hidden', '');
+            if (!needsPaint || document.hidden) return false;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return true;
+            """, in: nil, in: .page) { _ in finish() }
+    }
+
+    // 最小化、隐藏和完全遮挡时，让网页立即回收动效画布。
+    private func publishCanvasVisibility() {
+        let hidden = window.preparingToMiniaturize || minimizingWindow || NSApp.isHidden || !window.isVisible || window.isMiniaturized || !window.occlusionState.contains(.visible)
+        webView.evaluateJavaScript("document.documentElement?.toggleAttribute('data-window-hidden', \(hidden))")
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) { publishCanvasVisibility() }
+    func windowWillMiniaturize(_ notification: Notification) {
+        minimizingWindow = true
+        publishCanvasVisibility()
+    }
+    func windowDidMiniaturize(_ notification: Notification) { publishCanvasVisibility() }
+    func windowDidDeminiaturize(_ notification: Notification) {
+        minimizingWindow = false
+        publishCanvasVisibility()
+    }
+    func applicationDidHide(_ notification: Notification) { publishCanvasVisibility() }
+    func applicationDidUnhide(_ notification: Notification) { publishCanvasVisibility() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { publishCanvasVisibility() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)

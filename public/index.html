@@ -20,6 +20,8 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/fonts.css">
   <link rel="stylesheet" href="/theme-prism.css">
+  <link rel="stylesheet" href="/components.css">
+  <link rel="stylesheet" href="/chat-effects.css">
 </head>
 <body>
   <div id="boot" aria-hidden="true"><div class="boot-icon" style="background-image: url(/favicon.png)"></div></div>
@@ -28,11 +30,11 @@
       <div class="side-head" data-drag>
         <span class="logo"><span class="logo-mark" aria-hidden="true"></span>ClawChat</span>
         <button id="btn-new" class="icon-btn" title="新建聊天" aria-label="新建聊天">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V13"/><path d="M18.4 3.6a2 2 0 0 1 2.8 2.8L12.5 15 9 16l1-3.5z"/></svg>
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#new-chat"/></svg>
         </button>
       </div>
       <div class="search">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+        <svg class="ui-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#search"/></svg>
         <input id="search" type="text" placeholder="搜索" autocomplete="off" readonly>
         <kbd id="search-key" class="search-key"></kbd>
       </div>
@@ -40,18 +42,20 @@
       <ul id="conv-list" tabindex="-1" aria-label="聊天列表"></ul>
       <div class="side-foot">
         <button id="btn-app-settings" class="side-settings" title="设置（⌘,）">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#settings"/></svg>
           <span class="side-settings-label">设置</span>
           <span id="update-dot" class="update-dot" hidden title="有新版本"></span>
           <span id="engine-warn" class="engine-warn" hidden></span>
         </button>
         <button id="btn-update-badge" class="update-badge" hidden title="有新版本" aria-label="有新版本，点这里更新">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5v11"/><path d="m7 11 5 5 5-5"/><path d="M5.5 19.5h13"/></svg>
+          <svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#download"/></svg>
         </button>
       </div>
     </aside>
 
     <main id="main">
+      <div class="chat-gradient" id="chat-gradient" aria-hidden="true" hidden></div>
+      <canvas class="chat-background" id="chat-background" width="0" height="0" aria-hidden="true" hidden></canvas>
       <section id="welcome" class="welcome" hidden>
         <div class="welcome-drag" data-drag></div>
         <div class="welcome-card">
@@ -78,7 +82,7 @@
       <section id="chat" hidden>
         <header id="room-head" data-drag>
           <button id="btn-back" class="icon-btn" title="返回聊天列表" aria-label="返回聊天列表">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5 8 12l7 7"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#back"/></svg>
           </button>
           <span id="room-icon" class="room-icon" aria-hidden="true"></span>
           <div class="head-main">
@@ -92,10 +96,10 @@
           <div id="model-switch" class="model-switch"></div>
           <div id="dm-entry" class="dm-entry" hidden></div>
           <button id="btn-find" class="icon-btn" title="在这个聊天里搜" aria-label="在这个聊天里搜">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#search"/></svg>
           </button>
           <button id="btn-settings" class="icon-btn" title="群设置" aria-label="群设置">
-            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="12" r="1" fill="currentColor" stroke="none"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#more"/></svg>
           </button>
         </header>
 
@@ -103,12 +107,12 @@
 
         <div id="find" class="find" hidden>
           <div class="find-bar">
-            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="m10.5 10.5 3 3"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#search"/></svg>
             <input id="find-input" type="search" placeholder="在这个聊天里搜" autocomplete="off" spellcheck="false">
             <span id="find-count" class="find-count"></span>
-            <button id="find-prev" class="find-btn" title="更早的一条（回车）" aria-label="更早的一条"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4-4 4 4"/></svg></button>
-            <button id="find-next" class="find-btn" title="更新的一条（Shift+回车）" aria-label="更新的一条"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg></button>
-            <button id="find-close" class="find-btn" title="关闭（Esc）" aria-label="关闭"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+            <button id="find-prev" class="find-btn" title="更早的一条（回车）" aria-label="更早的一条"><svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#chevron-up"/></svg></button>
+            <button id="find-next" class="find-btn" title="更新的一条（Shift+回车）" aria-label="更新的一条"><svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#chevron-down"/></svg></button>
+            <button id="find-close" class="find-btn" title="关闭（Esc）" aria-label="关闭"><svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#close"/></svg></button>
           </div>
           <ul id="find-list" class="find-list" hidden></ul>
         </div>
@@ -121,56 +125,61 @@
         </div>
         <div id="scrollbar" class="scrollbar none" aria-hidden="true"><div class="scrollbar-thumb"></div></div>
         <button id="btn-to-bottom" class="to-bottom" tabindex="-1" title="回到最新消息" aria-label="回到最新消息">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 6.5 5.5 5.5 5.5-5.5"/><path d="m6.5 12.5 5.5 5.5 5.5-5.5"/></svg>
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#latest"/></svg>
           <span class="to-bottom-count" hidden></span>
         </button>
 
         <footer id="composer">
-          <div class="composer-tools">
-            <span id="group-tools">
-              <button class="chip mention-chip" data-mention="Claude" data-who="claude" title="@Claude"><span class="avatar av-claude"></span><span class="chip-name">@Claude</span></button>
-              <button class="chip mention-chip" data-mention="ChatGPT" data-who="gpt" title="@ChatGPT"><span class="avatar av-gpt"></span><span class="chip-name">@ChatGPT</span></button>
-              <button class="chip mention-chip" data-mention="DeepSeek" data-who="deepseek" title="@DeepSeek"><span class="avatar av-deepseek"></span><span class="chip-name">@DeepSeek</span></button>
-              <button class="chip mention-chip" data-mention="GLM" data-who="glm" title="@GLM"><span class="avatar av-glm"></span><span class="chip-name">@GLM</span></button>
-              <button class="chip mention-chip" data-mention="Gemini" data-who="gemini" title="@Gemini"><span class="avatar av-gemini"></span><span class="chip-name">@Gemini</span></button>
-              <button class="chip mention-chip" data-mention="DeepSeek Harness" data-who="dsh" title="@DeepSeek Harness"><span class="avatar av-dsh"></span><span class="chip-name">@DeepSeek Harness</span></button>
-              <button class="chip mention-chip" data-mention="Grok" data-who="grok" title="@Grok"><span class="avatar av-grok"></span><span class="chip-name">@Grok</span></button>
-              <button class="chip mention-chip" data-mention="Cursor" data-who="cursor" title="@Cursor"><span class="avatar av-cursor"></span><span class="chip-name">@Cursor</span></button>
-              <button class="chip mention-chip" data-mention="API" data-who="api" title="@API"><span class="avatar av-api"></span><span class="chip-name">@API</span></button>
-              <button class="chip mention-chip" data-mention="所有人" title="@所有人"><span class="chip-stack" id="mention-all-icons"></span><span class="chip-name">@所有人</span></button>
-            </span>
-            <label class="target" title="不 @ 人或者 @所有人 时，大家怎么接"><span class="target-label">不 @ 时</span>
-              <select id="default-target"></select>
-            </label>
-            <span id="reply-target-note" class="reply-target-note" hidden></span>
-            <span class="spacer"></span>
-            <span id="stop-controls" class="stop-controls" hidden></span>
-          </div>
           <div id="reply-bar" class="reply-bar" hidden>
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#reply"/></svg>
             <div class="reply-text"><b id="reply-who"></b><span id="reply-snippet"></span></div>
             <small id="reply-hint"></small>
             <button id="btn-reply-cancel" class="reply-cancel" title="取消回复（Esc）" aria-label="取消回复">
-              <svg viewBox="0 0 12 12" width="9" height="9"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+              <svg class="ui-icon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#close"/></svg>
             </button>
           </div>
           <div id="attachments" class="attachments" hidden></div>
           <div id="vision-hint" class="vision-hint" hidden></div>
+          <div class="composer-roof">
+            <span id="stop-controls" class="stop-controls" hidden></span>
+            <div id="chat-companions" class="chat-companions" role="group" aria-label="像素伙伴" hidden><div class="companion-board"></div></div>
+          </div>
           <div class="composer-row">
-            <button id="btn-image" class="round-btn" title="添加附件（也可以直接粘贴或拖进来）" aria-label="添加附件">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 12 4.8-4.8a2.1 2.1 0 0 1 3 3l-6.2 6.2a3.5 3.5 0 0 1-5-5l7-7a4.9 4.9 0 0 1 6.9 6.9l-7.2 7.2"/></svg>
-            </button>
-            <input id="file-input" type="file" multiple hidden>
-            <button id="btn-at" class="round-btn at-btn" title="提到谁（@）" aria-label="提到谁">@</button>
             <div class="input-wrap">
               <div id="input-mirror" class="input-mirror" aria-hidden="true" hidden></div>
               <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
               <div id="mention-menu" class="mention-menu" role="listbox" hidden></div>
             </div>
-            <button id="btn-send" class="send-btn" disabled title="发送（Enter）" aria-label="发送">
-              <svg class="send-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
-              <svg class="send-stop" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor"/></svg>
-            </button>
+            <div class="composer-actions">
+              <button type="button" id="btn-image" class="round-btn" title="添加附件（也可以直接粘贴或拖进来）" aria-label="添加附件">
+                <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#attach"/></svg>
+              </button>
+              <input id="file-input" type="file" multiple hidden>
+              <button type="button" id="btn-at" class="round-btn at-btn" title="提到谁（@）" aria-label="提到谁"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#at-sign"/></svg></button>
+              <span id="group-tools">
+                <button class="chip mention-chip" data-mention="Claude" data-who="claude" title="@Claude"><span class="avatar av-claude"></span><span class="chip-name">@Claude</span></button>
+                <button class="chip mention-chip" data-mention="ChatGPT" data-who="gpt" title="@ChatGPT"><span class="avatar av-gpt"></span><span class="chip-name">@ChatGPT</span></button>
+                <button class="chip mention-chip" data-mention="DeepSeek" data-who="deepseek" title="@DeepSeek"><span class="avatar av-deepseek"></span><span class="chip-name">@DeepSeek</span></button>
+                <button class="chip mention-chip" data-mention="GLM" data-who="glm" title="@GLM"><span class="avatar av-glm"></span><span class="chip-name">@GLM</span></button>
+                <button class="chip mention-chip" data-mention="Gemini" data-who="gemini" title="@Gemini"><span class="avatar av-gemini"></span><span class="chip-name">@Gemini</span></button>
+                <button class="chip mention-chip" data-mention="DeepSeek Harness" data-who="dsh" title="@DeepSeek Harness"><span class="avatar av-dsh"></span><span class="chip-name">@DeepSeek Harness</span></button>
+                <button class="chip mention-chip" data-mention="Grok" data-who="grok" title="@Grok"><span class="avatar av-grok"></span><span class="chip-name">@Grok</span></button>
+                <button class="chip mention-chip" data-mention="Cursor" data-who="cursor" title="@Cursor"><span class="avatar av-cursor"></span><span class="chip-name">@Cursor</span></button>
+                <button class="chip mention-chip" data-mention="API" data-who="api" title="@API"><span class="avatar av-api"></span><span class="chip-name">@API</span></button>
+                <button class="chip mention-chip" data-mention="所有人" title="@所有人"><span class="chip-stack" id="mention-all-icons"></span><span class="chip-name">@所有人</span></button>
+              </span>
+              <span id="composer-target" class="composer-target" hidden>
+                <label class="target" title="不 @ 人或者 @所有人 时，大家怎么接"><span class="target-label">不 @ 时</span>
+                  <select id="default-target"></select>
+                </label>
+                <span id="reply-target-note" class="reply-target-note" hidden></span>
+              </span>
+              <span class="spacer"></span>
+              <button type="button" id="btn-send" class="send-btn" disabled title="发送（Enter）" aria-label="发送">
+                <svg class="ui-icon send-arrow" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#send"/></svg>
+                <svg class="ui-icon send-stop" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#stop"/></svg>
+              </button>
+            </div>
           </div>
           <div id="at-panel" class="at-panel" hidden></div>
         </footer>
@@ -185,11 +194,11 @@
       <div class="spot-wrap">
         <div class="spot-head">
           <div class="spot-box">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#search"/></svg>
             <input id="spot-input" type="text" placeholder="搜索消息和聊天" autocomplete="off" spellcheck="false">
             <button type="button" id="spot-clear" class="spot-clear" hidden>清除</button>
           </div>
-          <button type="button" id="spot-close" class="icon-btn" title="关闭（Esc）" aria-label="关闭"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m3.5 3.5 9 9M12.5 3.5l-9 9"/></svg></button>
+          <button type="button" id="spot-close" class="icon-btn" title="关闭（Esc）" aria-label="关闭"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#close"/></svg></button>
         </div>
         <div id="spot-filters" class="spot-filters"></div>
         <div id="spot-body" class="spot-body"></div>
@@ -226,15 +235,23 @@
           <div class="group-box">
             <label class="form-row"><span>名字</span><input name="name" maxlength="40" placeholder="比如：今天争取不加班" autocomplete="off"></label>
             <div class="form-row" id="cwd-row">
-              <span>主工作目录</span>
-              <span class="row"><input name="cwd" placeholder="留空就自动新建一个" autocomplete="off" spellcheck="false"><button type="button" id="btn-pick" class="secondary">选择…</button></span>
+              <label for="workspace-primary">主工作目录</label>
+              <div class="workspace-path">
+                <input id="workspace-primary" name="cwd" placeholder="留空就自动新建一个" autocomplete="off" spellcheck="false">
+                <button type="button" id="btn-pick" class="secondary workspace-action">选择…</button>
+              </div>
             </div>
             <div id="workspace-fields">
               <div class="form-row workspace-row">
-                <label for="workspace-dirs">授权目录</label>
-                <div class="workspace-dirs-control">
-                  <textarea id="workspace-dirs" name="extraDirs" rows="2" placeholder="每行填写一个目录" spellcheck="false"></textarea>
-                  <button type="button" id="btn-pick-extra" class="secondary">添加目录…</button>
+                <label for="workspace-draft">授权目录</label>
+                <div class="workspace-dirs" id="workspace-dirs">
+                  <div id="workspace-path-list"></div>
+                  <div class="workspace-path">
+                    <input id="workspace-draft" type="text" placeholder="输入或选择目录" autocomplete="off" spellcheck="false">
+                    <button type="button" id="btn-pick-extra" class="secondary workspace-action" title="添加目录…" aria-label="添加目录…">
+                      <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#plus"/></svg>
+                    </button>
+                  </div>
                 </div>
               </div>
               <div id="workspace-members" hidden></div>
@@ -300,7 +317,7 @@
             <div class="form-row" id="field-model-gemini"><span class="with-icon"><span class="avatar av-gemini"></span>Gemini</span>
               <span class="model-pair"><select name="modelGemini" data-pair="gemini"></select><span class="pair-sep">思考</span><select name="effortGemini"></select></span></div>
             <div class="form-row" id="field-model-dsh"><span class="with-icon"><span class="avatar av-dsh"></span>DeepSeek Harness</span>
-              <span class="model-pair"><select name="modelDsh" data-pair="dsh"></select><select name="effortDsh" aria-label="思考"></select></span></div>
+              <span class="model-pair"><select name="modelDsh" data-pair="dsh"></select><span class="pair-sep">思考</span><select name="effortDsh" aria-label="思考"></select></span></div>
             <div class="form-row" id="field-model-deepseek"><span class="with-icon"><span class="avatar av-deepseek"></span>DeepSeek</span>
               <span class="model-pair"><select name="modelDeepseek" data-pair="deepseek"></select><span class="pair-sep">思考</span><select name="effortDeepseek"></select></span></div>
             <div class="form-row" id="field-model-claude"><span class="with-icon"><span class="avatar av-claude"></span>Claude</span>
@@ -319,7 +336,7 @@
           <h3>速度 <small>目前只有 ChatGPT 能开快速模式</small></h3>
           <div class="group-box">
             <div class="form-row"><span class="with-icon"><span class="avatar av-gpt"></span>ChatGPT</span>
-              <select name="fastGpt"><option value="">标准</option><option value="1">快速</option></select></div>
+              <select name="fastGpt" aria-label="速度"><option value="">标准</option><option value="1">快速</option></select></div>
           </div>
           <p class="hint" id="speed-hint"></p>
         </section>
@@ -332,43 +349,44 @@
       </div>
       <footer class="sheet-foot">
         <p id="form-error" class="error" hidden></p>
-        <div class="dlg-actions">
+        <div class="room-actions">
           <div class="danger-actions">
-            <button type="button" id="btn-delete" class="danger-text" hidden>删除聊天</button>
             <button type="button" id="btn-clear" class="danger-text" hidden>清空聊天记录</button>
+            <button type="button" id="btn-delete" class="danger-text" hidden>删除聊天</button>
           </div>
-          <span class="spacer"></span>
-          <button type="button" id="btn-cancel" class="secondary">取消</button>
-          <button type="submit" id="btn-save" class="primary">创建</button>
+          <div class="room-save-actions">
+            <button type="button" id="btn-cancel" class="secondary">取消</button>
+            <button type="submit" id="btn-save" class="primary">创建</button>
+          </div>
         </div>
       </footer>
     </form>
   </dialog>
 
   <!-- 应用设置：仿 macOS 的设置窗口（顶部图标工具栏 + 分组列表） -->
-  <dialog id="dlg-settings" class="prefs">
+  <dialog id="dlg-settings" class="prefs" aria-labelledby="prefs-title">
     <div class="prefs-window">
       <header class="prefs-toolbar">
+        <h2 id="prefs-title" tabindex="-1" autofocus>通用</h2>
         <button class="prefs-close" id="btn-settings-close" title="关闭（Esc）" aria-label="关闭">
-          <svg viewBox="0 0 12 12" width="8" height="8"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#close"/></svg>
           <span class="prefs-close-label">完成</span>
         </button>
-        <h2 id="prefs-title">通用</h2>
         <nav class="prefs-tabs" id="settings-tabs" role="tablist">
           <button data-tab="general" role="tab" data-title="通用">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5"/><circle cx="12" cy="12" r="6.6"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#settings"/></svg>
             <span>通用</span>
           </button>
           <button data-tab="engines" role="tab" data-title="程序与模型">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" stroke-linecap="round"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#engine"/></svg>
             <span>程序与模型</span>
           </button>
           <button data-tab="update" role="tab" data-title="软件更新">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v8.5M8.2 12.4 12 16.2l3.8-3.8"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#download"/></svg>
             <span>软件更新</span><i class="update-dot" hidden></i>
           </button>
           <button data-tab="about" role="tab" data-title="关于">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="0.9" fill="currentColor" stroke="none"/></svg>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#info"/></svg>
             <span>关于</span>
           </button>
         </nav>
@@ -427,10 +445,31 @@
             </div>
           </section>
           <section class="form-section">
+            <h3>聊天动效</h3>
+            <div class="group-box" id="background-effects">
+              <label class="form-row"><span>矩阵字符波</span><input type="checkbox" class="switch" role="switch" data-background-effect="ripples"></label>
+              <label class="form-row"><span>流动渐变</span><input type="checkbox" class="switch" role="switch" data-background-effect="gradient"></label>
+              <label class="form-row"><span>像素伙伴</span><input type="checkbox" class="switch" role="switch" data-background-effect="companions"></label>
+              <label class="form-row"><span>API 伙伴造型</span><select id="api-companion-style"></select></label>
+            </div>
+          </section>
+          <section class="form-section">
+            <h3>文字</h3>
+            <div class="group-box">
+              <div class="form-row">
+                <label for="chat-font-size">聊天与侧栏字号</label>
+                <div class="settings-range">
+                  <input type="range" id="chat-font-size" min="10" max="20" step="1" value="13" aria-valuetext="13 px">
+                  <output id="chat-font-value" for="chat-font-size" aria-hidden="true">13 px</output>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="form-section">
             <h3>语言</h3>
             <div class="group-box">
-              <div class="form-row"><span>界面语言</span>
-                <select id="lang-select"><option value="system">跟随系统</option><option value="zh">简体中文</option><option value="en">English</option></select></div>
+              <label class="form-row"><span>界面语言</span>
+                <select id="lang-select"><option value="system">跟随系统</option><option value="zh">简体中文</option><option value="en">English</option></select></label>
             </div>
             <p class="hint">「跟随系统」时，系统是中文就用中文，否则用英文。换语言后，AI 也会用这种语言回复。</p>
           </section>
@@ -470,12 +509,12 @@
             <h3>存储</h3>
             <div class="group-box">
               <div class="list-row">
-                <span class="row-icon folder"></span>
+                <svg class="ui-icon row-icon folder" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#folder"/></svg>
                 <span class="row-text"><b>聊天记录和图片</b><code id="set-data-dir"></code></span>
                 <button class="link-btn" id="btn-open-data">在访达中显示</button>
               </div>
               <div class="list-row">
-                <span class="row-icon folder"></span>
+                <svg class="ui-icon row-icon folder" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#folder"/></svg>
                 <span class="row-text"><b>默认项目文件夹</b><code id="set-projects-dir"></code></span>
               </div>
             </div>
@@ -510,7 +549,13 @@
             <p class="hint" id="desktop-workspaces-status" role="status" hidden></p>
           </section>
           <section class="form-section" id="subscription-usage" hidden>
-            <h3>订阅用量</h3>
+            <header class="usage-heading">
+              <h3>订阅用量</h3>
+              <div class="segmented" id="usage-mode" role="group" aria-label="用量显示">
+                <button type="button" data-usage-mode="remaining" aria-pressed="true">剩余</button>
+                <button type="button" data-usage-mode="used" aria-pressed="false">已用</button>
+              </div>
+            </header>
             <div class="group-box" id="usage-list"></div>
           </section>
           <section class="form-section" id="agent-names" hidden>
@@ -642,11 +687,12 @@
   <div id="ctx-sub" class="menu" role="menu" hidden></div>
   <div id="file-preview" class="file-preview" hidden><img alt=""><span class="fp-name"></span></div>
 
-  <dialog id="dlg-confirm" class="sheet small">
+  <dialog id="dlg-confirm" class="sheet small" aria-labelledby="confirm-title" aria-describedby="confirm-text">
     <form method="dialog">
       <header class="sheet-head"><h2 id="confirm-title"></h2></header>
       <div class="sheet-body"><p id="confirm-text" class="confirm-text"></p></div>
       <footer class="sheet-foot">
+        <p id="confirm-cooldown" class="confirm-cooldown" role="timer" hidden></p>
         <div class="dlg-actions">
           <span class="spacer"></span>
           <button type="button" id="btn-confirm-cancel" class="secondary">取消</button>
@@ -839,6 +885,10 @@
   <div id="toast" hidden></div>
   <script src="/i18n-dict.js"></script>
   <script src="/i18n.js"></script>
+  <script src="/matrix-glyphs.js"></script>
+  <script src="/background-effects.js"></script>
+  <script src="/companion-sprites.js"></script>
+  <script src="/chat-companions.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -1,5 +1,8 @@
 {
   "订阅用量": "Subscription usage",
+  "用量显示": "Usage display",
+  "剩余": "Remaining",
+  "已用": "Used",
   "数字是 AI 最近一次干活时官方工具带回来的；DeepSeek、GLM 按 API 收费，不显示余量。": "Numbers come from the official tool the last time the AI ran. DeepSeek and GLM are billed by API, so their balances are not shown.",
   "ChatGPT、Gemini、Grok 打开设置时现查，Claude 最近一次干活时带回；DeepSeek、GLM 按 API 收费，不显示余量。": "ChatGPT, Gemini, and Grok are checked on open; Claude updates after each run. DeepSeek and GLM are billed by API, so their balances are not shown.",
   "使用 API Key 计费，不显示余量": "Billed via API key; balance not shown",
@@ -26,6 +29,7 @@
   "暂时看不到余量": "Balance not available",
   "还没跑过，跑一轮后显示": "No data yet — run a turn to see it",
   "已用 {pct}%": "{pct}% used",
+  "剩余 {pct}%": "{pct}% remaining",
   "额外点数不限": "Unlimited extra credits",
   "额外点数余额 {n}": "Extra credits: {n}",
   "还有额外点数": "Extra credits available",

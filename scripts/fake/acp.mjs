@@ -66,6 +66,7 @@ export function fakeAcp(engine) {
           break;
         }
         session = JSON.parse(fs.readFileSync(file, 'utf8'));
+        session.args = process.argv.slice(2);
         reply(req.id, { configOptions: configOptions() });
         break;
       }
@@ -85,7 +86,8 @@ export function fakeAcp(engine) {
         const id = `approval-${randomUUID()}`;
         const toolCallId = `tool-${req.id}`;
         ask = { id, turn: req };
-        update({ sessionUpdate: 'tool_call', kind: 'execute', toolCallId, title: '测试权限请求', rawInput: { command: 'echo test', cwd: p.cwd || session.cwd } });
+        const rawInput = engine === 'agy' ? { CommandLine: 'echo test' } : { command: 'echo test', cwd: session.cwd };
+        update({ sessionUpdate: 'tool_call', kind: 'execute', toolCallId, title: '测试权限请求', rawInput });
         send({ id, method: 'session/request_permission', params: {
           sessionId: session.id, toolCall: { toolCallId }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'reject', kind: 'reject_once' }],
         } });

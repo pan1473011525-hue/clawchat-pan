@@ -10,8 +10,6 @@
   --prism-muted: #adadbd;
   --prism-faint: #9596ab;
   --prism-edge: #c0c5f9;
-  --prism-user: #24263a;
-  --prism-user-top: #31344b;
   --prism-default-accent: #adb4ff;
   --prism-glint-a: #9cd7ff;
   --prism-glint-b: #dfc9ff;
@@ -28,8 +26,6 @@
   --prism-muted: #c2b8aa;
   --prism-faint: #ada292;
   --prism-edge: #d6bf9a;
-  --prism-user: #332b22;
-  --prism-user-top: #44382b;
   --prism-default-accent: #e3bc8d;
   --prism-glint-a: #f1d898;
   --prism-glint-b: #e5ad93;
@@ -46,8 +42,6 @@
   --prism-muted: #45556c;
   --prism-faint: #52627a;
   --prism-edge: #536c97;
-  --prism-user: #dce7f8;
-  --prism-user-top: #ebf2ff;
   --prism-default-accent: #345a97;
   --prism-glint-a: #92bff4;
   --prism-glint-b: #aaa9eb;
@@ -64,8 +58,6 @@
   --prism-muted: #5d5141;
   --prism-faint: #675b49;
   --prism-edge: #846e50;
-  --prism-user: #ebdfc9;
-  --prism-user-top: #f7edda;
   --prism-default-accent: #76502c;
   --prism-glint-a: #c8ae74;
   --prism-glint-b: #d2a994;
@@ -110,12 +102,6 @@
   --green: #72dca2;
   --warn: #f8bd77;
   --fast: var(--warn);
-  --bubble-agent: color-mix(in srgb, var(--prism-lift) 51%, var(--bg));
-  --bubble-agent-text: var(--text);
-  --bubble-user: var(--prism-user);
-  --user-b1: var(--prism-user-top);
-  --bubble-user-text: var(--text);
-  --bubble-hi: var(--prism-surface-hi);
   --code-bg: color-mix(in srgb, #08080e 48%, var(--bg));
   --header: var(--glass-strong);
   --menu-bg: color-mix(in srgb, var(--sheet) 96%, transparent);
@@ -135,7 +121,7 @@
   --prism-rim-b: color-mix(in srgb, var(--prism-glint-b) 60%, transparent);
   --prism-surface-hi: rgba(255, 255, 255, 0.13);
   --prism-shadow: rgba(7, 7, 12, 0.42);
-  --prism-ambient: 32%;
+  --prism-ambient: 22%;
   --prism-corner: 12px;
   --prism-send-start: color-mix(in srgb, var(--accent) 70%, var(--prism-glint-a));
   --prism-send-end: color-mix(in srgb, var(--accent) 72%, var(--prism-glint-b));
@@ -165,7 +151,7 @@
 :root[data-prism][data-theme="light"][data-prism-accent="amber"] { --accent: #795017; }
 :root[data-prism][data-theme="light"][data-prism-accent="graphite"] { --accent: #4c5361; }
 :root[data-prism][data-prism-glow="off"] { --prism-ambient: 0%; }
-:root[data-prism][data-prism-glow="bright"] { --prism-ambient: 61%; }
+:root[data-prism][data-prism-glow="bright"] { --prism-ambient: 48%; }
 :root[data-prism][data-prism-radius="compact"] { --prism-corner: 8px; }
 :root[data-prism][data-prism-radius="round"] { --prism-corner: 18px; }
 
@@ -176,55 +162,17 @@
     var(--bg);
 }
 
-:root[data-prism] .conv-item.active { background: linear-gradient(110deg, var(--select), var(--fill)); }
-:root[data-prism] :is(.bubble, .msg-file) { border-radius: var(--prism-corner); }
-
-:root[data-prism] .msg.agent .bubble {
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--b-edge, transparent) 44%, transparent), transparent 54%),
-    linear-gradient(165deg, var(--prism-lift), var(--bubble-agent));
-  box-shadow: inset 0 1px var(--bubble-hi), inset 0 0 0 0.5px var(--b-edge, var(--line));
-}
-
-:root[data-prism] .msg.user:not(.peer-user) .bubble {
-  background: linear-gradient(145deg, var(--user-b1), var(--bubble-user) 89%);
-  box-shadow: inset 0 1px var(--prism-surface-hi), inset 0 0 0 0.5px var(--sep-line);
-}
-
-:root[data-prism] .msg.user:not(.peer-user) :is(.bubble a, .mention) { color: var(--accent); }
-:root[data-prism] .msg.user:not(.peer-user) .mention { background: var(--accent-soft); }
-:root[data-prism] .msg.user .bubble :is(code, pre) { background: var(--code-bg); }
-:root[data-prism] .msg.user .bubble pre code { background: none; }
+:root[data-prism] .msg-file { border-radius: var(--prism-corner); }
 
 :root[data-prism] #composer::before {
   background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--bg) 58%, transparent));
 }
 
-:root[data-prism] .input-wrap { border-radius: calc(var(--prism-corner) + 3px); }
-:root[data-prism] .input-wrap::after {
-  content: '';
-  position: absolute;
-  inset: 0 8% auto;
-  height: 1px;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--prism-rim-a) 28%, var(--prism-rim-b) 69%, transparent);
-}
-
 :root[data-prism] #input::placeholder { color: var(--muted); }
 :root[data-prism] .input-wrap.mirrored #input::selection { background: var(--accent-soft); }
 
-:root[data-prism] .send-btn:not(:disabled, .stopping) {
-  color: var(--on-accent);
-  background: linear-gradient(145deg, var(--prism-send-start), var(--accent) 60%, var(--prism-send-end));
-  box-shadow: var(--lg-rim), 0 2px 6px var(--prism-shadow);
-}
-
-:root[data-prism] .send-btn:not(:disabled, .stopping):hover { background: var(--accent-hover); }
-
 :root[data-prism] :is(.primary, .unread, .update-badge:not(.pending), .to-bottom-count, .mention-item.active),
-:root[data-prism] .avatar:is(.clone, .joint)::after,
-:root[data-prism] .menu-item:not(.danger):is(:hover, :focus-visible),
-:root[data-prism] .menu-item:not(.danger):is(:hover, :focus-visible) :is(.menu-check, .menu-fast svg, small) {
+:root[data-prism] .avatar:is(.clone, .joint)::after {
   color: var(--on-accent);
 }
 
