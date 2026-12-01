@@ -620,6 +620,35 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .msg-images img {
   max-width: 240px; max-height: 240px; border-radius: 16px; cursor: zoom-in; display: block; background: var(--fill); object-fit: cover;
 }
+.image-group-card {
+  width: min(100%, 384px); min-width: 0; margin: 2px 0 4px; padding: 7px 8px 8px;
+  border-radius: 12px; background: var(--glass); box-shadow: var(--glass-edge);
+}
+.image-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; margin-bottom: 5px; font-size: 12px; color: var(--text); }
+.image-group-extend, .image-group-update {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 26px; border: 0; border-radius: 7px;
+  padding: 3px 7px; cursor: pointer; white-space: nowrap; background: transparent; font-size: 12px; color: var(--text);
+}
+.image-group-update { margin: 1px 0; background: var(--glass); box-shadow: var(--glass-edge); }
+.image-group-extend:hover, .image-group-update:hover { background: var(--glass-strong); }
+.image-group-strip { display: grid; grid-template-columns: repeat(var(--image-columns, 4), minmax(0, 86px)); gap: 5px; }
+.image-group-thumb {
+  position: relative; display: grid; place-items: center; aspect-ratio: 1; min-width: 0; padding: 0;
+  overflow: hidden; border: 0; border-radius: 8px; background: var(--fill); color: var(--text);
+}
+.image-group-thumb:is(button) { cursor: pointer; }
+.image-group-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.image-group-thumb:is(button):hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.image-group-thumb:is(button):focus-visible, .image-group-extend:focus-visible, .image-group-update:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.image-group-number, .image-group-version {
+  position: absolute; bottom: 4px; left: 4px; padding: 1px 4px; border-radius: 4px; font-size: 10px; font-weight: 600;
+  background: var(--glass-strong); color: var(--text); box-shadow: var(--glass-edge); font-variant-numeric: tabular-nums;
+}
+.image-group-version { left: auto; right: 4px; }
+.image-group-pending { color: var(--muted); font-size: 12px; }
+.image-group-more { font-size: 15px; font-weight: 600; background: var(--glass-strong); box-shadow: var(--glass-edge); font-variant-numeric: tabular-nums; }
 #lightbox {
   position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); display: grid; place-items: center; z-index: 20; cursor: zoom-out;
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
@@ -2136,3 +2165,22 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35), inset 0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 4px 18px rgba(0, 0, 0, 0.3);
 }
 #lightbox .lb-save:active { transform: scale(0.96); }
+#lightbox.has-image-group img { max-height: calc(100vh - 126px); max-height: calc(100dvh - 126px); }
+#lightbox-gallery {
+  position: absolute; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; justify-content: center; gap: 3px; max-width: calc(100% - 20px);
+  padding: 4px; border-radius: 12px; background: var(--glass-strong); color: var(--text); cursor: default;
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-edge);
+}
+#lightbox-gallery button, #lightbox-gallery select {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 30px; min-height: 34px;
+  border: 0; border-radius: 7px; padding: 0 6px; background: transparent; font: inherit; color: inherit; white-space: nowrap; cursor: pointer;
+}
+#lightbox-gallery button:hover:not(:disabled), #lightbox-gallery select:hover { background: var(--glass); }
+#lightbox-gallery button:disabled { opacity: 0.35; cursor: default; }
+#lightbox-gallery :is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.image-view-position, .image-view-version, #lightbox-gallery button, #lightbox-gallery select { font-size: 12px; }
+.image-view-position, .image-view-version { padding: 0 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) {
+  #lightbox-gallery button, #lightbox-gallery select { min-height: 42px; }
+}
