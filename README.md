@@ -307,7 +307,7 @@ cd clawchat-pan
 npm run app                         # 生成 /Applications/ClawChat.app
 ```
 
-Claude、ChatGPT、Gemini 的头像用的是本机官方应用（Claude.app、ChatGPT.app、Gemini.app）里的图标，打包时自动提取；没装官方应用的电脑（包括 Windows）从官方下载：Claude 是 claude.ai 上的应用图标，ChatGPT、DeepSeek、GLM 是官方 GitHub 账号的头像，Gemini 是 Google 官方的图标。都取不到的话，会用内置的简笔头像。
+源码运行时会尝试取得官方头像，取不到就使用内置的简笔头像。
 
 ## 动手权限（每个群单独设置）
 
@@ -339,5 +339,7 @@ npm run app     # 重新生成 ClawChat.app
 - `public/`：界面
 - `mac/`：原生外壳（WKWebView）和图标。图标原图是 `mac/icon-art.png`，换图后运行一次 `swift mac/make-icon.swift --windows`，更新网页、安卓和 Windows 使用的图标
 - `windows/`：Windows 安装程序、启动器和图标。用 `bash scripts/build-windows.sh` 构建独立安装包。
+
+Mac DMG 和 Windows 安装包会内置同一套已验收的成员头像。打包默认从 `~/.config/clawchat-pan/release-icons` 读取原图，换打包机时可用 `CLAWCHAT_LOCAL_ICON_DIR` 指向同一套素材。两边都用 `scripts/stage-release-icons.mjs` 核对文件名和 SHA-256，缺图或校验失败时停止构建。素材可从已修复的 0.7.96 Mac 安装包中取出，路径是 `ClawChat.app/Contents/Resources/Backend/public/icons`。
 
 移动这个项目文件夹之后，要重新运行一次 `npm run app`，因为应用里记录的是项目的绝对路径。

@@ -30,6 +30,8 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/clawchat-windows.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 PAYLOAD="$WORK/app"
 
+node "$ROOT/scripts/stage-release-icons.mjs" "$PAYLOAD/public/icons"
+
 echo "→ 编译 Windows x64 启动器"
 mkdir -p "$PAYLOAD/runtime/node_modules" "$PAYLOAD/windows" "$PAYLOAD/scripts"
 (

@@ -30,6 +30,7 @@ BIN="$APP/Contents/MacOS"
 RESOURCES="$APP/Contents/Resources"
 BACKEND="$RESOURCES/Backend"
 mkdir -p "$BIN" "$BACKEND/scripts" "$WORK/swift-cache"
+"$NODE_DIST/bin/node" "$ROOT/scripts/stage-release-icons.mjs" "$BACKEND/public/icons"
 
 echo "→ 编译 ClawChat.app"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos13.5 -module-cache-path "$WORK/swift-cache" \
@@ -42,7 +43,7 @@ cp -X "$NODE_DIST/bin/node" "$BIN/node"
 cp -X "$NODE_DIST/LICENSE" "$RESOURCES/Node-LICENSE.txt"
 cp -X "$ROOT/server.js" "$ROOT/package.json" "$BACKEND/"
 for directory in android integrations lib public; do
-  /usr/bin/rsync -r --exclude=.DS_Store --exclude='/fonts/anthropic-*.woff2' "$ROOT/$directory/" "$BACKEND/$directory/"
+  /usr/bin/rsync -r --exclude=.DS_Store --exclude='/fonts/anthropic-*.woff2' --exclude='/icons/' "$ROOT/$directory/" "$BACKEND/$directory/"
 done
 if [[ -n "${CLAWCHAT_LOCAL_FONT_DIR:-}" ]]; then
   for font in anthropic-serif.woff2 anthropic-mono.woff2; do
@@ -64,10 +65,6 @@ if [[ -n "${CLAWCHAT_LOCAL_FONT_DIR:-}" ]]; then
   font-display: swap;
 }
 FONTS
-fi
-if [[ -n "${CLAWCHAT_LOCAL_ICON_DIR:-}" ]]; then
-  mkdir -p "$BACKEND/public/icons"
-  /usr/bin/rsync -r --include='*.png' --exclude='*' "$CLAWCHAT_LOCAL_ICON_DIR/" "$BACKEND/public/icons/"
 fi
 cp -X "$ROOT/scripts/build-apk.sh" "$ROOT/scripts/connect-harness-desktop.mjs" "$ROOT/scripts/finish-release.mjs" "$BACKEND/scripts/"
 cp -X "$WORK/ClawChat.iconset/icon_256x256.png" "$BACKEND/public/app-icon.png"
