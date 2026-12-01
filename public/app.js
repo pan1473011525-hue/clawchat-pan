@@ -5958,7 +5958,7 @@ async function openSettings(tab = 'general') {
   try {
     const info = await api('GET', '/api/app');
     S.app = info;
-    $('#desktop-workspaces-settings').hidden = !info.bundled || !isLocalHost();
+    $('#desktop-workspaces-settings').hidden = IS_WIN || !info.bundled || !isLocalHost();
     const tilde = (p) => (IS_WIN ? String(p || '') : String(p || '').replace(/^\/Users\/[^/]+/, '~')); // 像访达一样把个人目录写成 ~
     $('#set-data-dir').textContent = tilde(info.dataDir);
     $('#set-data-dir').title = info.dataDir;

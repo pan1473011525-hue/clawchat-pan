@@ -1122,7 +1122,7 @@ async function api(req, res, url, access = 'local') {
   }
   if (parts[0] === 'app') {
     if (method === 'GET' && !parts[1]) return send(res, 200, { ...(await appInfo()), dataDir: DATA_DIR, projectsDir: PROJECTS_DIR });
-    if (method === 'POST' && parts[1] === 'desktop-workspaces' && bundledBuild && access === 'local') {
+    if (method === 'POST' && parts[1] === 'desktop-workspaces' && bundledBuild && process.platform === 'darwin' && access === 'local') {
       saveConfig({ codexDesktopIndex: true });
       const script = path.join(ROOT, 'scripts', 'connect-harness-desktop.mjs');
       const harness = await new Promise((resolve) =>

@@ -16,13 +16,17 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.CLAWCHAT_HOME || path.join(os.homedir(), '.clawchat');
 const PORT = Number(process.env.CLAWCHAT_PORT) || 7317;
 const URL_BASE = `http://127.0.0.1:${PORT}`;
+const BUNDLE_FILE = path.join(ROOT, 'windows', 'bundle-id.txt');
+let bundledBuild = '';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function alive(timeout = 1500) {
   try {
     const res = await fetch(`${URL_BASE}/api/health`, { signal: AbortSignal.timeout(timeout) });
-    return res.ok && (await res.json()).ok === true;
+    if (!res.ok) return false;
+    const health = await res.json();
+    return health.ok === true && (!bundledBuild || health.bundledBuild === bundledBuild);
   } catch {
     return false;
   }
@@ -97,6 +101,7 @@ function openWindow() {
 
 // 服务没起来：写一个说明页打开，里面带着日志最后几行，方便发给帮忙的人看
 function showError(reason = '') {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
   let tail = '';
   try {
     tail = fs.readFileSync(path.join(DATA_DIR, 'server.log'), 'utf8').slice(-4000);
@@ -105,16 +110,19 @@ function showError(reason = '') {
   const file = path.join(DATA_DIR, 'start-error.html');
   // 和启动器的报错使用同一种语言，优先沿用界面设置。
   const zh = getLang() === 'zh';
+  const repair = bundledBuild
+    ? (zh ? '重新运行 ClawChat 的 Windows 安装程序' : 'run the ClawChat Windows installer again')
+    : (zh ? '重新运行 ClawChat 文件夹里的 <b>Install-Windows.cmd</b>' : 'run <b>Install-Windows.cmd</b> in the ClawChat folder again');
   const t = zh
     ? {
         title: 'ClawChat 没能启动',
-        retry: '可以再双击一次桌面上的 ClawChat 试试。还是不行的话，重新运行一次 ClawChat 文件夹里的 <b>Install-Windows.cmd</b>，它会检查缺了什么。',
+        retry: '可以再双击一次桌面上的 ClawChat 试试。还是不行的话，' + repair + '。',
         help: '如果要找人帮忙，把下面这段发给对方：',
         noLog: '（没有日志）',
       }
     : {
         title: 'ClawChat couldn’t start',
-        retry: 'Try double-clicking ClawChat on your desktop again. If that doesn’t work, run <b>Install-Windows.cmd</b> in the ClawChat folder again. It will check what’s missing.',
+        retry: 'Try double-clicking ClawChat on your desktop again. If that doesn’t work, ' + repair + '.',
         help: 'If you’re asking someone for help, send them the text below:',
         noLog: '(No log)',
       };
@@ -139,19 +147,30 @@ async function main() {
     const config = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8'));
     setLang(config.uiLang || (/^zh/i.test(Intl.DateTimeFormat().resolvedOptions().locale) ? 'zh' : 'en'));
   } catch { setLang(/^zh/i.test(Intl.DateTimeFormat().resolvedOptions().locale) ? 'zh' : 'en'); }
+  if (fs.existsSync(BUNDLE_FILE)) {
+    bundledBuild = fs.readFileSync(BUNDLE_FILE, 'utf8').trim();
+    if (!bundledBuild) throw new Error(tr('Windows 安装包不完整，请重新运行安装程序'));
+    process.env.CLAWCHAT_BUNDLED_BUILD = bundledBuild;
+    process.env.PATH = [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter);
+  }
+  const runtime = { root: ROOT, dataDir: DATA_DIR, alive, isStopped, startServer, showError, sourceUpdates: !bundledBuild };
   if (process.argv.includes('--restart')) {
-    await restartServer({ root: ROOT, dataDir: DATA_DIR, alive, isStopped, startServer, showError });
+    await restartServer(runtime);
     return;
   }
   if (!(await alive())) {
-    const result = await restartServer({ root: ROOT, dataDir: DATA_DIR, alive, isStopped, startServer, showError });
-    if (!result.ok) return;
+    if (bundledBuild && !(await isStopped())) {
+      if (!(await alive())) {
+        showError(tr('本机端口 {port} 已被占用。如果旧版 ClawChat 正在运行，请先在设置中退出它。', { port: PORT }));
+        return;
+      }
+    } else if (!(await restartServer(runtime)).ok) return;
   }
   openWindow();
 }
 
 main().catch((err) => {
   console.error('[clawchat] 启动器出错', err.message);
-  try { fs.mkdirSync(DATA_DIR, { recursive: true }); showError(err.message); } catch {}
+  try { showError(err.message); } catch {}
   process.exitCode = 1;
 });

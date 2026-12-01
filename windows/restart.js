@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { tr } from '../lib/i18n.js';
 
 // 启动器和测试共用的重启流程。git 的工作目录始终是程序目录，不是聊天里的项目目录。
-export async function restartServer({ root, dataDir, alive, isStopped = async () => !(await alive()), startServer, showError, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, exitTimeout = 20000, healthTimeout = 90000, git = runGit }) {
+export async function restartServer({ root, dataDir, alive, isStopped = async () => !(await alive()), startServer, showError, sourceUpdates = true, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, exitTimeout = 20000, healthTimeout = 90000, git = runGit }) {
   const pendingFile = path.join(dataDir, 'update-prev.json');
   const rollbackFile = path.join(dataDir, 'update-rollback.json');
   const checkGit = (args) => git(root, args);
@@ -30,9 +30,12 @@ export async function restartServer({ root, dataDir, alive, isStopped = async ()
   if (!(await wait(false, exitTimeout))) return report(tr('旧的 ClawChat 服务还没退出，请稍后再试，或查看 server.log'));
   const next = await launch();
   if (next.ok) {
-    try { fs.rmSync(pendingFile, { force: true }); } catch {}
+    if (sourceUpdates) {
+      try { fs.rmSync(pendingFile, { force: true }); } catch {}
+    }
     return { ok: true };
   }
+  if (!sourceUpdates) return report(next.error);
   if (!next.stopped || !(await isStopped())) return report(tr('新服务没能启动，且无法确认它已经退出，未自动覆盖程序文件：{error}', { error: next.error }));
   let prev;
   try { prev = JSON.parse(fs.readFileSync(pendingFile, 'utf8')); } catch { return report(next.error); }

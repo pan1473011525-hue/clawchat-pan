@@ -58,5 +58,8 @@
   "多开 {name}": "Add another {name}",
   "请先在「设置 → 程序与模型」连接成员。": "Connect a member in Settings → Agents & Models first.",
   "加入已连接的成员，或多开一位同账号的 AI": "Add a connected member or another AI on the same account",
+  "这份安装包通过新版 Windows 安装程序更新": "Update this installation with a newer Windows installer",
+  "Windows 安装包不完整，请重新运行安装程序": "The Windows installation is incomplete. Run the installer again.",
+  "本机端口 {port} 已被占用。如果旧版 ClawChat 正在运行，请先在设置中退出它。": "Local port {port} is in use. If an older ClawChat is running, quit it from Settings.",
   "这份安装包通过新的 DMG 更新": "Update this installation with a newer DMG"
 }
