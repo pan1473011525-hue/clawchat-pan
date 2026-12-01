@@ -337,6 +337,23 @@ function validateAvatarImage(image) {
   return image;
 }
 
+function normalizeProfileName(name) {
+  if (name === undefined) return undefined;
+  if (typeof name !== 'string') throw httpError(400, tr('称呼格式不对'));
+  const trimmed = name.trim().normalize('NFC');
+  if ([...trimmed].length > 32 || /[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/u.test(trimmed)) {
+    throw httpError(400, tr('称呼请用单行文字，最多 32 个字符'));
+  }
+  return trimmed;
+}
+
+function sendPrivateAvatar(res, hit) {
+  if (!hit) return send(res, 404, { error: 'not found' });
+  const image = fs.readFileSync(hit.file);
+  res.writeHead(200, { 'content-type': hit.type, 'content-length': image.length, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
+  return res.end(image);
+}
+
 function normalizeRoomAvatar(avatar) {
   if (avatar === null) return null;
   if (avatar?.image !== undefined) return { image: validateAvatarImage(avatar.image) };
@@ -1047,21 +1064,12 @@ async function api(req, res, url, access = 'local') {
     if (method === 'PATCH' && parts.length === 1) {
       const { name, avatar } = (await readBody(req)) || {};
       if (name === undefined && avatar === undefined) throw httpError(400, tr('请求格式不对'));
-      if (name !== undefined && typeof name !== 'string') throw httpError(400, tr('称呼格式不对'));
-      const trimmed = name?.trim().normalize('NFC');
-      if (trimmed && ([...trimmed].length > 32 || /[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/u.test(trimmed))) {
-        throw httpError(400, tr('称呼请用单行文字，最多 32 个字符'));
-      }
-      const profile = store.setUserProfile({ name: trimmed, avatar: avatar == null ? avatar : validateAvatarImage(avatar) });
+      const profile = store.setUserProfile({ name: normalizeProfileName(name), avatar: avatar == null ? avatar : validateAvatarImage(avatar) });
       hub.emit('event', { type: 'user-profile', profile });
       return send(res, 200, { profile });
     }
     if (method === 'GET' && parts[1] === 'avatar' && parts.length === 2) {
-      const hit = store.userAvatarFile(url.searchParams.get('v'));
-      if (!hit) return send(res, 404, { error: 'not found' });
-      const image = fs.readFileSync(hit.file);
-      res.writeHead(200, { 'content-type': hit.type, 'content-length': image.length, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
-      return res.end(image);
+      return sendPrivateAvatar(res, store.userAvatarFile(url.searchParams.get('v')));
     }
   }
   if (method === 'POST' && parts[0] === 'lang') {
@@ -1140,13 +1148,18 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, info);
     }
   }
-  if (parts[0] === 'manager-bot' && parts.length === 1) {
+  if (parts[0] === 'manager-bot') {
     if (access !== 'local') return send(res, 403, { error: 'forbidden' });
-    if (method === 'GET') return send(res, 200, manager.view());
+    if (method === 'GET' && parts[1] === 'avatar' && parts.length === 2) {
+      return sendPrivateAvatar(res, manager.avatarFile(url.searchParams.get('v')));
+    }
+    if (parts.length !== 1) return send(res, 404, { error: 'not found' });
+    if (method === 'GET') return send(res, 200, manager.view(url.searchParams.get('view')));
     if (method === 'POST') {
       const body = (await readBody(req)) || {};
       if (body.action === 'settings') {
-        manager.configure(body);
+        const { name, avatar } = body;
+        manager.configure({ ...body, name: normalizeProfileName(name), avatar: avatar == null ? avatar : validateAvatarImage(avatar) });
         return send(res, 200, manager.view());
       }
       if (body.action === 'message') return send(res, 202, { id: manager.submit(body.text) });

@@ -73,6 +73,42 @@ const config = (grants) => ({ enabled: true, agent: 'claude', grants });
 const assign = (room, agent, text) => ({ type: 'assign', roomId: room.id, agent, text });
 const getRequest = (manager, id) => manager.view().requests.find((request) => request.id === id);
 
+test('总管资料可以保存、重载和恢复默认，改资料不打断正在处理的请求', async (t) => {
+  const summary = held();
+  const f = fixture(t, { plan: ({ first }) => [{ type: 'read', roomId: first.id }], summary: () => summary });
+  const grants = [grant(f.first), grant(f.second)];
+  f.manager.configure(config(grants));
+  assert.equal(f.manager.view('preview').settings.name, '');
+  assert.equal(f.manager.view('preview').settings.avatarV, '');
+  const id = f.manager.submit('汇报广告片进度');
+  await until(() => f.plannerCalls.length === 2);
+
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXyoAAAAASUVORK5CYII=';
+  f.manager.configure({ name: '片场总管', avatar: 'data:image/png;base64,' + png });
+  f.manager.configure(config(grants.slice().reverse()));
+  assert.equal(summary.killed, false);
+  summary.finish('广告片汇报完成');
+  await until(() => getRequest(f.manager, id)?.state === 'done');
+
+  const restored = new ManagerBot({ store: f.store, hub: f.hub, load: f.saved, save: () => {} });
+  t.after(() => restored.close());
+  const { name, avatarV } = restored.view('preview').settings;
+  assert.equal(name, '片场总管');
+  assert.equal(getRequest(restored, id).reply, '广告片汇报完成');
+  assert.deepEqual(fs.readFileSync(restored.avatarFile(avatarV).file), Buffer.from(png, 'base64'));
+  restored.configure(config(grants));
+  assert.equal(restored.view('preview').settings.avatarV, avatarV);
+  assert.equal(restored.name, name);
+
+  const revoked = [grant(f.first, { assign: false })];
+  restored.configure(config(revoked));
+  restored.configure({ name: '', avatar: null });
+  assert.equal(restored.name, '');
+  assert.deepEqual(restored.view('preview').settings.grants, revoked);
+  assert.equal(restored.view('preview').settings.avatarV, '');
+  assert.equal(restored.avatarFile(avatarV), null);
+});
+
 test('已有微信绑定切换总管，由绑定本人一次派单给两个群并原路收到结果', async (t) => {
   const f = fixture(t, {
     plan: ({ first, second }) => [assign(first, 'gpt', '检查开场 @Claude'), assign(second, 'claude', '检查字幕')],
@@ -106,7 +142,7 @@ test('已有微信绑定切换总管，由绑定本人一次派单给两个群�
   t.after(() => bridge.close());
   bridge.start({ botId: 'bot', userId: 'linked-user', token: 'fixture-iLink-token', roomId: f.first.id, cursor: '' });
   bridge.setRoom(MANAGER_TARGET);
-  await until(() => replies.length === 2);
+  await until(() => replies.length === 3);
   assert.equal(bridge.view().roomId, MANAGER_TARGET);
   assert.equal(savedAccount.cursor, 'seen');
   assert.equal(f.plannerCalls.length, 1);
@@ -115,12 +151,17 @@ test('已有微信绑定切换总管，由绑定本人一次派单给两个群�
   assert.equal(f.workerCalls[0].room.permission, 'project');
   assert.deepEqual(f.workerCalls.map(({ room, agent }) => [room.id, agent]), [[f.first.id, 'gpt'], [f.second.id, 'claude']]);
   assert.deepEqual(f.store.getMessages(f.first.id)[0].to, ['gpt']);
-  assert.match(replies[0].text, /已接单/);
-  assert.match(replies[1].text, /开场完成[\s\S]*字幕完成/);
-  assert.doesNotMatch(replies[1].text, /私密/);
+  assert.match(replies[0].text, /已收到/);
+  assert.match(replies[1].text, /已接单/);
+  assert.match(replies[2].text, /开场完成[\s\S]*字幕完成/);
+  assert.doesNotMatch(replies[2].text, /私密/);
   assert.doesNotMatch(f.store.getMessages(f.first.id).find((m) => m.from === 'gpt' && !m.dm).text, /私密/);
   assert.deepEqual(new Set(replies.map(({ roomId, context }) => roomId + '/' + context)), new Set([MANAGER_TARGET + '/source-context']));
   assert.doesNotMatch(JSON.stringify(f.saved()), /fixture-iLink-token|source-context|linked-user/);
+  const [record] = f.manager.view('chat').requests;
+  assert.equal(record.viaWeChat, true);
+  assert.equal(record.receipt, replies[0].text);
+  assert.ok(record.replyAt >= record.at && record.resultAt >= record.replyAt);
 });
 
 test('汇总输入只包含已授权群的公开文字，输出只回总管', async (t) => {
@@ -225,10 +266,10 @@ test('审批沿用目标群的卡片，撤销授权后不会把迟到的结果�
   assert.equal(await approval, true);
   f.manager.configure(config([grant(f.first, { assign: false })]));
   running.finish('这条不应发到微信');
-  await until(() => replies.length === 2);
+  await until(() => replies.length === 3);
   assert.equal(getRequest(f.manager, id).tasks[0].state, 'revoked');
   assert.equal(running.killed, true);
-  assert.doesNotMatch(replies[1], /广告片群|这条不应发到微信/);
+  assert.doesNotMatch(replies[2], /广告片群|这条不应发到微信/);
 });
 
 test('重启保留总管请求和收件回执，工作中的派单标为中断', async (t) => {
@@ -316,6 +357,55 @@ test('等待发送的微信汇总在撤销读权限后失效', async (t) => {
   release();
   await bridge.outgoing;
   assert.equal(sends.length, 1);
+  assert.match(sends[0], /已收到/);
+});
+
+test('微信即时回执先确认落盘，规划被阻塞时仍能回显收件、排队和快捷指令', async (t) => {
+  const f = fixture(t);
+  const planner = held();
+  f.manager.run = () => planner;
+  f.manager.configure(config([grant(f.first)]));
+  const sends = [];
+  const bridge = new WeChatBridge({
+    manager: f.manager, hub: f.hub, store: f.store, saveAccount() {},
+    api: {
+      updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
+      send: (_account, context, text) => {
+        assert.ok(f.saved().receipts.length);
+        sends.push({ context, text });
+        return Promise.resolve({});
+      },
+    },
+  });
+  t.after(() => bridge.close());
+  bridge.start({ botId: 'bot', userId: 'owner', token: 'fixture', roomId: MANAGER_TARGET });
+  const receive = (id, text) => bridge.receive(bridge.account, {
+    message_type: 1, message_id: id, from_user_id: 'owner', context_token: id,
+    item_list: [{ type: 1, text_item: { text } }],
+  });
+
+  const save = f.manager.save;
+  f.manager.save = () => { throw new Error('磁盘满了'); };
+  assert.throws(() => receive('first', '检查开场'), /磁盘满了/);
+  assert.equal(sends.length, 0);
+  f.manager.save = save;
+  receive('first', '检查开场');
+  await until(() => sends.length === 1 && f.manager.view().requests[0].state === 'planning');
+  assert.match(sends[0].text, /已收到.*正在处理/);
+  receive('first', '检查开场');
+  receive('second', '检查字幕');
+  receive('status', '状态');
+  await until(() => sends.length === 3);
+  assert.deepEqual(sends.map((item) => item.context), ['first', 'second', 'status']);
+  assert.match(sends[1].text, /已收到.*排队处理/);
+  assert.match(sends[2].text, /没有找到相应的总管任务/);
+  assert.equal(f.workerCalls.length, 0);
+
+  planner.finish(JSON.stringify({ actions: [{ type: 'reply', text: '慢速规划完成' }] }));
+  await until(() => sends.length === 5);
+  assert.equal(sends[3].text, '慢速规划完成');
+  assert.equal(f.manager.view('preview').last.text, '慢速规划完成');
+  assert.ok(f.manager.view('chat').requests.every((record) => record.viaWeChat));
 });
 
 test('归档聊天保留授权可读的历史，并拒绝排队中的派单和新派单', async (t) => {

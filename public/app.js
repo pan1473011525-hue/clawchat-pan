@@ -466,7 +466,7 @@ function toast(text, ms = 2600) {
   const t = $('#toast');
   // 放在聊天区上方、顶栏下面，按聊天区居中（不算侧栏）
   const main = $('#main').getBoundingClientRect();
-  const head = $('#chat').hidden ? 0 : $('#room-head').offsetHeight;
+  const head = managerChatActive() ? $('#manager-head').offsetHeight : $('#chat').hidden ? 0 : $('#room-head').offsetHeight;
   const find = $('#find');
   // 群里的搜索条也在顶栏下面：它开着的时候把提示再往下让一让，免得盖住搜索框
   const findBox = find && !find.hidden ? find.offsetHeight + 8 : 0;
@@ -2390,7 +2390,7 @@ function renderConvs() {
   for (const box of boxes.values()) items.push({ type: 'folder', ...box, list: orderFolderRooms(box.folder.id, box.list), ts: box.ts || box.folder.createdAt || 0 });
   items.sort((a, b) => b.ts - a.ts); // 组里一直没有动静的放到最后；空组按建组时间
   const ordered = byOrder(items, (x) => (x.type === 'folder' ? `f:${x.folder.id}` : `r:${x.entry.group.room.id}`), SIDE_ORDER.top);
-  const html = [];
+  const html = !archived && isLocalHost() ? [managerSidebarRow()] : [];
   for (const it of [...priority.map((entry) => ({ type: 'room', entry })), ...ordered]) {
     if (html.length) html.push('<li class="conv-sep" aria-hidden="true"></li>'); // 不同的群 / 收纳组之间一条细线
     if (it.type === 'room') {
@@ -2687,7 +2687,7 @@ function highlight(text, q) {
 const plainText = (t) => String(t).replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
 
 // 「谁说的」：AI 之间的私聊写成「Claude → DeepSeek」
-const speakerOf = (m) => (m.managerTaskId ? tr('总管 Bot') : m.from === 'user' ? tr('我') : m.pm ? `${agentName(m.from)} → ${agentName(m.pm)}` : agentName(m.from));
+const speakerOf = (m) => (m.managerTaskId ? managerName() : m.from === 'user' ? tr('我') : m.pm ? `${agentName(m.from)} → ${agentName(m.pm)}` : agentName(m.from));
 
 const SP = { q: '', tab: 'all', from: '', room: '', res: null, active: 0, seq: 0, loading: false };
 const SHORT_CONVS = 4; // 「全部」里聊天只列几个，多的点「查看全部」
@@ -2944,8 +2944,10 @@ function setHtml(el, html) {
 
 function renderShell() {
   const conv = currentConv();
-  $('#welcome').hidden = !!conv;
+  const manager = managerChatActive();
+  $('#welcome').hidden = !!conv || manager;
   $('#chat').hidden = !conv;
+  $('#manager-chat').hidden = !manager;
   const archived = !!conv?.room.archivedAt;
   $('#chat').classList.toggle('archived', archived);
   $('#archive-note').hidden = !archived;
@@ -3294,9 +3296,9 @@ function messageHtml(roomId, m, prev, conv) {
     const editBtn = archived || m.managerTaskId ? '' : act(`data-edit="${m.seq}"`, tr('编辑'), EDIT_ICON);
     const actions = `<div class="msg-actions">${time}${copyBtn}${editBtn}${replyBtn}</div>`;
     // 联合群里把自己发的标成「你」，和对方老板的消息区分开
-    const mineName = m.managerTaskId ? `<div class="msg-name">${tr('总管 Bot · 代你派单')}</div>`
+    const mineName = m.managerTaskId ? `<div class="msg-name">${esc(tr('{name} · 代你派单', { name: managerName() }))}</div>`
       : jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
-    const avatar = m.managerTaskId ? avatarHtml('user') : userAvatarHtml();
+    const avatar = m.managerTaskId ? managerAvatar(16) : userAvatarHtml();
     return `${sep}<div class="msg user" data-seq="${m.seq}">${avatar}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${filesHtml(roomId, m.files)}${text}${actions}</div></div>`;
   }
   const dur = m.durationMs ? tr('用时 {time}', { time: fmtDur(m.durationMs) }) : '';
@@ -4356,7 +4358,7 @@ function loadDrafts() {
 }
 
 function saveDraft(key) {
-  if (!key) return;
+  if (!key || key === MANAGER_CHAT_KEY) return;
   const text = $('#input').value;
   if (text.trim()) S.drafts[key] = text;
   else delete S.drafts[key];
@@ -4488,19 +4490,22 @@ window.addEventListener('popstate', (e) => {
 
 async function openConv(key, { keepFocus = false, stayList = false, fromHistory = false, preserveSidebar = false } = {}) {
   releaseLiveHold();
+  const manager = key === MANAGER_CHAT_KEY && isLocalHost();
   const c = parseKey(key);
   const room = c && roomById(c.roomId);
-  if (!room) return;
-  if (!preserveSidebar) setArchiveView(!!room.archivedAt);
+  if (!room && !manager) return;
+  if (!preserveSidebar) setArchiveView(!!room?.archivedAt);
   if (!stayList) enterMobileChat(key, { fromHistory }); // 手机上点开聊天就切到聊天页；启动时留在列表
-  if (c.dm && !S.openedDms.has(key)) S.openedDms.set(key, Date.now());
+  if (c?.dm && !S.openedDms.has(key)) S.openedDms.set(key, Date.now());
   const switching = S.current !== key;
   if (switching) {
     // 要打开的聊天在收起的收纳组里（比如从搜索里点过来）：先展开收纳组。私聊列表只由自己的箭头控制。
-    expandRoomFolder(room);
+    if (room) expandRoomFolder(room);
     closeFind();
-    saveDraft(S.current);
-    stashAttachments(S.current); // 还没发出去的图片跟着这个会话收起来，切回来时还在
+    if (!managerChatActive()) {
+      saveDraft(S.current);
+      stashAttachments(S.current); // 还没发出去的图片跟着这个会话收起来，切回来时还在
+    }
     closeAtPanel();
     if (S.replyTo?.imageAction) S.imageReplyDrafts.set(S.current, S.replyTo);
     cancelReply();
@@ -4508,7 +4513,7 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   }
   S.current = key;
   SIDE_NAV.key = key;
-  if (switching) {
+  if (switching && room) {
     S.newBelow = 0;
     loadDraft(key);
     restoreAttachments(key);
@@ -4519,6 +4524,7 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   renderConvs();
   revealSideItem(key); // 群多的时候，打开的这个可能在侧栏下面看不见
   renderShell();
+  if (manager) return openManagerConversation({ keepFocus, stayList });
   if (!S.messages.has(c.key)) $('#messages').innerHTML = '';
   if (!(await loadMessages(c)) || S.current !== key) return;
   restoreImageReplyDraft(currentConv());
@@ -4767,12 +4773,12 @@ function handleEvent(ev) {
     case 'permission-request':
       S.permissions.set(ev.id, ev);
       if (currentConv()?.roomId === ev.roomId) keepBottom(renderLive);
-      queueManagerBotRefresh();
+      if (managerChatActive()) queueManagerBotRefresh();
       break;
     case 'permission-done':
       S.permissions.delete(ev.id);
       if (currentConv()?.roomId === ev.roomId) keepBottom(renderLive);
-      queueManagerBotRefresh();
+      if (managerChatActive()) queueManagerBotRefresh();
       break;
     case 'approval-mode':
       setApprovalMode(ev.mode);
@@ -4786,6 +4792,7 @@ function handleEvent(ev) {
       break;
     case 'user-profile':
       applyUserProfile(ev.profile);
+      if (managerChatActive() && managerUI.chat) renderManagerConversation(managerUI.chat);
       break;
     case 'rooms': {
       const wasArchived = !!currentConv()?.room.archivedAt;
@@ -4794,12 +4801,12 @@ function handleEvent(ev) {
       syncJointMembers();
       buildMentionRes();
       buildMentionItems();
-      if (S.current && !currentConv()) S.current = null;
+      if (S.current && !currentConv() && !managerChatActive()) S.current = null;
       renderConvsAfterMotion();
       renderShell();
       refreshArchivedReader(wasArchived);
       renderEngines(); // 侧栏的黄色提醒只管有聊天用到的程序
-      queueManagerBotRefresh();
+      if (managerPanelOpen()) queueManagerBotRefresh();
       break;
     }
     case 'cleared':
@@ -4915,8 +4922,9 @@ function connect() {
       renderConvs();
       // 手机上停在列表页重连时，别自动跳进原来的聊天
       const stayList = isNarrow() && !document.documentElement.classList.contains('mobile-chat');
-      if (currentConv()) openConv(S.current, { keepFocus: true, stayList, preserveSidebar: true });
+      if (currentConv() || managerChatActive()) openConv(S.current, { keepFocus: true, stayList, preserveSidebar: true });
       else renderShell();
+      if (!managerChatActive()) refreshManagerBot();
     } catch {}
   };
 }
@@ -6275,7 +6283,7 @@ function renderWeChatSettings(info) {
   const pending = WECHAT_PENDING.has(info.status);
   const room = $('#wechat-room');
   const rooms = S.rooms.filter((r) => !r.joint && !r.archivedAt);
-  if (info.managerTarget) rooms.unshift({ id: info.managerTarget, name: tr('总管 Bot') });
+  if (info.managerTarget) rooms.unshift({ id: info.managerTarget, name: info.managerName || tr('总管 Bot') });
   const requestedRoom = info.bound || pending ? info.roomId : room.value || currentConv()?.roomId || (rooms.length === 1 ? rooms[0].id : '');
   room.replaceChildren(new Option(tr('选择一个聊天'), ''), ...rooms.map((r) => new Option(r.name, r.id)));
   room.value = rooms.some((r) => r.id === requestedRoom) ? requestedRoom : '';
@@ -8048,14 +8056,20 @@ function bind() {
   list.addEventListener('click', (e) => {
     if (e.detail > 0 && finePointer()) sink.focus();
   });
+  const sideComposer = () => {
+    if (managerChatActive()) {
+      const input = $('#manager-input');
+      return input.disabled ? null : input;
+    }
+    const conv = currentConv();
+    return conv && !conv.room.archivedAt ? $('#input') : null;
+  };
   const flushSink = () => {
     const text = sink.value;
     if (!text) return;
     sink.value = '';
-    if (currentConv()?.room.archivedAt) return;
-    const el = $('#input');
-    el.focus();
-    editInput(el, el.value.length, el.value.length, text);
+    const input = sideComposer();
+    if (input) editInput(input, input.value.length, input.value.length, text);
   };
   sink.addEventListener('compositionend', () => setTimeout(flushSink));
   sink.addEventListener('input', (e) => {
@@ -8088,7 +8102,7 @@ function bind() {
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (folderId) toggleFolder(folderId);
-      else if (!currentConv()?.room.archivedAt) $('#input').focus();
+      else sideComposer()?.focus();
     }
   });
   list.addEventListener('dragend', () => {
@@ -8572,7 +8586,7 @@ function bind() {
   });
   $('#btn-user-avatar-remove').onclick = () => saveUserProfile('avatar', null);
   $('#btn-connect-desktop-workspaces').onclick = connectDesktopWorkspaces;
-  $('#btn-back').onclick = () => {
+  $('#btn-back').onclick = $('#manager-back').onclick = () => {
     if (history.state?.clawchatKey) history.back();
     else exitMobileChat();
   };
@@ -9760,13 +9774,14 @@ async function init() {
   let saved = storeGet('clawchat.current');
   if (saved && !saved.includes(':')) saved = `g:${saved}`; // 旧版本存的是群 id
   const list = conversations();
-  const first = parseKey(saved) && roomById(parseKey(saved).roomId) ? saved : list[0]?.key;
+  const canOpen = (key) => (key === MANAGER_CHAT_KEY && isLocalHost()) || !!roomById(parseKey(key)?.roomId);
+  const first = canOpen(saved) ? saved : list[0]?.key;
   // 手机上从主屏幕或书签打开带 #聊天 的地址：直接进那个聊天；普通打开先停在列表
   let deep = '';
   try {
     deep = decodeURIComponent(location.hash.slice(1));
   } catch {}
-  if (!deep || !parseKey(deep) || !roomById(parseKey(deep).roomId)) deep = '';
+  if (!canOpen(deep)) deep = '';
   renderConvs();
   if (deep) {
     history.replaceState(null, '', location.pathname + location.search);
@@ -9774,6 +9789,7 @@ async function init() {
     if (!isNarrow()) history.replaceState(null, '', location.pathname + location.search);
   } else if (first) openConv(first, { stayList: true });
   else renderShell();
+  if (!managerChatActive()) refreshManagerBot();
   bindMobileViewport();
   window.addEventListener('resize', () => renderJointBar());
   hideBoot();

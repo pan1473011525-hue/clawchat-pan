@@ -454,7 +454,7 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 
 /* ---------- 主区域 ---------- */
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
-#chat {
+#chat, #manager-chat {
   --chat-inline: max(16px, calc((100% - 1040px) / 2));
   display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative;
 }
@@ -809,11 +809,11 @@ html.icon-dsh .av-dsh::before { content: none; }
   box-shadow: var(--glass-edge), var(--glass-shadow);
 }
 .input-wrap:focus-within { border-color: var(--accent-ring); }
-#input {
+#input, #manager-input {
   flex: 1; resize: none; border: 0; background: transparent; padding: var(--input-py) var(--input-px); outline: none; box-shadow: none;
   max-height: 240px; min-height: 32px; line-height: var(--input-lh); overflow-y: hidden; font-size: var(--input-fs); font-family: inherit; letter-spacing: inherit;
 }
-#input::placeholder { color: var(--faint); }
+#input::placeholder, #manager-input::placeholder { color: var(--faint); }
 /* 输入框里的 @成员：输入框只能显示纯文字，所以在它底下垫一层逐字对齐的文字，@ 的位置换成成员头像
    （app.js 的 renderInputMirror）。有 @ 时输入框自己的字变透明，只留光标和选中的底色。
    字号、行高、内边距、字体、字距、换行规则必须和 #input 一模一样，不然 iPhone 上光标和字会对不上 */
@@ -905,8 +905,10 @@ html.icon-dsh .av-dsh::before { content: none; }
 #wechat-qr-image { image-rendering: pixelated; background: white; border-radius: 8px; }
 #wechat-pin { width: 7em; max-width: 100%; }
 
-#manager-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
-.manager-grant-box { margin-top: 8px; overflow-x: auto; }
+#manager-fields { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+#manager-settings { --settings-action-gap: 9px; }
+#manager-avatar-preview .avatar { width: 38px; height: 38px; }
+.manager-grant-box { overflow-x: auto; }
 .manager-grant-box > .hint { padding: 0 12px; }
 .manager-grant-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .manager-grant-table th, .manager-grant-table td { padding: 7px 8px; text-align: center; border-bottom: .5px solid var(--line); }
@@ -914,22 +916,37 @@ html.icon-dsh .av-dsh::before { content: none; }
 .manager-grant-table td, .manager-grant-table thead th:not(:first-child) { white-space: nowrap; }
 .manager-grant-table tbody tr:last-child > * { border-bottom: 0; }
 .manager-grant-table input { accent-color: var(--accent); }
-.manager-controls, .manager-compose { display: flex; gap: 8px; align-items: end; justify-content: flex-end; margin-top: 8px; }
-.manager-compose { margin-bottom: 8px; }
-.manager-compose textarea {
-  flex: 1; min-width: 0; padding: 7px 9px; resize: vertical; font: inherit; color: var(--text);
-  background: var(--fill); border: .5px solid var(--line); border-radius: 7px;
+.manager-controls { display: flex; gap: 8px; align-items: end; justify-content: flex-end; margin-top: 8px; }
+#manager-status:empty { display: none; }
+
+#manager-head {
+  display: flex; align-items: center; gap: 10px; flex: none; height: 52px; padding: 0 12px 0 20px;
+  background: var(--glass); box-shadow: var(--glass-edge);
 }
-.manager-request { border-bottom: .5px solid var(--line); }
-.manager-request:last-child { border-bottom: 0; }
-.manager-request summary { padding: 9px 12px; cursor: pointer; overflow-wrap: anywhere; }
-.manager-request summary small { color: var(--muted); margin-inline-start: 8px; white-space: nowrap; }
-.manager-request-body { padding: 0 12px 10px; font-size: 13px; overflow-wrap: anywhere; }
-.manager-request-body p { margin: 8px 0; white-space: pre-wrap; }
-.manager-request-body small, .manager-task-state { color: var(--muted); }
-.manager-request-body ul { margin: 8px 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-.manager-request-body li { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; align-items: center; }
-#manager-status:empty, #manager-history:empty { display: none; }
+.manager-avatar { display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.avatar.manager-avatar { background: var(--accent-soft); color: var(--accent); }
+img.manager-avatar { object-fit: cover; }
+#manager-back { display: none; }
+#manager-scroller { flex: 1; min-height: 0; overflow-y: auto; padding: 16px var(--chat-inline); user-select: text; }
+.manager-empty { text-align: center; color: var(--muted); font-size: 13px; margin: 12vh 0 0; }
+.manager-chat-caption { color: var(--muted); font-size: 11px; margin: 0 4px 5px; }
+.manager-message .bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
+.manager-task-list { margin-top: 8px; padding: 8px 10px; border-radius: 9px; background: var(--glass); font-size: 12px; }
+.manager-task-list summary { color: var(--muted); cursor: pointer; }
+.manager-task-list ul { display: grid; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
+.manager-task-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.manager-task-state { color: var(--muted); }
+.manager-message.agent .msg-body { align-items: flex-start; }
+#manager-composer { padding: 6px var(--chat-inline) 14px; }
+#manager-composer .hint { text-align: center; }
+#manager-input { color: var(--text); overflow-y: auto; }
+@media (max-width: 600px) {
+  #manager-head { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 8px 0 6px; gap: 6px; }
+  #manager-head .icon-btn { width: 44px; height: 44px; }
+  #manager-back { display: grid; }
+  #manager-scroller { padding-inline: 12px; }
+  #manager-composer { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
+}
 /* 安卓客户端的连接与通知设置 */
 .android-link { flex: none; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--text); }
 
