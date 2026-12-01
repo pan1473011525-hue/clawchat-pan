@@ -9,7 +9,15 @@ export function fakeAcp(engine) {
   if (!dataDir) throw new Error('假 ACP 必须指定 CLAWCHAT_HOME');
   const dir = path.join(dataDir, 'fake-acp', engine);
   fs.mkdirSync(dir, { recursive: true });
-  const label = engine === 'dsh' ? 'DeepSeek Harness' : 'Gemini';
+  const workbuddy = engine === 'workbuddy';
+  const label = engine === 'dsh' ? 'DeepSeek Harness' : workbuddy ? 'WorkBuddy' : 'Gemini';
+  const valueOf = (flag) => process.argv[process.argv.indexOf(flag) + 1];
+  const transient = workbuddy && process.argv.includes('--no-session-persistence');
+  const buddyModels = [
+    { modelId: 'default', name: 'Auto', _meta: { supportsImages: true, effortOptions: [{ value: 'low' }, { value: 'high' }] } },
+    { modelId: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', _meta: { supportsImages: false, effortOptions: [{ value: 'disabled' }, { value: 'high' }, { value: 'max' }] } },
+    { modelId: 'hunyuan-fast', name: 'Hunyuan Fast', _meta: { supportsImages: true, supportsReasoning: false } },
+  ];
   const patchAt = process.argv.indexOf('--patch');
   const config = patchAt < 0 ? null : fs.readFileSync(process.argv[patchAt + 1], 'utf8');
   const flash = '["deepseek-official","deepseek-flash"]';
@@ -20,7 +28,19 @@ export function fakeAcp(engine) {
   const send = (data) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...data })}\n`);
   const reply = (id, result) => send({ id, result });
   const update = (data) => send({ method: 'session/update', params: { sessionId: session.id, update: data } });
-  const persist = () => fs.writeFileSync(path.join(dir, `${session.id}.json`), JSON.stringify(session));
+  const persist = () => {
+    if (!transient) fs.writeFileSync(path.join(dir, `${session.id}.json`), JSON.stringify(session));
+  };
+  const select = (id, currentValue, options) => ({ id, category: id, type: 'select', currentValue, options });
+  const buddyConfig = () => [
+    select('mode', session.mode, ['default', 'acceptEdits', 'dontAsk', 'bypassPermissions'].map((value) => ({ value }))),
+    select('model', session.model, buddyModels.map((item) => ({ value: item.modelId, name: item.name }))),
+    select('thought_level', session.effort, [
+      ...(buddyModels.find((item) => item.modelId === session.model)?._meta?.effortOptions || []),
+      { value: 'enabled' },
+    ]),
+  ];
+  const buddyState = () => ({ models: { currentModelId: session.model, availableModels: buddyModels }, configOptions: buddyConfig() });
   const configOptions = () => engine !== 'dsh' ? [] : [
     {
       id: 'model', category: 'model', type: 'select', currentValue: session.model,
@@ -32,7 +52,17 @@ export function fakeAcp(engine) {
     },
   ];
   function finish(req, decision) {
-    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `（假的 ${label}）${decision || '做完了'}` } });
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `（假的 ${label}）${decision || '做完了'}` },
+      ...(workbuddy && { _meta: { 'codebuddy.ai/responseModelId': session.model === 'default' ? 'hunyuan-fast' : session.model } }),
+    });
+    if (workbuddy) {
+      const credit = (amount, total) => update({ sessionUpdate: 'usage_update', cost: { amount, currency: '' }, _meta: {
+        'codebuddy.ai/requestId': 'turn', 'codebuddy.ai/requestCredits': { turn: total },
+      } });
+      credit(1.25, 1.25);
+      credit(0.5, 1.75);
+      credit(0.5, 1.75);
+    }
     reply(req.id, { stopReason: 'end_turn' });
   }
   const input = readline.createInterface({ input: process.stdin });
@@ -50,14 +80,16 @@ export function fakeAcp(engine) {
     }
     switch (req.method) {
       case 'initialize':
-        reply(req.id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: engine === 'agy' || hasVision }, sessionCapabilities: { close: {}, resume: {} } } });
+        reply(req.id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: engine === 'agy' || workbuddy || hasVision }, loadSession: workbuddy, sessionCapabilities: { close: {}, resume: {} } } });
         break;
       case 'session/new':
         session = { id: randomUUID(), cwd: p.cwd, turns: [], decisions: [], config, args: process.argv.slice(2),
-          ...(engine === 'dsh' && { model: hasVision ? flash : legacyFlash, effort: 'high' }) };
+          ...(engine === 'dsh' && { model: hasVision ? flash : legacyFlash, effort: 'high' }),
+          ...(workbuddy && { model: 'default', effort: 'low', mode: valueOf('--permission-mode') }) };
         persist();
-        reply(req.id, { sessionId: session.id, configOptions: configOptions() });
+        reply(req.id, { sessionId: session.id, ...(workbuddy ? buddyState() : { configOptions: configOptions() }) });
         break;
+      case 'session/load':
       case 'session/resume': {
         const file = path.join(dir, `${p.sessionId}.json`);
         if (!fs.existsSync(file)) { send({ id: req.id, error: { code: -32602, message: 'session not found' } }); break; }
@@ -67,10 +99,23 @@ export function fakeAcp(engine) {
         }
         session = JSON.parse(fs.readFileSync(file, 'utf8'));
         session.args = process.argv.slice(2);
-        reply(req.id, { configOptions: configOptions() });
+        if (workbuddy) update({ sessionUpdate: 'usage_update', cost: { amount: 500, currency: '' } });
+        reply(req.id, workbuddy ? buddyState() : { configOptions: configOptions() });
         break;
       }
       case 'session/set_config_option':
+        if (workbuddy) {
+          const setting = buddyConfig().find((item) => item.id === p.configId);
+          if (!setting?.options.some((item) => item.value === p.value)) {
+            send({ id: req.id, error: { code: -32602, message: 'unsupported WorkBuddy setting' } });
+            break;
+          }
+          session[p.configId === 'thought_level' ? 'effort' : p.configId] = p.value;
+          if (p.configId === 'model') session.effort = 'enabled';
+          persist();
+          reply(req.id, buddyState());
+          break;
+        }
         if (p.configId === 'model' && p.value === flash) session.model = p.value;
         else if (p.configId === 'reasoning_effort' && session.model === flash && ['low', 'high', 'max'].includes(p.value)) session.effort = p.value;
         else { send({ id: req.id, error: { code: -32602, message: 'unsupported setting' } }); break; }
@@ -80,7 +125,7 @@ export function fakeAcp(engine) {
       case 'session/prompt': {
         const body = p.prompt.filter((block) => block.type === 'text').map((block) => block.text).join('\n');
         session.turns.push(body);
-        if (engine === 'dsh') session.images = (session.images || 0) + p.prompt.filter((block) => block.type === 'image').length;
+        if (engine === 'dsh' || workbuddy) session.images = (session.images || 0) + p.prompt.filter((block) => block.type === 'image').length;
         persist();
         if (!/审批测试/.test(body)) { finish(req); break; }
         const id = `approval-${randomUUID()}`;

@@ -1,0 +1,20 @@
+{
+  "跟随 WorkBuddy Code 的设置": "Follow WorkBuddy Code settings",
+  "极简": "Minimal",
+  "请先安装 WorkBuddy Code CLI": "Install WorkBuddy Code CLI first",
+  "在终端运行 codebuddy 登录 WorkBuddy 账号": "Run codebuddy in a terminal to sign in to WorkBuddy",
+  "WorkBuddy Code CLI 装好了。在终端运行 codebuddy，用 WorkBuddy 账号登录。": "WorkBuddy Code CLI is installed. Run codebuddy in a terminal and sign in with your WorkBuddy account.",
+  "腾讯 · WorkBuddy Code": "Tencent · WorkBuddy Code",
+  "登录说明": "Sign-in guide",
+  "连接 WorkBuddy Code 后显示可用模型": "Connect WorkBuddy Code to see available models",
+  "最近一轮消耗 {n} 积分": "Last turn used {n} credits",
+  "收到 WorkBuddy 的用量后，显示最近一轮积分消耗": "Credits used will appear after a turn reports usage",
+  "账户余额与明细": "Account balance and details",
+  "暂时读不到 WorkBuddy 模型。请在终端运行 codebuddy 检查登录后再试。": "WorkBuddy models are temporarily unavailable. Run codebuddy in a terminal to check sign-in, then try again.",
+  "WorkBuddy 未能应用当前聊天的权限模式": "WorkBuddy could not apply this chat’s permission mode",
+  "WorkBuddy 未能应用所选模型或思考强度": "WorkBuddy could not apply the selected model or reasoning effort",
+  "找不到 WorkBuddy Code CLI，请在「设置 → 程序与模型」安装": "WorkBuddy Code CLI was not found. Install it in Settings → Engines & Models.",
+  "请从 WorkBuddy 当前账号的模型列表中选择": "Choose a model available to the current WorkBuddy account",
+  "关闭思考": "Reasoning off",
+  "开启": "On"
+}

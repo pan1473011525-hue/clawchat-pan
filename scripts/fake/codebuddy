@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+import { fakeAcp } from './acp.mjs';
+if (process.argv.includes('--version')) process.stdout.write('2.186.0-fake\n');
+else fakeAcp('workbuddy');

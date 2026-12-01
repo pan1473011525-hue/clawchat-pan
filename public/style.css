@@ -769,6 +769,12 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .av-dsh::before { content: 'H'; font-weight: 650; font-size: 0.72em; }
 html.icon-dsh .av-dsh { background-color: white; background-image: var(--ds-icon, url('/icons/deepseek.png')); background-size: 112% 112%; }
 html.icon-dsh .av-dsh::before { content: none; }
+.av-workbuddy { position: relative; border-radius: 23%; background-color: #cdf1dd; color: #205b45; }
+.av-workbuddy::before {
+  content: ''; position: absolute; inset: 26% 18%; border-radius: 23%;
+  background: radial-gradient(circle at 30% 50%, #d3ffe2 0 12%, transparent 15%),
+    radial-gradient(circle at 70% 50%, #d3ffe2 0 12%, transparent 15%), #28664b;
+}
 .composer-row { display: flex; gap: 8px; align-items: flex-end; }
 .round-btn {
   width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--glass); color: var(--muted);

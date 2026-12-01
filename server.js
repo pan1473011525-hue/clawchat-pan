@@ -170,8 +170,7 @@ function roomStartDefaults() {
   for (const [a, m] of Object.entries(s.models || {})) if (AGENTS[a] && validModel(engineOf(a), m)) models[a] = String(m || '');
   for (const [a, e] of Object.entries(s.efforts || {})) {
     if (!AGENTS[a]) continue;
-    const allowed = effortsFor(a, models[a]);
-    if (!e || !allowed.length || allowed.includes(e)) efforts[a] = String(e || '');
+    if (validEffort(a, models[a], e)) efforts[a] = String(e || '');
   }
   return { ...ROOM_DEFAULTS, models, efforts };
 }
@@ -179,22 +178,34 @@ function roomStartDefaults() {
 function validModel(engine, id, custom = false) {
   if (engine === 'dsh') return !id || id === HARNESS_MODEL.id;
   const models = engines[engine]?.models;
+  if (engine === 'workbuddy') return !id || !!models?.some((model) => model.id === id);
   return !id || custom || !models?.length || models.some((m) => m.id === id);
 }
 
 // 成员用的是哪个程序（多开的 ChatGPT2 和 ChatGPT 一样用 codex）
 const engineOf = (a) => AGENTS[a]?.engine;
 // 存中文原文，用的时候再按当前语言翻译（模块加载时还不知道界面是什么语言）
-const EFFORT_LABEL = { low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极限' };
+const EFFORT_LABEL = { none: '关闭思考', enabled: '开启', minimal: '极简', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极限' };
 const effortLabel = (id) => (EFFORT_LABEL[id] ? tr(EFFORT_LABEL[id]) : id);
 
 // 某位在某个模型下能选哪些思考强度：Claude 固定那几档；Codex、DeepSeek 看模型目录（「默认」就看默认模型）
 function effortsFor(agent, modelId) {
   if (engineOf(agent) === 'claude') return engines.claude?.efforts || [];
   if (engineOf(agent) === 'dsh') return HARNESS_MODEL.efforts;
+  return selectedModel(agent, modelId)?.efforts || [];
+}
+
+function selectedModel(agent, id) {
   const e = engines[engineOf(agent)] || {};
-  const model = e.models?.find((m) => m.id === (modelId || e.defaultModel));
-  return model?.efforts || [];
+  return e.models?.find((model) => model.id === (id || e.defaultModel));
+}
+
+function validEffort(agent, id, effort) {
+  if (!effort) return true;
+  const allowed = effortsFor(agent, id);
+  if (allowed.length) return allowed.includes(effort);
+  // WorkBuddy 有目录时能确认模型明确不支持思考。离线时保留用户以前的设置。
+  return engineOf(agent) !== 'workbuddy' || !selectedModel(agent, id)?.effortsKnown;
 }
 
 // 这个模型有没有快速模式（目前只有 GPT 有）：返回模型目录里的说明，比如「2x speed, increased usage」
@@ -209,7 +220,7 @@ function fastFor(agent, modelId) {
 function agentTiers(agent, room) {
   if (engineOf(agent) === 'grok') return null;
   const e = engines[engineOf(agent)] || {};
-  const models = (e.models || []).filter((m) => m.id && m.id !== 'auto').map((m) => ({ id: m.id, name: m.name || m.id, efforts: effortsFor(agent, m.id) }));
+  const models = (e.models || []).filter((m) => m.id && m.id !== 'auto').map((m) => ({ id: m.id, name: m.name || m.id, efforts: effortsFor(agent, m.id).filter((effort) => EFFORT_ORDER.includes(effort)) }));
   return { models, model: room.models?.[agent] || e.defaultModel || '', effort: room.efforts?.[agent] || '' };
 }
 
@@ -219,9 +230,10 @@ function fastName(agent, on, modelId) {
   return speed ? tr('快速模式（约 {speed} 倍速，额度按 2.5 倍消耗）', { speed }) : tr('快速模式（额度按 2.5 倍消耗）');
 }
 
-function effortName(agent, id) {
+function effortName(agent, id, modelId) {
   if (id) return effortLabel(id);
-  const def = engines[engineOf(agent)]?.defaultEffort;
+  const engine = engineOf(agent);
+  const def = engine === 'workbuddy' ? selectedModel(agent, modelId)?.defaultEffort : engines[engine]?.defaultEffort;
   return def ? tr('默认（{label}）', { label: effortLabel(def) }) : tr('默认');
 }
 
@@ -390,7 +402,7 @@ function normalizeRoom(body, creating, room = null) {
     // 列表外的模型只能走「自定义模型」：界面上先试过能用，才会带着 custom 标记提交
     const custom = Array.isArray(body.custom) ? body.custom : [];
     const keep = (agent) => (room?.models?.[agent] || '') === out.models[agent]; // 原来就在用的不重新校验
-    const owner = { claude: 'Claude', gpt: tr('当前的 Codex'), deepseek: 'DeepSeek', dsh: 'DeepSeek Harness', glm: 'GLM', gemini: 'Gemini', grok: 'Grok', cursor: 'Cursor', api: 'API' };
+    const owner = { claude: 'Claude', gpt: tr('当前的 Codex'), deepseek: 'DeepSeek', dsh: 'DeepSeek Harness', glm: 'GLM', gemini: 'Gemini', grok: 'Grok', cursor: 'Cursor', api: 'API', workbuddy: 'WorkBuddy' };
     for (const a of Object.keys(AGENTS)) {
       if (!keep(a) && !validModel(engineOf(a), out.models[a], custom.includes(a))) {
         throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: owner[AGENTS[a].base || a], model: out.models[a] }));
@@ -401,8 +413,7 @@ function normalizeRoom(body, creating, room = null) {
     const efforts = { ...ROOM_DEFAULTS.efforts, ...room?.efforts };
     for (const a of Object.keys(AGENTS)) {
       if (body.efforts?.[a] !== undefined) efforts[a] = String(body.efforts[a] || '').trim();
-      const allowed = effortsFor(a, (out.models || room?.models || {})[a]);
-      if (efforts[a] && allowed.length && !allowed.includes(efforts[a])) {
+      if (!validEffort(a, (out.models || room?.models || {})[a], efforts[a])) {
         // 换了模型、新模型不支持原来的强度：退回默认，而不是报错
         if (body.efforts?.[a] !== undefined) throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: AGENTS[a].name, effort: effortLabel(efforts[a]) }));
         efforts[a] = '';
@@ -468,9 +479,9 @@ function normalizeRoom(body, creating, room = null) {
       }
       const model = cur.model ?? groupModels[a];
       if (v.effort !== undefined) cur.effort = String(v.effort || '').trim();
-      const allowed = effortsFor(a, model);
-      if (cur.effort && allowed.length && !allowed.includes(cur.effort)) {
-        if (v.effort !== undefined) throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: AGENTS[a].name, effort: effortLabel(cur.effort) }));
+      const effort = cur.effort ?? (engineOf(a) === 'workbuddy' ? (out.efforts || room?.efforts)?.[a] : undefined);
+      if (!validEffort(a, model, effort)) {
+        if (v.effort !== undefined) throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: AGENTS[a].name, effort: effortLabel(effort) }));
         cur.effort = ''; // 换了模型、新模型不支持原来的强度：退回默认
       }
       if (v.fast !== undefined) cur.fast = !!v.fast;
@@ -481,6 +492,18 @@ function normalizeRoom(body, creating, room = null) {
       next[a] = cur;
     }
     out.dmSettings = next;
+  }
+  if (out.models || out.efforts) {
+    // 群强度改动后，使用另一模型的 WorkBuddy 私聊也要重新检查继承的档位。
+    const dmSettings = out.dmSettings || room?.dmSettings || {};
+    for (const [agent, setting] of Object.entries(dmSettings)) {
+      if (engineOf(agent) !== 'workbuddy') continue;
+      const model = setting.model ?? (out.models || room?.models)?.[agent];
+      const effort = setting.effort ?? (out.efforts || room?.efforts)?.[agent];
+      if (validEffort(agent, model, effort)) continue;
+      out.dmSettings ??= { ...dmSettings };
+      out.dmSettings[agent] = { ...setting, effort: '' };
+    }
   }
   return out;
 }
@@ -765,7 +788,7 @@ function inspectViewPath(file, roomId) {
     throw httpError(404, tr('找不到这个文件，可能已经被移走或删掉了'));
   }
   const data = fs.realpathSync(DATA_DIR);
-  const denied = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config', '.claude', '.codex', '.grok', '.cursor', '.gemini', 'Library/Keychains', 'Library/Cookies']
+  const denied = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config', '.claude', '.codex', '.grok', '.cursor', '.gemini', '.codebuddy', '.workbuddy', 'Library/Keychains', 'Library/Cookies']
     .map((p) => path.join(os.homedir(), p)).concat(['/Library/Keychains', '/private/etc', '/private/var/db']);
   const blocked = () => httpError(403, tr('这个位置的文件不能在手机上打开'));
   for (const dir of denied) {
@@ -1217,7 +1240,7 @@ async function api(req, res, url, access = 'local') {
   if (method === 'POST' && parts[0] === 'engines' && parts[1] === 'update') {
     // DeepSeek 用的就是 Claude Code，更新它就是更新 Claude Code
     const { engine } = await readBody(req);
-    if (!['claude', 'codex', 'grok', 'cursor', 'gemini'].includes(engine)) return send(res, 400, { error: tr('不认识这个程序') });
+    if (!['claude', 'codex', 'grok', 'cursor', 'gemini', 'workbuddy'].includes(engine)) return send(res, 400, { error: tr('不认识这个程序') });
     // 同一个程序同时只更新一次：Claude Code 有四个「更新」按钮（Claude Code、DeepSeek、GLM、API），连着点不会并发跑两次
     if (!enginesUpdating.has(engine)) enginesUpdating.set(engine, updateEngine(engine).finally(() => enginesUpdating.delete(engine)));
     const result = await enginesUpdating.get(engine);
@@ -1449,7 +1472,7 @@ async function api(req, res, url, access = 'local') {
       for (const a of new Set([...switched, ...effortSwitched, ...reset])) hub.clearTier(room.id, a);
       // 关掉「AI 自己选」：它们自己选的档一起作废，以后（包括重新打开时）都从老板设的档开始
       if (patch.autoSwitch?.mode === 'off') for (const a of Object.keys(room.aiTiers || {})) hub.clearTier(room.id, a);
-      for (const a of effortSwitched) hub.notice(room.id, tr('{name} 的思考强度换成了「{effort}」{when}', { name: AGENTS[a].name, effort: effortName(a, patch.efforts[a]), when: when(a) }));
+      for (const a of effortSwitched) hub.notice(room.id, tr('{name} 的思考强度换成了「{effort}」{when}', { name: AGENTS[a].name, effort: effortName(a, patch.efforts[a], room.models?.[a]), when: when(a) }));
       for (const a of fastSwitched) hub.notice(room.id, tr('{name} 换成了{speed}{when}', { name: AGENTS[a].name, speed: fastName(a, room.fast[a], room.models?.[a]), when: when(a) }));
       // 私聊里手动改了谁的模型或思考强度：同样以老板选的为准
       if (patch.dmSettings) {
@@ -1469,7 +1492,7 @@ async function api(req, res, url, access = 'local') {
           if (!room.dmSettings[a] && was.own) hub.notice(room.id, tr('私聊里的 {name} 恢复成和群里一样的设置{when}', { name, when: when(a) }), a);
           else {
             if ((now.models[a] || '') !== (was.models[a] || '')) hub.notice(room.id, tr('私聊里的 {name} 换成了 {model}{when}', { name, model: modelName(a, now.models[a]), when: tail }), a);
-            if ((now.efforts[a] || '') !== (was.efforts[a] || '')) hub.notice(room.id, tr('私聊里的 {name} 的思考强度换成了「{effort}」{when}', { name, effort: effortName(a, now.efforts[a]), when: tail }), a);
+            if ((now.efforts[a] || '') !== (was.efforts[a] || '')) hub.notice(room.id, tr('私聊里的 {name} 的思考强度换成了「{effort}」{when}', { name, effort: effortName(a, now.efforts[a], now.models?.[a]), when: tail }), a);
             if (!!now.fast?.[a] !== !!was.fast?.[a]) hub.notice(room.id, tr('私聊里的 {name} 换成了{speed}{when}', { name, speed: fastName(a, now.fast[a], now.models[a]), when: tail }), a);
           }
         }
@@ -1889,7 +1912,8 @@ function engineSummary() {
   const cu = engines.cursor;
   const cursor = !cu?.path ? 'Cursor 没装' : `Cursor CLI ${cu.version || '?'}（${cu.loggedIn ? '已登录' : '没登录'}）${cu.ok ? '' : `，${cu.error || '用不了'}`}`;
   const api = !engines.api?.hasKey ? 'API 没填 Key' : `API（借 Claude Code，${engines.api.models?.length || 0} 个模型）${engines.api.ok ? '' : `，${engines.api.keyError || '用不了'}`}`;
-  return [one('Claude Code', engines.claude), one('Codex', engines.codex), deepseek, glm, gemini, grok, cursor, api].join(' · ');
+  return [one('Claude Code', engines.claude), one('Codex', engines.codex), deepseek, glm, gemini,
+    one('WorkBuddy Code', engines.workbuddy), grok, cursor, api].join(' · ');
 }
 
 // 上次升级后新版本没能启动、重启脚本已经退回原来的版本：告诉界面（只说一次）
