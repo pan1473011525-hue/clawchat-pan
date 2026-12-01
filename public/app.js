@@ -1245,6 +1245,13 @@ function currentConv() {
   return { ...c, room };
 }
 
+// WorkBuddy 单聊也有快捷 @，群里的私聊仍直接写给对方。
+function canMention(conv) {
+  if (!conv || conv.dm) return false;
+  const { members } = conv.room;
+  return members.length > 1 || baseOf(members[0]) === 'workbuddy';
+}
+
 // 这条消息显示在不在这个会话里：AI 之间的私聊只显示在被找的那一位的私聊里
 function inConv(conv, m) {
   if (m.pm) return !!conv.dm && pmHome(m) === conv.dm;
@@ -2782,19 +2789,17 @@ function renderShell() {
   entry.innerHTML = group && !dm
     ? `<span class="muted">${tr('私聊')}</span>${modelOrder.map((a) => `<button class="dm-btn" data-dm="${esc(a)}" title="${esc(tr('私聊 {name}', { name: agentLabel(a) }))}">${avatarHtml(a)}</button>`).join('')}<button class="dm-btn dm-more" data-dm-menu title="${tr('私聊')}" aria-label="${tr('私聊')}"><span class="dm-stack">${modelOrder.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="dm-label">${tr('私聊')}</span>${CHEVRON_SVG}${uiIcon('chat', 18, 'dm-icon')}</button>`
     : '';
-  const hideMentions = !!dm || !group;
+  const hideMentions = !canMention(conv);
   $('#group-tools').hidden = hideMentions;
-  $('#composer-target').hidden = hideMentions;
-  // 手机上的 @ 按钮：只有群聊（两位以上）才有；私聊、单聊藏起来
+  $('#composer-target').hidden = !!dm || !group;
+  // 手机上的 @ 按钮与桌面的快捷 @ 使用同一显示条件。
   $('#btn-at').hidden = hideMentions;
   $('#btn-at').title = tr('提到谁（@）');
   $('#btn-at').setAttribute('aria-label', tr('提到谁'));
   if (hideMentions) closeAtPanel();
-  setHtml($('#mention-all-icons'), modelAgents(room.members).map((a) => avatarHtml(a)).join(''));
-  document.querySelectorAll('[data-mention]').forEach((b) => {
-    const id = b.dataset.who;
-    b.hidden = id ? !room.members.includes(id) : false;
-  });
+  const allIcons = $('#mention-all-icons');
+  allIcons.parentElement.hidden = !!dm || !group;
+  setHtml(allIcons, allIcons.parentElement.hidden ? '' : modelOrder.map((a) => avatarHtml(a)).join(''));
   renderTargets(room, dm);
   const hint = $('#dm-hint');
   hint.hidden = !dm;
@@ -3444,8 +3449,8 @@ function fitEditor(ta) {
 // 发出去前 cleanMentions 会换回来，没改的话和原文一模一样
 function toTagForm(text) {
   const conv = currentConv();
-  const members = conv && !conv.dm && conv.room.members.length > 1 ? conv.room.members : [];
-  if (!members.length) return text;
+  if (!canMention(conv)) return text;
+  const { members } = conv.room;
   return text.replace(MENTION_TAG_RE, (all, pre, name, sp) =>
     members.includes(MENTION_WHO[name.toLowerCase()]) ? `${pre}@${MENTION_GAP}${name}${sp ? MENTION_SEP : ''}` : all,
   );
@@ -4972,13 +4977,14 @@ buildMentionRes();
 // 输入框里会显示成标签的 @成员：[{ start, end, who, gap, name }]（画标签、管光标都用这一份，判断一致）
 function mentionTokens(text) {
   const conv = currentConv();
-  const members = conv && !conv.dm && conv.room.members.length > 1 ? [...conv.room.members, ...(conv.room.jointMembers || []).map((m) => m.key)] : [];
-  if (!members.length) return [];
+  if (!canMention(conv)) return [];
+  const { room } = conv;
+  const members = [...room.members, ...(room.jointMembers || []).map((m) => m.key)];
   const out = [];
   for (const m of text.matchAll(MENTION_SHOW_RE)) {
     if (m.index > 0 && /[A-Za-z0-9_.]/.test(text[m.index - 1])) continue; // me@all 这种不算
     const who = MENTION_WHO[m[2].toLowerCase()] || 'all';
-    if (who !== 'all' && !members.includes(who)) continue;
+    if (who === 'all' ? room.members.length < 2 : !members.includes(who)) continue;
     out.push({ start: m.index, end: m.index + m[0].length, who, gap: m[1], name: m[2] });
   }
   return out;
@@ -5132,11 +5138,12 @@ function hideMentionMenu() {
 function updateMentionMenu(from) {
   if (fieldOf(from)) S.mentionEl = fieldOf(from);
   const conv = currentConv();
-  const mq = conv && !conv.dm && conv.room.members.length > 1 ? mentionQuery() : null;
+  const mq = canMention(conv) ? mentionQuery() : null;
   if (!mq) return hideMentionMenu();
-  const allowed = new Set([...conv.room.members, ...(conv.room.jointMembers || []).map((m) => m.key)]);
+  const { room } = conv;
+  const allowed = new Set([...room.members, ...(room.jointMembers || []).map((m) => m.key)]);
   const items = MENTION_ITEMS.filter(
-    (it) => (it.id === 'all' || allowed.has(it.id)) && (!mq.q || [it.label.toLowerCase(), ...it.keys].some((k) => k.startsWith(mq.q))),
+    (it) => (it.id === 'all' ? room.members.length > 1 : allowed.has(it.id)) && (!mq.q || [it.label.toLowerCase(), ...it.keys].some((k) => k.startsWith(mq.q))),
   );
   if (!items.length) return hideMentionMenu();
   const keepIndex = S.mention && S.mention.q === mq.q ? S.mention.index : 0;
@@ -5177,8 +5184,8 @@ function placeMentionMenu() {
 // 只换「@」后面那个看不见的空隙，后面紧跟的普通空格换成全角空格；cleanMentions 还原后和粘贴的原文一字不差
 function pastedMentions(text) {
   const conv = currentConv();
-  const members = conv && !conv.dm && conv.room.members.length > 1 ? conv.room.members : [];
-  if (!members.length) return text;
+  if (!canMention(conv)) return text;
+  const { members } = conv.room;
   const names = Object.keys(MENTION_WHO).sort((x, y) => y.length - x.length).map(escRe).join('|');
   let out = '';
   let last = 0;
@@ -5586,10 +5593,13 @@ function closeAtPanel() {
 
 function atPanelHtml() {
   const conv = currentConv();
-  if (!conv) return '';
-  const people = [...conv.room.members, ...(conv.room.jointMembers || []).filter((m) => !m.mine).map((m) => m.key)]
-    .map((a) => `<button type="button" class="at-person" data-at-insert="${esc(jointDisplayFor(conv.room, a))}">${avatarHtml(a)}<span>${esc(jointDisplayFor(conv.room, a))}</span></button>`)
+  if (!canMention(conv)) return '';
+  const { room } = conv;
+  const people = [...modelAgents(room.members), ...(room.jointMembers || []).filter((m) => !m.mine).map((m) => m.key)]
+    .map((a) => `<button type="button" class="at-person" data-at-insert="${esc(jointDisplayFor(room, a))}">${avatarHtml(a)}<span>${esc(jointDisplayFor(room, a))}</span></button>`)
     .join('');
+  const title = `<div class="at-title">${tr('提到谁')}</div>`;
+  if (room.members.length < 2) return `${title}<div class="at-people">${people}</div>`;
   const allPerson = `<button type="button" class="at-person" data-at-all><span class="at-all-avatar">@</span><span>${tr('所有人')}</span></button>`;
   const sel = $('#default-target');
   const options = sel
@@ -5614,7 +5624,7 @@ function atPanelHtml() {
   } else {
     targetSection = `<div class="at-sep"></div><div class="at-title">${tr('不 @ 时发给')}</div><div class="at-targets">${options}</div>`;
   }
-  return `<div class="at-title">${tr('提到谁')}</div><div class="at-people">${people}${allPerson}</div>${targetSection}`;
+  return `${title}<div class="at-people">${people}${allPerson}</div>${targetSection}`;
 }
 
 function fitAtPanel() {
@@ -5630,7 +5640,7 @@ function toggleAtPanel() {
   if (!panel) return;
   if (!panel.hidden) return void (panel.hidden = true);
   const conv = currentConv();
-  if (!conv || conv.dm || conv.room.members.length < 2) return;
+  if (!canMention(conv)) return;
   panel.innerHTML = atPanelHtml();
   panel.hidden = false;
   fitAtPanel();
