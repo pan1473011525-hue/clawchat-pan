@@ -38,6 +38,7 @@ const S = {
   pinned: true, // 是不是贴着最底下（消息列表变高时继续贴着；自己往上翻、跳到某条消息时就不贴了）
   messages: new Map(), // 会话 key（g:群 / d:群:成员）-> message[]，每个会话各存各取，私聊不会被群消息挤掉
   imageGroups: new Map(), // 群和图组编号 -> 各版本的消息（可以分散在多页）
+  imageSelections: new Map(), // 每个出图气泡当前选中的成品
   imageViewer: null,
   imageReplyDrafts: new Map(), // 切换聊天时保留未发出的图位及版本
   bounds: new Map(), // 会话 key -> { first, last, hasEarlier, hasLater }：这个会话已经取到哪一段
@@ -2902,72 +2903,54 @@ function rememberImageGroups(roomId, messages) {
   }
 }
 
-function imageGroupView(roomId, id) {
-  const records = [...(S.imageGroups.get(imageGroupKey(roomId, id))?.values() || [])];
-  records.sort((a, b) => a.imageGroup.slot - b.imageGroup.slot || a.imageGroup.version - b.imageGroup.version);
-  const latest = new Map(records.map((m) => [m.imageGroup.slot, m]));
-  return { records, latest };
+function savedGroupImages(roomId, id) {
+  return [...(S.imageGroups.get(imageGroupKey(roomId, id))?.values() || [])]
+    .sort((a, b) => a.imageGroup.slot - b.imageGroup.slot || a.imageGroup.version - b.imageGroup.version);
 }
 
 const canActOnImage = (conv, m) => conv && !conv.room.joint && !m.pm && conv.room.members.includes(m.from)
   && inConv(conv, m) && (!conv.dm || m.from === conv.dm);
 
-function imageGroupContent(conv, m) {
-  const { id, anchorSeq, updateSeq } = m.imageGroup;
-  const { records, latest } = imageGroupView(conv.roomId, id);
-  if (anchorSeq !== updateSeq) {
-    const added = records.filter((version) => version.imageGroup.updateSeq === updateSeq);
-    const picked = added.at(-1) || m;
-    const { slot, version, parentSeq } = picked.imageGroup;
-    const text = parentSeq !== undefined ? tr('第 {slot} 张已更新至 V{version}', { slot, version })
-      : tr('已添加 {n} 张图片', { n: added.length || 1 });
-    return `<button type="button" class="image-group-update" data-image-open="${picked.seq}">${esc(text)} ${uiIcon('chevron-right', 13)}</button>`;
-  }
-  const running = S.runs.find((r) => r.roomId === conv.roomId && r.imageGroup?.id === id && inConv(conv, r.imageGroup));
-  const size = Math.max(running?.imageGroup.size || 0, [...latest.keys()].at(-1) || 1);
-  const visible = size > 4 ? 3 : size;
-  const label = running?.imageStartedAt ? tr('已完成 {n} 张 · 正在生图', { n: latest.size })
-    : tr('{n} 张图片', { n: latest.size });
-  const thumbs = Array.from({ length: visible }, (_, i) => {
-    const slot = i + 1;
-    const ref = latest.get(slot);
-    if (!ref) {
-      const hint = running?.imageStartedAt ? tr('第 {slot} 张尚未完成', { slot }) : tr('第 {slot} 张未生成', { slot });
-      return `<div class="image-group-thumb image-group-pending" data-image-slot="${slot}"
-        role="img" aria-label="${esc(hint)}" title="${esc(hint)}"><span>${slot}</span></div>`;
-    }
-    const { version } = ref.imageGroup;
-    const hint = tr('第 {slot} 张 · V{version}', { slot, version });
-    return `<button type="button" class="image-group-thumb" data-image-open="${ref.seq}" data-image-slot="${slot}" title="${esc(hint)}" aria-label="${esc(hint)}">
-      <img src="${generatedImageUrl(conv.roomId, ref)}" alt="" loading="lazy">
-      <span class="image-group-number">${slot}</span>${version > 1 ? `<span class="image-group-version">V${version}</span>` : ''}</button>`;
-  }).join('');
-  const extras = running?.imageStartedAt ? size - visible : [...latest.keys()].filter((slot) => slot > visible).length;
-  const more = extras ? `<button type="button" class="image-group-thumb image-group-more" data-image-more
-    aria-label="${esc(tr('查看全部图片'))}">+${extras}</button>` : '';
-  return `<div class="image-group-head"><span>${esc(label)}</span>${canActOnImage(conv, m)
-    ? `<button type="button" class="image-group-extend" data-image-extend>${tr('继续出图')}</button>` : ''}</div>
-    <div class="image-group-strip" style="--image-columns:${visible + (more ? 1 : 0)}">${thumbs}${more}</div>`;
+function imageRailHtml(roomId, images, selected) {
+  return images.map((m) => `<button type="button" class="image-rail-pick" data-image-pick="${m.seq}"
+    aria-pressed="${m.seq === selected}" aria-label="${esc(tr('第 {slot} 张 · V{version}', m.imageGroup))}">
+    <img src="${generatedImageUrl(roomId, m)}" alt="" loading="lazy"></button>`).join('');
+}
+
+function imageGroupContent(roomId, m) {
+  // 每条图片消息只展示该轮确认保存的成品。修订记录有自己的消息位置。
+  const saved = m.imageGroup ? savedGroupImages(roomId, m.imageGroup.id).filter((ref) => ref.imageGroup.updateSeq === m.seq) : [];
+  const images = saved.length ? saved : [m];
+  const key = m.imageGroup && imageGroupKey(roomId, `${m.imageGroup.id}:${m.seq}`);
+  const main = images.find((ref) => ref.seq === S.imageSelections.get(key)) || images[0];
+  if (key) S.imageSelections.set(key, main.seq);
+  const rail = images.length > 1 ? `<div class="image-rail" role="group" aria-label="${esc(tr('选择图片'))}">${imageRailHtml(roomId, images, main.seq)}</div>` : '';
+  return `<div class="image-bubble${rail ? ' has-image-rail' : ''}">
+    <button class="image-hero" type="button" data-image-open="${main.seq}" aria-label="${esc(tr('查看大图'))}">
+      <img src="${generatedImageUrl(roomId, main)}" alt="" loading="lazy">
+    </button>${rail}</div>`;
 }
 
 function imageGroupHtml(conv, m) {
-  return `<div class="image-group${m.imageGroup.anchorSeq === m.seq ? ' image-group-card' : ''}"
-    data-image-group="${esc(m.imageGroup.id)}" data-image-message="${m.seq}">${imageGroupContent(conv, m)}</div>`;
+  const group = m.imageGroup ? ` data-image-group="${esc(m.imageGroup.id)}"` : '';
+  return `<div${group} data-image-message="${m.seq}">${imageGroupContent(conv.roomId, m)}</div>`;
 }
 
-function refreshImageGroups(conv, id = null) {
-  if (!conv) return;
+function refreshImageGroups(conv, id) {
   for (const card of document.querySelectorAll('#messages [data-image-group]')) {
-    if (id && card.dataset.imageGroup !== id) continue;
+    if (card.dataset.imageGroup !== id) continue;
     const m = S.imageGroups.get(imageGroupKey(conv.roomId, card.dataset.imageGroup))?.get(Number(card.dataset.imageMessage));
     if (!m) continue;
     const focus = document.activeElement;
     const keep = card.contains(focus) && [...focus.attributes].find((attr) =>
-      ['data-image-slot', 'data-image-open', 'data-image-more', 'data-image-extend'].includes(attr.name));
-    setHtml(card, imageGroupContent(conv, m));
+      attr.name === 'data-image-pick' || attr.name === 'data-image-open');
+    const scroll = card.querySelector('.image-rail')?.scrollTop || 0;
+    setHtml(card, imageGroupContent(conv.roomId, m));
+    const rail = card.querySelector('.image-rail');
+    if (rail) rail.scrollTop = scroll;
     if (keep && !focus.isConnected) card.querySelector(`[${keep.name}="${CSS.escape(keep.value)}"]`)?.focus({ preventScroll: true });
   }
-  if (S.imageViewer?.roomId === conv.roomId && (!id || S.imageViewer.id === id)) renderImageViewerControls();
+  if (S.imageViewer?.roomId === conv.roomId && S.imageViewer.id === id) renderImageViewerControls();
 }
 
 function filesHtml(roomId, files) {
@@ -3084,7 +3067,9 @@ function messageHtml(roomId, m, prev, conv) {
     : '';
   // 私聊里的回复：可以转到群里（转过的就不再显示）
   const forwardBtn = m.dm && m.text && conv.room.members.length > 1 && !isForwarded(roomId, m.seq) ? act(`data-forward="${m.seq}"`, tr('发到群里'), FORWARD_ICON) : '';
-  const actions = `<div class="msg-actions">${copyBtn}${speakBtn}${forwardBtn}${replyBtn}${time}</div>`;
+  const imageActions = m.imageGroup && canActOnImage(conv, m)
+    ? act('data-image-edit', tr('修改这张'), EDIT_ICON) + act('data-image-extend', tr('继续出图'), uiIcon('plus', 16)) : '';
+  const actions = `<div class="msg-actions">${copyBtn}${speakBtn}${forwardBtn}${replyBtn}${imageActions}${time}</div>`;
   // AI 之间的私聊：标明谁私下发给谁、什么时候发的
   const jr = roomById(roomId);
   const shownFrom = jr?.joint ? m.fromName || jointDisplayFor(jr, m.from) : agentLabel(m.from);
@@ -3092,8 +3077,9 @@ function messageHtml(roomId, m, prev, conv) {
     ? `${esc(agentLabel(m.from))}<span class="pm-arrow">→</span>${esc(agentLabel(m.pm))}<span class="side-tag pm-tag" title="${tr('它们之间的私聊，群里其他成员看不到')}">${tr('AI 私聊')}</span><span class="pm-time">${esc(fmtPmTime(m.ts))}</span>`
     : `${esc(shownFrom)}${S.jointMembers?.[m.from] && !S.jointMembers[m.from].mine ? `<span class="side-tag joint-tag">${tr('远程')}</span>` : ''}`;
   const bubble = m.text ? `<div class="bubble">${mdCached(m.text)}</div>` : '';
-  const visuals = m.imageGroup ? imageGroupHtml(conv, m) : imagesHtml(roomId, m.images);
-  return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${visuals}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
+  const generated = m.generatedImage && m.images?.length;
+  const visuals = generated ? imageGroupHtml(conv, m) : imagesHtml(roomId, m.images);
+  return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${visuals}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
 }
 
 function convMessages(conv) {
@@ -4508,7 +4494,6 @@ function handleEvent(ev) {
       S.queued = ev.queued || [];
       setRuns(ev.runs || []);
       renderConvs();
-      refreshImageGroups(currentConv());
       keepBottom(renderLive);
       break;
     case 'permission-request':
@@ -4551,6 +4536,7 @@ function handleEvent(ev) {
       for (const key of S.imageReplyDrafts.keys()) if (parseKey(key)?.roomId === ev.roomId) S.imageReplyDrafts.delete(key);
       S.clearGen.set(ev.roomId, (S.clearGen.get(ev.roomId) || 0) + 1); // 清空前发出去的取消息请求，回来也不要了
       for (const key of S.imageGroups.keys()) if (key.startsWith(`${ev.roomId}:`)) S.imageGroups.delete(key);
+      for (const key of S.imageSelections.keys()) if (key.startsWith(`${ev.roomId}:`)) S.imageSelections.delete(key);
       if (S.imageViewer?.roomId === ev.roomId) closeLightbox();
       dropRoomAttachments(ev.roomId);
       const cur = currentConv();
@@ -7285,6 +7271,8 @@ function openLightbox(src, opts = {}) {
   if (!opts.imageGroup) {
     S.imageViewer = null;
     $('#lightbox-gallery').hidden = true;
+    $('#lightbox-image-rail').hidden = true;
+    box.classList.remove('has-image-rail');
   }
   box.classList.toggle('has-image-group', !!opts.imageGroup);
   const img = box.querySelector('img');
@@ -7326,27 +7314,26 @@ function openLightbox(src, opts = {}) {
   reportDragRegions();
 }
 
-async function openImageViewer(id, seq = null) {
+async function openImageViewer(id, seq) {
   const conv = currentConv();
   if (!conv) return;
-  let { records, latest } = imageGroupView(conv.roomId, id);
+  let records = savedGroupImages(conv.roomId, id);
   const origin = records[0]?.imageGroup.anchorSeq;
   // 只加载了较晚的改版消息时，补齐旧图组，无需切走当前聊天。
-  const lookup = records.some((m) => m.seq === origin) && (seq === null || records.some((m) => m.seq === seq)) ? null : origin ?? seq;
+  const lookup = records.some((m) => m.seq === origin) && records.some((m) => m.seq === seq) ? null : origin ?? seq;
   if (lookup !== null) {
     const gen = S.clearGen.get(conv.roomId) || 0;
     try {
       const res = await api('GET', `/api/rooms/${conv.roomId}/messages?limit=1&conv=${encodeURIComponent(convTag(conv))}&around=${lookup}`);
       if (S.current !== conv.key || (S.clearGen.get(conv.roomId) || 0) !== gen) return;
       rememberImageGroups(conv.roomId, res.imageGroups || []);
-      ({ records, latest } = imageGroupView(conv.roomId, id));
+      records = savedGroupImages(conv.roomId, id);
     } catch (err) {
       toast(err.message);
       return;
     }
   }
-  const chosen = seq === null ? [...latest.values()].find((m) => m.imageGroup.slot >= 4) || latest.values().next().value
-    : records.find((m) => m.seq === seq);
+  const chosen = records.find((m) => m.seq === seq);
   if (!chosen || !inConv(conv, chosen)) return;
   const focus = S.imageViewer?.focus || document.activeElement;
   S.imageViewer = { roomId: conv.roomId, id, seq: chosen.seq, focus };
@@ -7357,25 +7344,44 @@ async function openImageViewer(id, seq = null) {
 function imageViewerSelection() {
   if (!S.imageViewer) return {};
   const { roomId, id, seq } = S.imageViewer;
-  const { records, latest } = imageGroupView(roomId, id);
+  const records = savedGroupImages(roomId, id);
   const m = records.find((record) => record.seq === seq);
-  return { m, versions: m && records.filter((record) => record.imageGroup.slot === m.imageGroup.slot),
-    images: [...latest.values()] };
+  if (!m) return {};
+  return { m, versions: records.filter((record) => record.imageGroup.slot === m.imageGroup.slot),
+    images: records.filter((record) => record.imageGroup.updateSeq === m.imageGroup.updateSeq) };
 }
 
 function showImageViewerImage(m) {
   S.imageViewer.seq = m.seq;
   openLightbox(generatedImageUrl(S.imageViewer.roomId, m), { imageGroup: true, name: m.images[0].id });
-  renderImageViewerControls();
+  renderImageViewerControls(true);
 }
 
-function renderImageViewerControls() {
+function renderImageViewerControls(revealSelection = false) {
   const { m, versions, images } = imageViewerSelection();
   if (!m) return;
   const box = $('#lightbox-gallery');
+  const rail = $('#lightbox-image-rail');
+  rail.setAttribute('aria-label', tr('选择图片'));
   const focus = document.activeElement;
+  const focusedPick = rail.contains(focus) && focus.dataset.imagePick;
+  const scroll = rail.scrollTop;
+  rail.hidden = images.length < 2;
+  $('#lightbox').classList.toggle('has-image-rail', !rail.hidden);
+  setHtml(rail, rail.hidden ? '' : imageRailHtml(S.imageViewer.roomId, images, m.seq));
+  if (!rail.hidden) {
+    rail.scrollTop = scroll;
+    const pick = rail.querySelector(`[data-image-pick="${m.seq}"]`);
+    if (revealSelection && pick) {
+      const bounds = rail.getBoundingClientRect();
+      const selected = pick.getBoundingClientRect();
+      if (selected.top < bounds.top) rail.scrollTop += selected.top - bounds.top - 3;
+      else if (selected.bottom > bounds.bottom) rail.scrollTop += selected.bottom - bounds.bottom + 3;
+    }
+    if (focusedPick && !focus.isConnected) rail.querySelector(`[data-image-pick="${CSS.escape(focusedPick)}"]`)?.focus({ preventScroll: true });
+  }
   const control = box.contains(focus) && [...focus.attributes].find((attr) => attr.name.startsWith('data-image-view-'));
-  const pos = images.findIndex((record) => record.imageGroup.slot === m.imageGroup.slot);
+  const pos = images.findIndex((record) => record.seq === m.seq);
   const arrow = (offset, icon, label, disabled) => `<button type="button" class="image-view-arrow" data-image-view-step="${offset}"
     title="${esc(label)}" aria-label="${esc(label)}"${disabled ? ' disabled' : ''}>${uiIcon(icon, 16)}</button>`;
   const versionsHtml = versions.length > 1 ? `<select data-image-view-version aria-label="${esc(tr('图片版本'))}">${versions
@@ -7396,7 +7402,7 @@ function renderImageViewerControls() {
 function stepImageViewer(offset) {
   const { m, images } = imageViewerSelection();
   if (!m) return;
-  const index = images.findIndex((image) => image.imageGroup.slot === m.imageGroup.slot);
+  const index = images.findIndex((image) => image.seq === m.seq);
   const next = images[index + offset];
   if (next) showImageViewerImage(next);
 }
@@ -7411,7 +7417,7 @@ const lbZoom = (() => {
   const dist = ([a, b]) => Math.hypot(a.x - b.x, a.y - b.y);
   const mid = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   function down(e) {
-    if (e.target.closest('.lb-save, #lightbox-gallery')) return;
+    if (e.target.closest('.lb-save, #lightbox-gallery, #lightbox-image-rail')) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 1) moved = false;
     const list = [...pts.values()];
@@ -7446,7 +7452,7 @@ const lbZoom = (() => {
   }
   // 点一下：没在拖、没放大就关掉；双击：放大 / 复原
   function tap(e) {
-    if (e.target.closest('.lb-save, #lightbox-gallery')) return;
+    if (e.target.closest('.lb-save, #lightbox-gallery, #lightbox-image-rail')) return;
     if (moved) return void (moved = false);
     const now = Date.now();
     if (now - lastTap < 300 && e.target.tagName === 'IMG') {
@@ -7469,6 +7475,8 @@ function closeLightbox(restoreFocus = true) {
   const focus = S.imageViewer?.focus;
   S.imageViewer = null;
   $('#lightbox-gallery').hidden = true;
+  $('#lightbox-image-rail').hidden = true;
+  box.classList.remove('has-image-rail');
   animateThen(box, 'leaving', 180, () => {
     box.hidden = true;
     lbZoom.reset();
@@ -7880,14 +7888,30 @@ function bind() {
     const b = e.target.closest('.dm-btn');
     const conv = currentConv();
     if (b && conv && b.dataset.dm) openConv(`d:${conv.roomId}:${b.dataset.dm}`);
-    const gallery = e.target.closest('[data-image-open], [data-image-more], [data-image-extend]');
+    const gallery = e.target.closest('[data-image-open], [data-image-pick], [data-image-edit], [data-image-extend]');
     if (gallery && conv) {
-      const card = gallery.closest('[data-image-group]');
+      const card = gallery.closest('.msg')?.querySelector('[data-image-message]');
+      const hero = card?.querySelector('[data-image-open]');
+      if (!hero) return;
       const id = card.dataset.imageGroup;
-      if (gallery.hasAttribute('data-image-extend')) {
-        const m = S.imageGroups.get(imageGroupKey(conv.roomId, id))?.get(Number(card.dataset.imageMessage));
-        if (m) startReplyTo(m, 'extend');
-      } else openImageViewer(id, gallery.hasAttribute('data-image-open') ? Number(gallery.dataset.imageOpen) : null);
+      const seq = Number(gallery.dataset.imagePick ?? hero.dataset.imageOpen);
+      const m = id ? S.imageGroups.get(imageGroupKey(conv.roomId, id))?.get(seq) : findMessage(seq);
+      if (!m) return;
+      if (gallery.hasAttribute('data-image-pick')) {
+        S.imageSelections.set(imageGroupKey(conv.roomId, `${id}:${card.dataset.imageMessage}`), seq);
+        hero.dataset.imageOpen = seq;
+        hero.querySelector('img').src = generatedImageUrl(conv.roomId, m);
+        for (const button of card.querySelectorAll('[data-image-pick]')) button.setAttribute('aria-pressed', String(button === gallery));
+        gallery.focus({ preventScroll: true });
+      } else if (gallery.hasAttribute('data-image-edit')) {
+        startReplyTo(m, 'revise');
+      } else if (gallery.hasAttribute('data-image-extend')) {
+        startReplyTo(m, 'extend');
+      } else if (id) {
+        openImageViewer(id, seq);
+      } else {
+        openLightbox(generatedImageUrl(conv.roomId, m), { name: m.images[0].id });
+      }
       return;
     }
     const img = e.target.closest('img.zoomable');
@@ -7917,6 +7941,16 @@ function bind() {
   $('#btn-reply-cancel').onclick = cancelReply;
   $('#btn-update-badge').onclick = updateFromBadge;
   $('#lightbox').onclick = (e) => lbZoom.tap(e);
+  $('#lightbox-image-rail').onclick = (e) => {
+    e.stopPropagation();
+    const pick = e.target.closest('[data-image-pick]');
+    if (!pick) return;
+    const m = imageViewerSelection().images?.find((ref) => ref.seq === Number(pick.dataset.imagePick));
+    if (m && m.seq !== S.imageViewer.seq) {
+      pick.focus({ preventScroll: true });
+      showImageViewerImage(m);
+    }
+  };
   $('#lightbox-gallery').onclick = (e) => {
     e.stopPropagation();
     const btn = e.target.closest('button');
@@ -7940,6 +7974,16 @@ function bind() {
   for (const t of ['pointerup', 'pointercancel']) $('#lightbox').addEventListener(t, (e) => lbZoom.up(e));
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('#lightbox').hidden) closeLightbox();
+    const pick = e.target.closest?.('.image-rail [data-image-pick]');
+    if (pick && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+      const picks = [...pick.parentElement.querySelectorAll('[data-image-pick]')];
+      const index = picks.indexOf(pick);
+      const next = e.key === 'Home' ? picks[0] : e.key === 'End' ? picks.at(-1)
+        : picks[index + (e.key === 'ArrowUp' ? -1 : 1)];
+      e.preventDefault();
+      if (next) { next.focus(); next.click(); }
+      return;
+    }
     if (S.imageViewer && !e.target.closest?.('select') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
       stepImageViewer(e.key === 'ArrowLeft' ? -1 : 1);
