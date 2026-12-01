@@ -20,6 +20,7 @@ import { getUsage, onUsageChange, seedCodexUsage } from './lib/usage.js';
 import { agyShown } from './lib/antigravity.js';
 import { HARNESS_MODEL } from './lib/acp.js';
 import { WeChatBridge } from './lib/wechat.js';
+import { ManagerBot } from './lib/manager-bot.js';
 import { attachmentName, attachmentPath, readAttachment, saveAttachment } from './lib/attachments.js';
 import { agentWorkspace, archiveGroupMessage, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
@@ -56,7 +57,8 @@ const hub = new Hub(store, {
   retainCodex: true,
   run: (id, opts) => (AGENTS[id]?.remote ? joint.host.run(id, opts) : opts.room?.joint ? joint.guarded(opts.room.id, id, opts, opts.messages) : runAgent(id, opts)),
 });
-const wechat = new WeChatBridge({ hub, store, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
+const manager = new ManagerBot({ hub, store });
+const wechat = new WeChatBridge({ hub, store, manager, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
 const clients = new Set();
 const remoteClients = new Set(); // 其中从手机（经 Tailscale）连进来的：关掉手机访问时马上断开
 const joint = setupJoint({ store, hub, runAgent, port: PORT, appVersion: JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version, publicHost });
@@ -71,6 +73,7 @@ let engines = {}; // 启动后异步检测，检测完之前界面显示「检�
 const archiveWarnings = new Map();
 hub.on('event', (ev) => {
   wechat.onHubEvent(ev);
+  if (ev.type === 'status' || ev.type === 'rooms' || (ev.type === 'message' && ev.message.from === 'system')) manager.schedule();
   const data = `data: ${JSON.stringify(ev)}\n\n`;
   for (const res of clients) res.write(data);
   if (ev.type !== 'message' || ev.message.from === 'system' || ev.message.dm || ev.message.pm) return;
@@ -1137,6 +1140,20 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, info);
     }
   }
+  if (parts[0] === 'manager-bot' && parts.length === 1) {
+    if (access !== 'local') return send(res, 403, { error: 'forbidden' });
+    if (method === 'GET') return send(res, 200, manager.view());
+    if (method === 'POST') {
+      const body = (await readBody(req)) || {};
+      if (body.action === 'settings') {
+        manager.configure(body);
+        return send(res, 200, manager.view());
+      }
+      if (body.action === 'message') return send(res, 202, { id: manager.submit(body.text) });
+      if (body.action === 'stop') return send(res, 200, { reply: manager.stop('', body.id) });
+      return send(res, 400, { error: 'bad request' });
+    }
+  }
   if (parts[0] === 'wechat' && parts.length === 1) {
     if (access !== 'local') return send(res, 403, { error: 'forbidden' });
     if (method === 'GET') return send(res, 200, wechat.view());
@@ -2058,7 +2075,7 @@ let pendingTimer = null;
 let pendingInstaller = null;
 let installingRelease = false;
 let releaseHandoff = false;
-const allIdle = () => !hub.runs.size && !hub.sideRuns.size;
+const allIdle = () => !hub.runs.size && !hub.sideRuns.size && !manager.busy();
 
 function clearPendingRestart() {
   clearTimeout(pendingTimer);
@@ -2143,17 +2160,18 @@ async function restartWhenIdle() {
 const activeUsageEngines = new Set();
 const lastTurnUsageRefresh = { grok: 0, gemini: 0 };
 hub.on('event', (ev) => {
-  if (ev.type !== 'status') return;
-  const nowRunning = new Set((ev.runs || []).map((r) => AGENTS[r.agent]?.engine).filter((e) => e === 'grok' || e === 'gemini'));
-  for (const prev of activeUsageEngines) {
-    if (!nowRunning.has(prev) && Date.now() - lastTurnUsageRefresh[prev] > 5000) {
-      lastTurnUsageRefresh[prev] = Date.now();
-      if (prev === 'grok') readGrokRateLimits();
-      else if (prev === 'gemini') readGeminiRateLimits();
+  if (ev.type === 'status') {
+    const nowRunning = new Set((ev.runs || []).map((r) => AGENTS[r.agent]?.engine).filter((e) => e === 'grok' || e === 'gemini'));
+    for (const prev of activeUsageEngines) {
+      if (!nowRunning.has(prev) && Date.now() - lastTurnUsageRefresh[prev] > 5000) {
+        lastTurnUsageRefresh[prev] = Date.now();
+        if (prev === 'grok') readGrokRateLimits();
+        else if (prev === 'gemini') readGeminiRateLimits();
+      }
     }
-  }
-  activeUsageEngines.clear();
-  for (const e of nowRunning) activeUsageEngines.add(e);
+    activeUsageEngines.clear();
+    for (const e of nowRunning) activeUsageEngines.add(e);
+  } else if (ev.type !== 'manager-bot') return;
   if (!pendingRestart || !allIdle()) return;
   clearTimeout(pendingTimer);
   pendingTimer = setTimeout(restartWhenIdle, 2000);
@@ -2164,6 +2182,7 @@ function shutdown(exitCode) {
   if (shuttingDown) return;
   shuttingDown = true;
   clearPendingRestart();
+  manager.close();
   wechat.close();
   joint.close();
   const released = hub.shutdown();

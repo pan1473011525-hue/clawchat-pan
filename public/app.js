@@ -2687,7 +2687,7 @@ function highlight(text, q) {
 const plainText = (t) => String(t).replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
 
 // 「谁说的」：AI 之间的私聊写成「Claude → DeepSeek」
-const speakerOf = (m) => (m.from === 'user' ? tr('我') : m.pm ? `${agentName(m.from)} → ${agentName(m.pm)}` : agentName(m.from));
+const speakerOf = (m) => (m.managerTaskId ? tr('总管 Bot') : m.from === 'user' ? tr('我') : m.pm ? `${agentName(m.from)} → ${agentName(m.pm)}` : agentName(m.from));
 
 const SP = { q: '', tab: 'all', from: '', room: '', res: null, active: 0, seq: 0, loading: false };
 const SHORT_CONVS = 4; // 「全部」里聊天只列几个，多的点「查看全部」
@@ -3291,11 +3291,13 @@ function messageHtml(roomId, m, prev, conv) {
     const edited = m.editOf
       ? `<button class="quote edit-quote" data-jump="${m.editOf.seq}" title="${tr('跳到原消息')}"><b>${tr('修改了')}</b><span>${esc(String(m.editOf.text || '').replace(/\s+/g, ' '))}</span></button>`
       : '';
-    const editBtn = archived ? '' : act(`data-edit="${m.seq}"`, tr('编辑'), EDIT_ICON);
+    const editBtn = archived || m.managerTaskId ? '' : act(`data-edit="${m.seq}"`, tr('编辑'), EDIT_ICON);
     const actions = `<div class="msg-actions">${time}${copyBtn}${editBtn}${replyBtn}</div>`;
     // 联合群里把自己发的标成「你」，和对方老板的消息区分开
-    const mineName = jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
-    return `${sep}<div class="msg user" data-seq="${m.seq}">${userAvatarHtml()}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${filesHtml(roomId, m.files)}${text}${actions}</div></div>`;
+    const mineName = m.managerTaskId ? `<div class="msg-name">${tr('总管 Bot · 代你派单')}</div>`
+      : jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
+    const avatar = m.managerTaskId ? avatarHtml('user') : userAvatarHtml();
+    return `${sep}<div class="msg user" data-seq="${m.seq}">${avatar}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${filesHtml(roomId, m.files)}${text}${actions}</div></div>`;
   }
   const dur = m.durationMs ? tr('用时 {time}', { time: fmtDur(m.durationMs) }) : '';
   // 过程步骤展开时才画出来（长对话里攒了上千步，一直放在页面上会拖慢整个聊天记录）
@@ -4765,10 +4767,12 @@ function handleEvent(ev) {
     case 'permission-request':
       S.permissions.set(ev.id, ev);
       if (currentConv()?.roomId === ev.roomId) keepBottom(renderLive);
+      queueManagerBotRefresh();
       break;
     case 'permission-done':
       S.permissions.delete(ev.id);
       if (currentConv()?.roomId === ev.roomId) keepBottom(renderLive);
+      queueManagerBotRefresh();
       break;
     case 'approval-mode':
       setApprovalMode(ev.mode);
@@ -4795,6 +4799,7 @@ function handleEvent(ev) {
       renderShell();
       refreshArchivedReader(wasArchived);
       renderEngines(); // 侧栏的黄色提醒只管有聊天用到的程序
+      queueManagerBotRefresh();
       break;
     }
     case 'cleared':
@@ -4830,6 +4835,9 @@ function handleEvent(ev) {
       break;
     case 'wechat':
       if ($('#dlg-settings').open) refreshWeChatSettings();
+      break;
+    case 'manager-bot':
+      queueManagerBotRefresh();
       break;
     case 'engines':
       S.engines = ev.engines || {};
@@ -6266,7 +6274,8 @@ function renderWeChatSettings(info) {
   WECHAT.info = info;
   const pending = WECHAT_PENDING.has(info.status);
   const room = $('#wechat-room');
-  const rooms = S.rooms.filter((r) => !r.joint);
+  const rooms = S.rooms.filter((r) => !r.joint && !r.archivedAt);
+  if (info.managerTarget) rooms.unshift({ id: info.managerTarget, name: tr('总管 Bot') });
   const requestedRoom = info.bound || pending ? info.roomId : room.value || currentConv()?.roomId || (rooms.length === 1 ? rooms[0].id : '');
   room.replaceChildren(new Option(tr('选择一个聊天'), ''), ...rooms.map((r) => new Option(r.name, r.id)));
   room.value = rooms.some((r) => r.id === requestedRoom) ? requestedRoom : '';
@@ -6296,7 +6305,8 @@ function renderWeChatSettings(info) {
     confirm: tr('请在手机微信上确认。'),
     pin: tr('请输入手机微信显示的验证码。'),
     connecting: tr('已绑定，正在连接微信…'),
-    connected: tr('已绑定微信'),
+    connected: info.roomId === info.managerTarget && !info.managerEnabled
+      ? tr('微信已绑定，总管 Bot 当前未启用。') : tr('已绑定微信'),
     paused: tr('微信收发已暂停'),
     reconnecting: tr('已绑定，微信正在重连…'),
     reauthorize: tr('微信授权已过期，请重新扫码。'),
@@ -6343,6 +6353,7 @@ async function changeWeChat(action, fields = {}) {
 }
 
 async function openSettings(tab = 'general') {
+  if (tab === 'manager' && !isLocalHost()) tab = 'general';
   const dlg = $('#dlg-settings');
   $('#quit-section').hidden = hasNative(); // Mac 应用按 ⌘Q 退出；Windows 和浏览器里在这里退出
   if (!dlg.open) {
@@ -6353,6 +6364,7 @@ async function openSettings(tab = 'general') {
   reportDragRegions();
   showSettingsTab(tab);
   renderUserProfile();
+  if (tab === 'manager') refreshManagerBot();
   renderEngines();
   renderUsage();
   if (tab === 'engines') refreshUsage();
@@ -8525,6 +8537,7 @@ function bind() {
     }),
   );
   $('#btn-app-settings').onclick = () => openSettings();
+  initManagerBot();
   $('#btn-archive').onclick = (e) => {
     setArchiveView(!S.archiveView);
     renderConvs();

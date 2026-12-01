@@ -1,0 +1,347 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const data = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-manager-'));
+process.env.CLAWCHAT_HOME = data;
+const { Store } = await import('../lib/store.js');
+const { Hub } = await import('../lib/hub.js');
+const { MANAGER_TARGET, ManagerBot } = await import('../lib/manager-bot.js');
+const { WeChatBridge } = await import('../lib/wechat.js');
+test.after(() => fs.rmSync(data, { recursive: true, force: true }));
+
+async function until(check) {
+  const end = Date.now() + 2500;
+  while (!check() && Date.now() < end) await delay(5);
+  assert.ok(check(), '等待的状态没有出现');
+}
+
+function answer(text, session = null) {
+  return { done: Promise.resolve({ ok: true, text, session, steps: [] }), kill() {} };
+}
+
+function held() {
+  let resolve;
+  const done = new Promise((result) => { resolve = result; });
+  const handle = {
+    done, killed: false,
+    finish(text) { resolve({ ok: true, text, session: 'managed-session', steps: [] }); },
+    kill() { handle.killed = true; resolve({ ok: false, error: '已停止', steps: [] }); },
+  };
+  return handle;
+}
+
+function fixture(t, { plan, summary, worker = () => answer('完成', 'worker-session') } = {}) {
+  const store = new Store();
+  const room = (name, members) => store.createRoom({ name, members, cwd: data, permission: 'project' });
+  const first = room('广告片群', ['gpt', 'claude']);
+  const second = room('剪辑群', ['claude']);
+  const blocked = room('未授权群', ['gpt']);
+  const joint = store.createRoom({ name: '联合群', members: ['gpt'], cwd: data, joint: { role: 'guest' } });
+  const workerCalls = [];
+  const plannerCalls = [];
+  const hub = new Hub(store, { run(agent, opts) {
+    const call = { agent, ...opts };
+    workerCalls.push(call);
+    return worker(call);
+  } });
+  let saved;
+  const manager = new ManagerBot({
+    store, hub, load: () => null, save: (state) => { saved = structuredClone(state); },
+    run(agent, opts) {
+      assert.equal(opts.room.jointDiscussion, true);
+      assert.equal(opts.room.id, MANAGER_TARGET);
+      assert.equal(opts.ephemeral, true);
+      plannerCalls.push({ agent, input: JSON.parse(opts.prompt) });
+      if (!Object.hasOwn(plannerCalls.at(-1).input, '本轮请求')) return summary?.(plannerCalls.at(-1).input) || answer('两个项目都在进行');
+      const actions = plan?.({ first, second, blocked, joint }, plannerCalls.at(-1).input);
+      return answer(JSON.stringify({ actions: actions || [] }));
+    },
+  });
+  hub.on('event', (ev) => {
+    if (ev.type === 'status' || ev.type === 'rooms') manager.schedule();
+  });
+  t.after(() => { manager.close(); hub.shutdown(); });
+  return { store, hub, manager, first, second, blocked, joint, workerCalls, plannerCalls, saved: () => saved };
+}
+
+const grant = (room, patch = {}) => ({ roomId: room.id, read: true, assign: true, stop: true, ...patch });
+const config = (grants) => ({ enabled: true, agent: 'claude', grants });
+const assign = (room, agent, text) => ({ type: 'assign', roomId: room.id, agent, text });
+const getRequest = (manager, id) => manager.view().requests.find((request) => request.id === id);
+
+test('已有微信绑定切换总管，由绑定本人一次派单给两个群并原路收到结果', async (t) => {
+  const f = fixture(t, {
+    plan: ({ first, second }) => [assign(first, 'gpt', '检查开场 @Claude'), assign(second, 'claude', '检查字幕')],
+    worker: ({ agent }) => answer(agent === 'gpt' ? '开场完成\n<私聊老板>私密甲<私聊老板>私密乙</私聊老板>私密丙</私聊老板>' : '字幕完成', agent + '-session'),
+  });
+  f.manager.configure(config([grant(f.first), grant(f.second)]));
+  f.store.getState(f.first.id).sessions.gpt = 'existing-gpt-session';
+  const replies = [];
+  let sent = false;
+  const message = {
+    message_type: 1, message_id: 'test-cross-room', from_user_id: 'linked-user', context_token: 'source-context',
+    item_list: [{ type: 1, text_item: { text: '让广告片群检查开场，剪辑群检查字幕' } }],
+  };
+  let savedAccount;
+  const bridge = new WeChatBridge({
+    store: f.store, hub: f.hub, manager: f.manager, saveAccount: (account) => { savedAccount = account; },
+    api: {
+      updates(account, signal) {
+        if (account.roomId === MANAGER_TARGET && !sent) {
+          sent = true;
+          return Promise.resolve({ get_updates_buf: 'seen', msgs: [
+            { ...message, from_user_id: 'other-user' }, { ...message, group_id: 'wechat-group' }, message, message,
+          ] });
+        }
+        return new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true }));
+      },
+      send: async (account, context, text) => { replies.push({ roomId: account.roomId, context, text }); return {}; },
+    },
+  });
+  f.hub.on('event', (event) => bridge.onHubEvent(event));
+  t.after(() => bridge.close());
+  bridge.start({ botId: 'bot', userId: 'linked-user', token: 'fixture-iLink-token', roomId: f.first.id, cursor: '' });
+  bridge.setRoom(MANAGER_TARGET);
+  await until(() => replies.length === 2);
+  assert.equal(bridge.view().roomId, MANAGER_TARGET);
+  assert.equal(savedAccount.cursor, 'seen');
+  assert.equal(f.plannerCalls.length, 1);
+  assert.equal(f.workerCalls.length, 2);
+  assert.equal(f.workerCalls[0].session, 'existing-gpt-session');
+  assert.equal(f.workerCalls[0].room.permission, 'project');
+  assert.deepEqual(f.workerCalls.map(({ room, agent }) => [room.id, agent]), [[f.first.id, 'gpt'], [f.second.id, 'claude']]);
+  assert.deepEqual(f.store.getMessages(f.first.id)[0].to, ['gpt']);
+  assert.match(replies[0].text, /已接单/);
+  assert.match(replies[1].text, /开场完成[\s\S]*字幕完成/);
+  assert.doesNotMatch(replies[1].text, /私密/);
+  assert.doesNotMatch(f.store.getMessages(f.first.id).find((m) => m.from === 'gpt' && !m.dm).text, /私密/);
+  assert.deepEqual(new Set(replies.map(({ roomId, context }) => roomId + '/' + context)), new Set([MANAGER_TARGET + '/source-context']));
+  assert.doesNotMatch(JSON.stringify(f.saved()), /fixture-iLink-token|source-context|linked-user/);
+});
+
+test('汇总输入只包含已授权群的公开文字，输出只回总管', async (t) => {
+  const f = fixture(t, {
+    plan: ({ first }) => [{ type: 'read', roomId: first.id }],
+    summary(data) {
+      const text = JSON.stringify(data);
+      assert.match(text, /公布进度|可见的消息/);
+      assert.doesNotMatch(text, /老板私信|成员私信|内层私密|外层尾巴|旧记录里的尾巴|另一个群的数据/);
+      return answer('广告片开场已经完成');
+    },
+  });
+  f.manager.configure(config([grant(f.first, { assign: false, stop: false })]));
+  f.store.appendMessage(f.first.id, { from: 'user', text: '公布进度' });
+  f.store.appendMessage(f.first.id, { from: 'user', dm: 'gpt', text: '老板私信' });
+  f.store.appendMessage(f.first.id, { from: 'gpt', pm: 'claude', text: '成员私信' });
+  f.store.appendMessage(f.first.id, { from: 'gpt', text: '可见的消息<私聊老板><私聊老板>内层私密</私聊老板>外层尾巴</私聊老板>' });
+  f.hub.deliver(f.first.id, 'gpt', '旧记录<私聊老板>外层<私聊老板>内层</私聊老板>旧记录里的尾巴</私聊老板>', false, {});
+  f.store.appendMessage(f.blocked.id, { from: 'gpt', text: '另一个群的数据' });
+  const id = f.manager.submit('看看广告片群进度');
+  await until(() => getRequest(f.manager, id)?.state === 'done');
+  assert.equal(f.plannerCalls.length, 2);
+  assert.equal(f.workerCalls.length, 0);
+  assert.deepEqual(f.plannerCalls[0].input.聊天.map(({ id }) => id), [f.first.id]);
+  assert.doesNotMatch(JSON.stringify(f.plannerCalls[0].input), /公布进度/);
+  assert.equal(getRequest(f.manager, id).reply, '广告片开场已经完成');
+  assert.equal(f.store.getMessages(f.first.id).length, 6);
+});
+
+test('模型指定未经授权的群或成员时整批拒绝派单', async (t) => {
+  const f = fixture(t, {
+    plan: ({ first, second, blocked }, input) => [assign(first, 'gpt', '正常项'),
+      input.本轮请求 === '群越权' ? assign(blocked, 'gpt', '越权') : assign(second, 'gpt', '不存在的成员')],
+  });
+  f.manager.configure(config([grant(f.first), grant(f.second)]));
+  assert.throws(() => f.manager.configure(config([grant(f.joint)])), /群权限无效/);
+  for (const text of ['群越权', '成员越权']) {
+    const id = f.manager.submit(text);
+    await until(() => getRequest(f.manager, id)?.state === 'failed');
+    assert.match(getRequest(f.manager, id).reply, /核对总管 Bot 的授权/);
+  }
+  assert.equal(f.workerCalls.length, 0);
+  assert.equal(f.store.getMessages(f.first.id).length, 0);
+});
+
+test('忙碌成员等空闲再派单，状态可追问，停止只作用于本人的总管任务', async (t) => {
+  const normal = held();
+  const other = held();
+  const managed = held();
+  t.after(() => { normal.finish(''); other.finish(''); managed.finish(''); });
+  const f = fixture(t, {
+    plan: ({ first, second }) => [assign(first, 'gpt', '派单关键词'), assign(second, 'claude', '项目乙任务')],
+    worker: ({ room, prompt }) => {
+      if (room.name === '剪辑群') return other;
+      if (prompt.includes('派单关键词')) return managed;
+      if (prompt.includes('开始日常工作')) return normal;
+      return answer('正常回复', 'worker-session');
+    },
+  });
+  f.manager.configure(config([grant(f.first), grant(f.second)]));
+  f.hub.postUserMessage(f.first.id, '@ChatGPT 开始日常工作');
+  const id = f.manager.submit('请两群检查', { binding: 'owner' });
+  await until(() => getRequest(f.manager, id)?.tasks[1]?.state === 'running');
+  const status = f.manager.submit('状态 ' + id, { binding: 'owner' });
+  await until(() => getRequest(f.manager, status)?.state === 'done');
+  assert.match(getRequest(f.manager, status).reply, /排队中[\s\S]*执行中/);
+  assert.throws(() => f.manager.stop('another-owner', id), /没有找到/);
+  assert.equal(other.killed, false);
+  f.manager.stop('owner', id + '-2');
+  await until(() => getRequest(f.manager, id)?.tasks[1]?.state === 'stopped');
+  assert.equal(normal.killed, false);
+  normal.finish('日常工作已完成');
+  await until(() => getRequest(f.manager, id)?.tasks[0]?.state === 'running');
+  f.hub.postUserMessage(f.first.id, '@ChatGPT 接下来人工补充');
+  managed.finish('派单做完 @Claude');
+  await until(() => getRequest(f.manager, id)?.state === 'done' && f.workerCalls.length === 4);
+  const next = f.workerCalls.at(-1);
+  assert.match(next.prompt, /接下来人工补充/);
+  assert.doesNotMatch(next.prompt, /派单关键词/);
+  assert.equal(next.agent, 'gpt');
+  f.hub.postUserMessage(f.first.id, '请在私聊中回答', [], 'claude');
+  await until(() => f.store.getMessages(f.first.id).some((message) => message.from === 'claude'));
+  assert.equal(f.store.getMessages(f.first.id).findLast((message) => message.from === 'claude').dm, 'claude');
+});
+
+test('审批沿用目标群的卡片，撤销授权后不会把迟到的结果汇总给微信', async (t) => {
+  let approval;
+  const running = held();
+  const f = fixture(t, {
+    plan: ({ first }) => [assign(first, 'gpt', '修改项目文件')],
+    worker: ({ onApproval }) => {
+      approval = onApproval({ title: '写入文件', path: 'project.txt' });
+      return running;
+    },
+  });
+  f.manager.configure(config([grant(f.first)]));
+  const replies = [];
+  const id = f.manager.submit('修改广告片项目', { binding: 'owner', reply: (text) => replies.push(text) });
+  await until(() => getRequest(f.manager, id)?.tasks[0]?.label === '等待授权');
+  const [ask] = f.hub.pendingPermissions(f.first.id);
+  assert.ok(f.hub.resolvePermission(f.first.id, ask.id, true));
+  assert.equal(await approval, true);
+  f.manager.configure(config([grant(f.first, { assign: false })]));
+  running.finish('这条不应发到微信');
+  await until(() => replies.length === 2);
+  assert.equal(getRequest(f.manager, id).tasks[0].state, 'revoked');
+  assert.equal(running.killed, true);
+  assert.doesNotMatch(replies[1], /广告片群|这条不应发到微信/);
+});
+
+test('重启保留总管请求和收件回执，工作中的派单标为中断', async (t) => {
+  const running = held();
+  const f = fixture(t, { plan: ({ first }) => [assign(first, 'gpt', '尚未完成的派单')], worker: () => running });
+  f.manager.configure(config([grant(f.first)]));
+  const id = f.manager.submit('开始', { origin: 'one-event', binding: 'owner' });
+  await until(() => getRequest(f.manager, id)?.tasks[0]?.state === 'running');
+  const snapshot = f.saved();
+  f.manager.close();
+  const resumed = new ManagerBot({ hub: new Hub(f.store), store: f.store, load: () => snapshot, save: () => {} });
+  t.after(() => resumed.close());
+  assert.equal(getRequest(resumed, id).state, 'interrupted');
+  assert.equal(getRequest(resumed, id).tasks[0].state, 'interrupted');
+  assert.equal(resumed.submit('开始', { origin: 'one-event', binding: 'owner' }), null);
+  assert.equal(f.store.getMessages(f.first.id).filter((m) => m.managerTaskId).length, 1);
+});
+
+test('总管可以沿用明确的澄清，派单单独授权只回传状态', async (t) => {
+  const f = fixture(t, {
+    plan: ({ first }, input) => {
+      if (input.本轮请求 === '检查那个群的开场') return [{ type: 'clarify', text: '你指哪个群？' }];
+      assert.deepEqual(input.等待回答的问题, { 上次请求: '检查那个群的开场', 总管提问: '你指哪个群？' });
+      return [assign(first, 'gpt', '检查开场')];
+    },
+    worker: () => ({ done: Promise.resolve({ ok: true, text: '在项目群公布的结果', resetSession: true, steps: [] }), kill() {} }),
+  });
+  f.manager.configure(config([grant(f.first, { read: false })]));
+  const prompt = f.manager.submit('检查那个群的开场', { binding: 'owner' });
+  await until(() => getRequest(f.manager, prompt)?.state === 'done');
+  assert.equal(getRequest(f.manager, prompt).reply, '你指哪个群？');
+  const id = f.manager.submit('广告片群', { binding: 'owner' });
+  await until(() => getRequest(f.manager, id)?.state === 'done');
+  assert.equal(getRequest(f.manager, id).tasks[0].state, 'done');
+  assert.match(f.store.getMessages(f.first.id).findLast((m) => m.from === 'gpt').text, /在项目群公布的结果/);
+  assert.doesNotMatch(getRequest(f.manager, id).result, /在项目群公布的结果/);
+});
+
+test('总结阻塞且请求已满时，微信仍可查状态和停止自己的任务', async (t) => {
+  const worker = held();
+  const summary = held();
+  const f = fixture(t, {
+    plan: ({ first }, input) => input.本轮请求 === '派单'
+      ? [assign(first, 'gpt', '处理开场')] : [{ type: 'read', roomId: first.id }],
+    summary: () => summary,
+    worker: () => worker,
+  });
+  f.manager.configure(config([grant(f.first)]));
+  const id = f.manager.submit('派单', { binding: 'owner' });
+  await until(() => getRequest(f.manager, id)?.tasks[0]?.state === 'running');
+  f.manager.submit('总结', { binding: 'owner' });
+  await until(() => f.plannerCalls.length === 3);
+  for (let i = 0; i < 14; i++) f.manager.submit('等总结 ' + i, { binding: 'owner' });
+  assert.throws(() => f.manager.submit('还要派活', { binding: 'owner' }), /任务较多/);
+  const status = f.manager.submit('状态 ' + id, { binding: 'owner' });
+  assert.match(getRequest(f.manager, status).reply, /执行中/);
+  f.manager.submit('停止 ' + id, { binding: 'owner' });
+  assert.ok(worker.killed);
+  assert.equal(summary.killed, false);
+});
+
+test('等待发送的微信汇总在撤销读权限后失效', async (t) => {
+  const f = fixture(t, { plan: ({ first }) => [assign(first, 'gpt', '执行项目任务')], worker: () => answer('待发送的项目结果') });
+  f.manager.configure(config([grant(f.first)]));
+  let release;
+  const sends = [];
+  const bridge = new WeChatBridge({
+    manager: f.manager, hub: f.hub, store: f.store, saveAccount() {},
+    api: {
+      updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
+      send: (_account, _context, text) => {
+        sends.push(text);
+        return sends.length === 1 ? new Promise((resolve) => { release = () => resolve({}); }) : Promise.resolve({});
+      },
+    },
+  });
+  t.after(() => { bridge.close(); release?.(); });
+  bridge.start({ botId: 'bot', userId: 'owner', token: 'test-token', roomId: MANAGER_TARGET });
+  bridge.receive(bridge.account, {
+    message_type: 1, message_id: 'hold-first-send', from_user_id: 'owner', context_token: 'context',
+    item_list: [{ type: 1, text_item: { text: '派任务' } }],
+  });
+  await until(() => f.manager.view().requests[0]?.state === 'done' && sends.length === 1);
+  f.manager.configure(config([grant(f.first, { read: false })]));
+  release();
+  await bridge.outgoing;
+  assert.equal(sends.length, 1);
+});
+
+test('归档聊天保留授权可读的历史，并拒绝排队中的派单和新派单', async (t) => {
+  const normal = held();
+  const f = fixture(t, {
+    plan: ({ first }, input) => input.本轮请求 === '查看归档'
+      ? [{ type: 'read', roomId: first.id }] : [assign(first, 'gpt', '待派工作')],
+    worker: () => normal,
+    summary(input) {
+      assert.match(JSON.stringify(input.群聊公开消息), /归档前的公开消息/);
+      return answer('历史汇总');
+    },
+  });
+  f.manager.configure(config([grant(f.first)]));
+  f.hub.postUserMessage(f.first.id, '@ChatGPT 归档前的公开消息');
+  const pending = f.manager.submit('排队派单');
+  await until(() => getRequest(f.manager, pending)?.tasks[0]?.state === 'queued');
+  f.store.setRoomSidebarMark(f.first.id, 'archivedAt', true);
+  f.hub.emitRooms();
+  await until(() => getRequest(f.manager, pending)?.tasks[0]?.state === 'archived');
+  const denied = f.manager.submit('新派单');
+  await until(() => getRequest(f.manager, denied)?.state === 'failed');
+  assert.match(getRequest(f.manager, denied).reply, /请先恢复聊天/);
+  const query = f.manager.submit('查看归档');
+  await until(() => getRequest(f.manager, query)?.state === 'done');
+  assert.equal(getRequest(f.manager, query).reply, '历史汇总');
+  assert.equal(f.workerCalls.length, 1);
+  assert.ok(!f.store.getMessages(f.first.id).some((item) => item.managerTaskId));
+});

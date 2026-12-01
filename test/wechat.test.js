@@ -23,6 +23,35 @@ test('微信服务地址使用受信任的 iLink HTTPS 源', () => {
   }
 });
 
+test('归档绑定聊天会暂停收件，恢复时先存好新的收件时间', async (t) => {
+  const store = new Store();
+  const room = store.createRoom({ name: '微信归档', members: ['gpt'], cwd: data, permission: 'readonly' });
+  const hub = new Hub(store);
+  let saved;
+  const events = [];
+  const bridge = new WeChatBridge({
+    hub, store, saveAccount: (account) => { saved = account; events.push('保存'); },
+    api: { updates: (_account, signal) => {
+      events.push('收件');
+      return new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true }));
+    } },
+  });
+  t.after(() => bridge.close());
+  hub.on('event', (event) => bridge.onHubEvent(event));
+  bridge.start({ botId: 'bot', userId: 'user', token: 'fixture', roomId: room.id });
+  store.setRoomSidebarMark(room.id, 'archivedAt', true);
+  hub.emitRooms();
+  assert.equal(bridge.view().enabled, false);
+  assert.equal(bridge.view().status, 'needs-room');
+  assert.deepEqual(events, ['收件']);
+  const beforeRestore = Date.now();
+  store.setRoomSidebarMark(room.id, 'archivedAt', false);
+  hub.emitRooms();
+  assert.deepEqual(events, ['收件', '保存', '收件']);
+  assert.ok(saved.receiveAfter >= beforeRestore);
+  assert.equal(bridge.view().enabled, true);
+});
+
 test('微信扫码、验证码、按自定义称呼点名、公开消息收发和授权失效', { timeout: 6000 }, async (t) => {
   const store = new Store();
   setMemberName('gpt', '剪辑助手');

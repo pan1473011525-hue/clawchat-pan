@@ -223,6 +223,10 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
 }
+#dlg-settings .prefs-tabs:has([data-tab="manager"]:not([hidden])) {
+  width: min(100%, 398px);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 #dlg-settings .prefs-tabs button {
   min-width: 0;
   grid-template-rows: auto minmax(22px, 1fr);

@@ -904,6 +904,32 @@ html.icon-dsh .av-dsh::before { content: none; }
 #wechat-qr { display: grid; justify-items: center; padding: 14px; }
 #wechat-qr-image { image-rendering: pixelated; background: white; border-radius: 8px; }
 #wechat-pin { width: 7em; max-width: 100%; }
+
+#manager-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.manager-grant-box { margin-top: 8px; overflow-x: auto; }
+.manager-grant-box > .hint { padding: 0 12px; }
+.manager-grant-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.manager-grant-table th, .manager-grant-table td { padding: 7px 8px; text-align: center; border-bottom: .5px solid var(--line); }
+.manager-grant-table th:first-child { text-align: start; overflow-wrap: anywhere; }
+.manager-grant-table td, .manager-grant-table thead th:not(:first-child) { white-space: nowrap; }
+.manager-grant-table tbody tr:last-child > * { border-bottom: 0; }
+.manager-grant-table input { accent-color: var(--accent); }
+.manager-controls, .manager-compose { display: flex; gap: 8px; align-items: end; justify-content: flex-end; margin-top: 8px; }
+.manager-compose { margin-bottom: 8px; }
+.manager-compose textarea {
+  flex: 1; min-width: 0; padding: 7px 9px; resize: vertical; font: inherit; color: var(--text);
+  background: var(--fill); border: .5px solid var(--line); border-radius: 7px;
+}
+.manager-request { border-bottom: .5px solid var(--line); }
+.manager-request:last-child { border-bottom: 0; }
+.manager-request summary { padding: 9px 12px; cursor: pointer; overflow-wrap: anywhere; }
+.manager-request summary small { color: var(--muted); margin-inline-start: 8px; white-space: nowrap; }
+.manager-request-body { padding: 0 12px 10px; font-size: 13px; overflow-wrap: anywhere; }
+.manager-request-body p { margin: 8px 0; white-space: pre-wrap; }
+.manager-request-body small, .manager-task-state { color: var(--muted); }
+.manager-request-body ul { margin: 8px 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.manager-request-body li { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; align-items: center; }
+#manager-status:empty, #manager-history:empty { display: none; }
 /* 安卓客户端的连接与通知设置 */
 .android-link { flex: none; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--text); }
 

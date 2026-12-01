@@ -397,6 +397,10 @@
             <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#engine"/></svg>
             <span>程序与模型</span>
           </button>
+          <button data-tab="manager" role="tab" data-title="总管 Bot" hidden>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M12 6v5M6 16v-3a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v3"/><circle cx="12" cy="4" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+            <span>总管 Bot</span>
+          </button>
           <button data-tab="update" role="tab" data-title="软件更新">
             <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#download"/></svg>
             <span>软件更新</span><i class="update-dot" hidden></i>
@@ -584,6 +588,42 @@
                 <button class="secondary" id="btn-quit">退出</button>
               </div>
             </div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-panel="manager" id="manager-bot-panel" hidden>
+          <section class="form-section">
+            <h3>跨群权限</h3>
+            <form id="manager-settings">
+              <fieldset id="manager-fields" disabled>
+                <div class="group-box">
+                  <label class="form-row"><span>启用总管 Bot</span><input type="checkbox" id="manager-enabled" class="switch" role="switch"></label>
+                  <label class="form-row"><span>总管使用的 Agent</span><select id="manager-agent"><option value="gpt">ChatGPT</option><option value="claude">Claude Code</option></select></label>
+                </div>
+                <div class="group-box manager-grant-box">
+                  <table class="manager-grant-table" id="manager-grants-table" hidden>
+                    <thead><tr><th scope="col">项目群</th><th scope="col" id="manager-col-read">读公开消息</th><th scope="col" id="manager-col-assign">派任务</th><th scope="col" id="manager-col-stop">停任务</th></tr></thead>
+                    <tbody id="manager-grants"></tbody>
+                  </table>
+                  <p class="hint" id="manager-no-rooms" hidden>先建一个本机聊天，再给总管 Bot 授权。</p>
+                </div>
+              </fieldset>
+              <div class="manager-controls">
+                <button type="button" class="secondary" id="manager-wechat">打开微信绑定</button>
+                <button type="submit" class="primary" id="manager-save" disabled>保存设置</button>
+              </div>
+            </form>
+            <p class="hint">保存后，在微信的「绑定聊天」中选择「总管 Bot」。回传群内文字需要读权限。</p>
+            <p class="hint" id="manager-status" role="status"></p>
+          </section>
+          <section class="form-section">
+            <h3>总管对话</h3>
+            <form id="manager-message" class="manager-compose">
+              <textarea id="manager-input" rows="2" maxlength="8000" aria-label="给总管发消息" placeholder="汇总广告片群的进度，再请剪辑群检查字幕"></textarea>
+              <button type="submit" id="manager-submit" class="primary" disabled>发送</button>
+            </form>
+            <div class="group-box" id="manager-history"></div>
+            <p class="hint" id="manager-no-requests">还没有总管请求。</p>
           </section>
         </section>
 
@@ -944,6 +984,7 @@
   <script src="/background-effects.js"></script>
   <script src="/companion-sprites.js"></script>
   <script src="/chat-companions.js"></script>
+  <script src="/manager-bot.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
