@@ -193,6 +193,7 @@ html.native #sidebar { background: var(--side-native); }
 html.native .side-head { padding-left: 80px; }
 html.native .logo { visibility: hidden; }
 .logo { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; display: inline-flex; align-items: center; gap: 7px; }
+.archive-title { font-size: 15px; font-weight: 600; }
 /* 顶栏的 ClawChat 图标（液态玻璃气泡，和 App 图标同一张）：手机、安卓 APK、桌面浏览器的顶栏都显示；Mac 外壳里整行隐藏 */
 .logo-mark { width: 22px; height: 22px; flex: none; background: url(/favicon.png) center / contain no-repeat; }
 .icon-btn {
@@ -214,7 +215,7 @@ html.native .logo { visibility: hidden; }
   position: absolute; right: 7px; top: 50%; transform: translateY(-50%); pointer-events: none;
   font: 500 10px/16px var(--font); color: var(--muted); padding: 0 5px; border-radius: 4px; background: var(--fill);
 }
-#conv-list { list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; }
+#conv-list { --folder-indent: 12px; --private-offset: 20px; list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; }
 .conv-item {
   display: flex; gap: 10px; padding: 8px 10px; border-radius: 9px; align-items: center; margin-bottom: 1px;
 }
@@ -222,7 +223,11 @@ html.native .logo { visibility: hidden; }
 /* 用固定空隙分隔各群，私聊列表移除时不会触发外边距折叠。 */
 .conv-sep { list-style: none; height: 10px; margin: 0; pointer-events: none; }
 .conv-item.active, .conv-item.active:hover { background: var(--select); }
-.conv-avatar { position: relative; width: 40px; height: 40px; flex: none; }
+.conv-avatar { position: relative; display: block; width: 40px; height: 40px; flex: none; }
+.conv-open {
+  display: flex; align-items: center; gap: inherit; flex: 1; min-width: 0;
+  text-align: start; padding: 0; background: transparent; border: 0; border-radius: 4px; cursor: pointer;
+}
 .room-avatar-mark {
   display: grid; place-items: center; width: 100%; height: 100%; object-fit: cover;
   border-radius: 50%; background: color-mix(in srgb, var(--room-avatar-color, var(--fill)) 38%, var(--group));
@@ -261,8 +266,8 @@ dialog:focus, dialog:focus-visible { outline: none; box-shadow: var(--glass-edge
 .avatar-color.on { box-shadow: 0 0 0 2px var(--bg, #fff), 0 0 0 3.5px var(--accent); }
 .conv-item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .conv-item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
-.conv-item.in-folder { margin-left: 16px; }
-.conv-item.child.in-folder { margin-left: 46px; }
+.conv-item.in-folder { margin-inline-start: var(--folder-indent); }
+.conv-item.child.in-folder { margin-inline-start: calc(var(--folder-indent) + var(--private-offset)); }
 .conv-item.folder .folder-name { flex: 1; }
 .conv-item.folder .folder-name { display: flex; align-items: baseline; gap: 4px; }
 .folder-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -275,10 +280,19 @@ dialog:focus, dialog:focus-visible { outline: none; box-shadow: var(--glass-edge
 /* 收纳组和群聊头像对齐，展开按钮共用右侧位置。 */
 .conv-item { position: relative; }
 .conv-item:not(.child) { padding-left: 18px; }
-.conv-item.child { margin-left: 30px; padding: 6px 10px; }
+.conv-item.child { margin-inline-start: var(--private-offset); padding: 6px 10px; }
 .conv-item.child .conv-avatar, .conv-item.child .conv-avatar > .avatar { width: 30px; height: 30px; }
 .conv-children { overflow: hidden; }
-.conv-children > ul { display: flow-root; list-style: none; margin: 0; padding: 0; }
+.conv-children > ul { position: relative; display: flow-root; list-style: none; margin: 0; padding: 0; }
+.conv-children[data-children-for^="g:"] > ul::before {
+  content: ""; position: absolute; inset-block: 6px; inset-inline-start: calc(var(--private-offset) - 4px);
+  width: 1px; transform: scaleX(0.5); background: var(--sep-line); pointer-events: none;
+}
+.conv-children[data-children-for^="f:"] .conv-children[data-children-for^="g:"] > ul::before {
+  inset-inline-start: calc(var(--folder-indent) + var(--private-offset) - 4px);
+}
+.conv-pin { flex: none; color: var(--muted); }
+.archive-empty { padding: 24px 10px; color: var(--muted); font-size: 13px; text-align: center; }
 .disclosure {
   border: 0; background: none; width: 14px; height: 24px; padding: 0; color: var(--muted); flex: none;
   display: grid; place-items: center; border-radius: 4px; margin-right: -6px;
@@ -341,13 +355,15 @@ mark.found { background: rgba(255, 204, 0, 0.45); color: inherit; border-radius:
   background: var(--accent); color: #fff; border-radius: 9px; font-size: 11px; font-weight: 600; min-width: 18px; height: 18px;
   padding: 0 5px; display: inline-grid; place-items: center; flex: none;
 }
-.side-foot { padding: 8px 10px 10px; font-size: 11px; color: var(--muted); flex: none; }
-.side-settings {
-  width: 100%; border: 0; background: transparent; border-radius: 8px; padding: 6px 8px; display: flex; align-items: center; gap: 8px;
+.side-foot { display: grid; gap: 6px; padding: 8px 10px 10px; font-size: 11px; color: var(--muted); flex: none; }
+.side-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.side-action {
+  min-width: 0; min-height: 34px; border: 0; background: transparent; border-radius: 8px; padding: 6px 8px; display: flex; align-items: center; gap: 8px;
   color: var(--text); font-size: 13px; white-space: nowrap;
 }
-.side-settings:hover { background: var(--fill); }
-.side-settings svg { color: var(--muted); }
+.side-action:hover { background: var(--fill); }
+.side-action[aria-pressed="true"] { background: var(--select); }
+.side-action svg { color: var(--muted); }
 .update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); display: inline-block; margin-left: 4px; }
 .engine { display: flex; align-items: center; gap: 6px; line-height: 1.6; }
 #custom-model-status { margin: 0; font-size: 12px; min-height: 18px; }
@@ -706,6 +722,14 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 /* ---------- 输入区 ---------- */
 #composer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; padding: 6px var(--chat-inline) 14px; pointer-events: none; }
 #composer > * { pointer-events: auto; }
+#chat.archived #composer > :is(.reply-bar, .attachments, .vision-hint, .composer-row, .at-panel),
+#chat.archived #chat-companions, #chat.archived .live-fresh, #chat.archived .live-fresh-mini { display: none; }
+.archive-note {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 42px; padding: 6px 10px; border-radius: 12px; color: var(--muted); font-size: 13px;
+  background: var(--glass-strong); box-shadow: var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
 /* 最底下一小段淡淡地过渡到背景色，输入框下面的字不会和消息混在一起（仿 macOS 的滚动边缘效果） */
 #composer::before {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; z-index: -1; pointer-events: none;
@@ -1343,10 +1367,9 @@ dialog.prefs {
 .room-icon .conv-avatar, .room-icon .conv-avatar > .avatar { width: 32px; height: 32px; }
 .room-icon .room-avatar-mark { font-size: 15px; }
 
-/* 有新版本时「设置」右边的更新按钮（仿 ChatGPT） */
-.side-foot { display: flex; align-items: center; gap: 6px; }
-.side-foot .side-settings { flex: 1; min-width: 0; }
+/* 更新按钮独占一行，不占设置和归档的热区。 */
 .update-badge {
+  justify-self: end;
   width: 26px; height: 26px; border-radius: 50%; border: 0; padding: 0; flex: none; display: grid; place-items: center;
   background: var(--accent); color: #fff; box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.45), 0 2px 8px rgba(0, 122, 255, 0.35);
   animation: badge-in 0.4s var(--spring);
@@ -1797,11 +1820,9 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   /* 群设置：成员卡片一列，「还没填 API Key」「OpenAI Codex」这些不会被折成两行 */
   .members { grid-template-columns: 1fr; gap: 6px; }
 
-  /* 聊天列表：底部那一整行「设置」收成顶部「新建」左边的一个齿轮图标，列表多出一行的地方；有新版本的小红点、更新按钮跟着它 */
-  .side-foot { position: absolute; top: calc(env(safe-area-inset-top) + 6px); right: 54px; padding: 0; gap: 2px; flex-direction: row-reverse; }
-  .side-foot .side-settings { position: relative; flex: none; width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 10px; }
-  .side-foot .side-settings svg { width: 20px; height: 20px; }
-  .side-foot .side-settings-label { display: none; }
+  /* 手机上的底栏也均分设置和归档，触控目标高 44px。 */
+  .side-action { position: relative; min-height: 44px; justify-content: center; }
+  .side-action svg { width: 20px; height: 20px; }
   /* 程序有问题（比如没填 Key）的提示：手机上只留一个橙色小点，点进设置再看详情 */
   .side-foot .engine-warn:not([hidden]) { position: absolute; bottom: 9px; right: 9px; width: 7px; height: 7px; padding: 0; border-radius: 50%; background: #ff9f0a; font-size: 0; overflow: hidden; }
   .side-foot .engine-warn::before { content: none; }

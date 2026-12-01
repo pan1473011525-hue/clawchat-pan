@@ -1382,6 +1382,19 @@ async function api(req, res, url, access = 'local') {
     const room = store.getRoom(parts[1]);
     if (!room) return send(res, 404, { error: tr('群聊不存在') });
     const sub = parts[2];
+    if ((sub === 'archive' || sub === 'pin') && parts.length === 3 && method === 'PATCH') {
+      const { enabled } = await readBody(req) || {};
+      if (typeof enabled !== 'boolean') throw httpError(400, tr('侧栏状态不正确'));
+      const updated = store.setRoomSidebarMark(room.id, sub === 'archive' ? 'archivedAt' : 'pinnedAt', enabled);
+      if (!updated) throw httpError(404, tr('群聊不存在'));
+      hub.emitRooms();
+      return send(res, 200, { room: joint.roomView(updated) });
+    }
+    const readRoomMessage = async () => {
+      const body = await readBody(req);
+      if (room.archivedAt) throw httpError(409, tr('请先恢复聊天再发送消息'));
+      return body;
+    };
     if (sub === 'avatar' && parts.length === 3 && method === 'GET') {
       const version = url.searchParams.get('v');
       const hit = version && version === room.avatar?.imageV && store.roomAvatarFile(room.id, version);
@@ -1394,7 +1407,7 @@ async function api(req, res, url, access = 'local') {
     let guestPatch = null;
     if (joint.isGuest(room)) {
       if (sub === 'messages' && method === 'POST') {
-        await joint.guestMessage(room, await readBody(req));
+        await joint.guestMessage(room, await readRoomMessage());
         return send(res, 200, { ok: true });
       }
       if (sub === 'stop' && method === 'POST') {
@@ -1547,7 +1560,7 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, { ok: true });
     }
     if (sub === 'messages' && method === 'POST') {
-      const body = await readBody(req);
+      const body = await readRoomMessage();
       const text = String(body.text || '').trim();
       const ids = Array.isArray(body.images) ? body.images.slice(0, 20) : [];
       const images = [];
@@ -1710,7 +1723,7 @@ async function api(req, res, url, access = 'local') {
     }
     // 把某位在私聊里的回复转到群里（老板点了「发到群里」）
     if (sub === 'forward' && method === 'POST') {
-      const { seq } = await readBody(req);
+      const { seq } = await readRoomMessage();
       if (!hub.forwardToGroup(room.id, Number(seq))) return send(res, 400, { error: tr('这条消息转不了') });
       return send(res, 200, { ok: true });
     }

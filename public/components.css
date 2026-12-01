@@ -93,6 +93,7 @@
 /* 群设置底栏两组操作分别靠左、靠右，按钮标签在窄屏可换行。 */
 .room-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
 .room-actions > div { display: flex; gap: 6px; min-width: 0; }
+.room-actions > .danger-actions { flex-wrap: wrap; }
 .room-save-actions { justify-content: flex-end; }
 #dlg-room .room-actions button {
   min-width: 0;
@@ -141,7 +142,7 @@
 :root .prefs-close { top: 10px; left: 14px; }
 :root .row-icon.folder { width: 32px; height: 32px; padding: 6px; border-radius: var(--ui-radius); background: var(--accent-soft); color: var(--accent); }
 
-:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .act-btn, .reply-cancel, .round-btn, .send-btn, .prefs-close, .target, .tier-pick, .model-chip, .dm-more, .chip, .switch, .disclosure, .avatar-option):focus-visible {
+:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .act-btn, .reply-cancel, .round-btn, .send-btn, .prefs-close, .target, .tier-pick, .model-chip, .dm-more, .chip, .switch, .disclosure, .avatar-option, .side-action, .conv-open):focus-visible {
   outline: 1.5px solid var(--ui-focus);
   outline-offset: 2px;
   box-shadow: none;

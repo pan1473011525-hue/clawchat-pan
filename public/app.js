@@ -26,6 +26,7 @@ const IMAGE_EXT_TYPES = { heic: 'image/heic', heif: 'image/heif', png: 'image/pn
 // 会话：每个群/单聊是 g:<roomId>；群里和某位的私聊是 d:<roomId>:<agent>
 const S = {
   rooms: [],
+  archiveView: false,
   permissions: new Map(),
   approvalMode: 'manual',
   approvalModeUpdates: 0,
@@ -1250,8 +1251,9 @@ function inConv(conv, m) {
 }
 
 // 侧栏结构：每个群一项，群里的私聊挂在群下面（可以展开收起）；群按最近动静排序，群和它的私聊一起算
-function groupedConversations() {
-  const groups = S.rooms.map((r) => {
+function groupedConversations(archived = false) {
+  const rooms = archived === null ? S.rooms : S.rooms.filter((r) => !!r.archivedAt === archived);
+  const groups = rooms.map((r) => {
     const group = { key: `g:${r.id}`, room: r, dm: null, last: r.last, ts: r.last?.ts || r.createdAt };
     const dms = [];
     if (r.members.length > 1) {
@@ -1343,7 +1345,7 @@ function toggleDms(roomId) {
   const list = $('#conv-list');
   const row = list.querySelector(`[data-key="g:${CSS.escape(roomId)}"]`);
   const button = row?.querySelector('[data-toggle]');
-  const entry = groupedConversations().find(({ group }) => group.room.id === roomId);
+  const entry = groupedConversations(!!roomById(roomId)?.archivedAt).find(({ group }) => group.room.id === roomId);
   if (!button || !entry?.dms.length) return;
 
   const opening = !expandedDms.has(roomId);
@@ -1916,9 +1918,9 @@ async function refreshUsage() {
 }
 
 function convAvatar(c) {
-  if (c.dm) return `<div class="conv-avatar">${avatarHtml(c.dm)}</div>`;
-  if (!c.room.joint && c.room.members.length === 1) return `<div class="conv-avatar">${avatarHtml(c.room.members[0])}</div>`;
-  return `<div class="conv-avatar">${roomAvatarMark(c.room)}</div>`;
+  if (c.dm) return `<span class="conv-avatar">${avatarHtml(c.dm)}</span>`;
+  if (!c.room.joint && c.room.members.length === 1) return `<span class="conv-avatar">${avatarHtml(c.room.members[0])}</span>`;
+  return `<span class="conv-avatar">${roomAvatarMark(c.room)}</span>`;
 }
 
 function sidebarDisclosure(open, target, id, label, title = label) {
@@ -1940,13 +1942,16 @@ function convItemHtml(c, extra = {}) {
       extra.open ? tr('收起私聊（{n}）', { n: extra.dmCount }) : tr('展开私聊（{n}）', { n: extra.dmCount }))
     : '';
   const name = c.dm ? `${esc(agentLabel(c.dm))}<span class="dm-tag">${tr('私聊')}</span>` : esc(convTitle(c));
+  const pin = !c.dm && c.room.pinnedAt && !c.room.archivedAt
+    ? `<span class="conv-pin" title="${esc(tr('已置顶'))}" role="img" aria-label="${esc(tr('已置顶'))}">${uiIcon('pin', 14)}</span>` : '';
   const drag = extra.drag ? ` draggable="true" data-drag-scope="${esc(extra.drag.scope)}" data-drag-key="${esc(extra.drag.key)}"` : '';
-  return `<li class="conv-item${c.dm ? ' child' : ''}${extra.dmCount ? ' has-children' : ''}${extra.inFolder ? ' in-folder' : ''}${c.key === S.current ? ' active' : ''}" data-key="${esc(c.key)}"${extra.inFolder ? ` data-parent-folder="${esc(extra.folderId)}"` : ''}${drag}>
-    ${convAvatar(c)}
-    <div class="conv-meta">
-      <div class="conv-line"><span class="name">${name}</span><span class="time">${last ? fmtShort(last.ts) : ''}</span></div>
-      <div class="conv-line"><span class="conv-preview">${preview}</span>${unread ? `<span class="unread">${unread > 99 ? '99+' : unread}</span>` : ''}</div>
-    </div>${toggle}</li>`;
+  const contents = `${convAvatar(c)}
+    <span class="conv-meta">
+      <span class="conv-line"><span class="name">${name}</span>${pin}<span class="time">${last ? fmtShort(last.ts) : ''}</span></span>
+      <span class="conv-line"><span class="conv-preview">${preview}</span>${unread ? `<span class="unread">${unread > 99 ? '99+' : unread}</span>` : ''}</span>
+    </span>`;
+  const entry = c.room.archivedAt ? `<button type="button" class="conv-open"${c.key === S.current ? ' aria-current="true"' : ''}>${contents}</button>` : contents;
+  return `<li class="conv-item${c.dm ? ' child' : ''}${extra.dmCount ? ' has-children' : ''}${extra.inFolder ? ' in-folder' : ''}${c.key === S.current ? ' active' : ''}" data-key="${esc(c.key)}"${extra.inFolder ? ` data-parent-folder="${esc(extra.folderId)}"` : ''}${drag}>${entry}${toggle}</li>`;
 }
 
 // ---------------- 收纳组（侧栏） ----------------
@@ -2025,11 +2030,12 @@ function roomItemsHtml({ group, dms }, inFolder = false, folderId = null) {
   const id = group.room.id;
   const open = expandedDms.has(id);
   const hiddenUnread = open ? 0 : dms.reduce((n, d) => n + (S.unread.get(d.key) || 0), 0);
-  const drag = inFolder ? { scope: `f:${folderId}`, key: id } : { scope: 'top', key: `r:${id}` };
+  const drag = group.room.archivedAt || group.room.pinnedAt ? null
+    : inFolder ? { scope: `f:${folderId}`, key: id } : { scope: 'top', key: `r:${id}` };
   const out = [convItemHtml(group, { dmCount: dms.length, open, hiddenUnread, inFolder, folderId, drag })];
   if (open && dms.length) {
     const children = byOrder(dms, (x) => x.dm, SIDE_ORDER.dms[id])
-      .map((d) => convItemHtml(d, { inFolder, folderId, drag: { scope: `d:${id}`, key: d.dm } }));
+      .map((d) => convItemHtml(d, { inFolder, folderId, drag: group.room.archivedAt ? null : { scope: `d:${id}`, key: d.dm } }));
     out.push(sidebarChildrenHtml(group.key, tr('私聊'), children));
   }
   return out;
@@ -2064,6 +2070,18 @@ function orderFolderRooms(id, entries) {
 }
 
 function saveSideOrder(scope, keys) {
+  if (!scope.startsWith('d:')) {
+    // 归档和置顶暂时把群移出原列表；拖动其他群时留住这些群在原处的排序位置。
+    const top = scope === 'top';
+    const folderId = scope.slice(2);
+    const previous = top ? SIDE_ORDER.top : SIDE_ORDER.folders[folderId];
+    const hiddenKeys = new Set(S.rooms
+      .filter((room) => (room.archivedAt || room.pinnedAt) && (top ? !room.folder : room.folder === folderId))
+      .map((room) => top ? `r:${room.id}` : room.id));
+    previous?.forEach((key, index) => {
+      if (hiddenKeys.has(key)) keys.splice(index, 0, key);
+    });
+  }
   if (scope === 'top') SIDE_ORDER.top = keys;
   else if (scope.startsWith('f:')) SIDE_ORDER.folders[scope.slice(2)] = keys;
   else if (scope.startsWith('d:')) SIDE_ORDER.dms[scope.slice(2)] = keys;
@@ -2292,10 +2310,17 @@ function squareImage(file, size) {
 }
 
 function renderConvs() {
-  const entries = groupedConversations();
-  const boxes = new Map(S.folders.map((f) => [f.id, { folder: f, list: [], ts: 0 }]));
+  const archived = S.archiveView;
+  $('#btn-archive').setAttribute('aria-pressed', String(archived));
+  $('#side-logo').hidden = $('#btn-new').hidden = archived;
+  $('#side-archive-title').hidden = $('#btn-close-archive').hidden = !archived;
+  const entries = groupedConversations(archived);
+  const boxes = new Map((archived ? [] : S.folders).map((f) => [f.id, { folder: f, list: [], ts: 0 }]));
+  const field = archived ? 'archivedAt' : 'pinnedAt';
+  const priority = entries.filter(({ group }) => group.room[field]).sort((a, b) => b.group.room[field] - a.group.room[field]);
   const items = [];
   for (const e of entries) {
+    if (e.group.room[field]) continue;
     const box = e.group.room.folder && boxes.get(e.group.room.folder);
     if (box) {
       box.list.push(e);
@@ -2304,8 +2329,9 @@ function renderConvs() {
   }
   for (const box of boxes.values()) items.push({ type: 'folder', ...box, list: orderFolderRooms(box.folder.id, box.list), ts: box.ts || box.folder.createdAt || 0 });
   items.sort((a, b) => b.ts - a.ts); // 组里一直没有动静的放到最后；空组按建组时间
+  const ordered = byOrder(items, (x) => (x.type === 'folder' ? `f:${x.folder.id}` : `r:${x.entry.group.room.id}`), SIDE_ORDER.top);
   const html = [];
-  for (const it of byOrder(items, (x) => (x.type === 'folder' ? `f:${x.folder.id}` : `r:${x.entry.group.room.id}`), SIDE_ORDER.top)) {
+  for (const it of [...priority.map((entry) => ({ type: 'room', entry })), ...ordered]) {
     if (html.length) html.push('<li class="conv-sep" aria-hidden="true"></li>'); // 不同的群 / 收纳组之间一条细线
     if (it.type === 'room') {
       html.push(...roomItemsHtml(it.entry));
@@ -2317,10 +2343,14 @@ function renderConvs() {
     if (open) html.push(folderChildrenHtml(it.folder, it.list));
   }
   const list = $('#conv-list');
-  const focus = document.activeElement?.closest('#conv-list .disclosure');
-  list.innerHTML = html.join('');
+  const focus = document.activeElement?.closest('#conv-list :is(.disclosure, .conv-open)');
+  list.setAttribute('aria-label', archived ? tr('归档') : tr('聊天列表'));
+  list.innerHTML = html.join('') || (archived ? `<li class="archive-empty">${tr('还没有归档的聊天')}</li>` : '');
   markSideNav();
-  if (focus) {
+  if (focus?.classList.contains('conv-open')) {
+    const key = focus.closest('[data-key]').dataset.key;
+    list.querySelector(`[data-key="${CSS.escape(key)}"] .conv-open`)?.focus({ preventScroll: true });
+  } else if (focus) {
     const { folderToggle, toggle } = focus.dataset;
     const attr = folderToggle ? 'data-folder-toggle' : 'data-toggle';
     list.querySelector(`[${attr}="${CSS.escape(folderToggle || toggle)}"]`)?.focus({ preventScroll: true });
@@ -2330,6 +2360,19 @@ function renderConvs() {
 
 // 键盘在侧栏里停在哪一行（聊天就是打开的那个，收纳组单独标出来）
 const SIDE_NAV = { key: null };
+function setArchiveView(open) {
+  if (S.archiveView === open) return;
+  S.archiveView = open;
+  SIDE_NAV.key = null;
+  $('#conv-list').scrollTop = 0;
+}
+
+function expandRoomFolder(room) {
+  if (!room.archivedAt && !room.pinnedAt && room.folder && collapsedFolders.delete(room.folder)) {
+    storeSet('clawchat.folderCollapsed', JSON.stringify([...collapsedFolders]));
+  }
+}
+
 function markSideNav() {
   const key = SIDE_NAV.key?.startsWith('f:') ? SIDE_NAV.key : null;
   $('#conv-list').querySelectorAll('.conv-item.kbd').forEach((li) => li.classList.remove('kbd'));
@@ -2363,7 +2406,7 @@ function toggleFolder(id) {
   button.setAttribute('aria-expanded', String(opening));
   button.title = opening ? tr('收起收纳组') : tr('展开收纳组');
   button.setAttribute('aria-label', button.title);
-  const entries = opening ? orderFolderRooms(id, groupedConversations().filter(({ group }) => group.room.folder === id)) : [];
+  const entries = opening ? orderFolderRooms(id, groupedConversations().filter(({ group }) => group.room.folder === id && !group.room.pinnedAt)) : [];
   updateSidebarChildren(row, `f:${id}`, opening, folderChildrenHtml(folder, entries));
 }
 
@@ -2475,9 +2518,40 @@ async function deleteFolderApi(id) {
   }
 }
 
+async function setRoomSidebarMark(id, action, enabled) {
+  try {
+    const field = action === 'archive' ? 'archivedAt' : 'pinnedAt';
+    const { room: saved } = await api('PATCH', `/api/rooms/${id}/${action}`, { enabled });
+    const before = currentConv();
+    const wasArchived = !!before?.room.archivedAt;
+    S.rooms = S.rooms.map((r) => r.id === id ? { ...r, [field]: saved[field] } : r);
+    if (before?.roomId === id && action === 'archive') {
+      if (!enabled) {
+        setArchiveView(false);
+        expandRoomFolder(saved);
+      }
+      renderShell();
+      refreshArchivedReader(wasArchived);
+    }
+    renderConvs();
+    if (before?.roomId === id) revealSideItem(before.key);
+    toast(action === 'archive'
+      ? (enabled ? tr('聊天已归档') : tr('聊天已恢复到列表'))
+      : (enabled ? tr('聊天已置顶') : tr('已取消置顶')));
+    return true;
+  } catch (err) {
+    toast(err.message);
+    return false;
+  }
+}
+
 function openRoomMenu(roomId, x, y) {
   const room = roomById(roomId);
   if (!room) return;
+  if (room.archivedAt) {
+    openCtxMenu([{ label: tr('恢复到聊天列表'), icon: uiIcon('back', 15), act: () => setRoomSidebarMark(roomId, 'archive', false) }], x, y);
+    return;
+  }
   const move = S.folders
     .filter((f) => f.id !== room.folder)
     .map((f) => ({ label: f.name, act: () => setRoomFolder(roomId, f.id) }));
@@ -2498,6 +2572,10 @@ function openRoomMenu(roomId, x, y) {
     },
   ];
   if (room.folder) items.push({ label: tr('移出收纳组'), act: () => setRoomFolder(roomId, null) });
+  items.push(
+    { label: room.pinnedAt ? tr('取消置顶') : tr('置顶'), icon: uiIcon('pin', 15), act: () => setRoomSidebarMark(roomId, 'pin', !room.pinnedAt) },
+    { label: tr('归档聊天'), icon: uiIcon('archive-box', 15), act: () => setRoomSidebarMark(roomId, 'archive', true) },
+  );
   openCtxMenu(items, x, y);
 }
 
@@ -2601,7 +2679,7 @@ async function runSearch() {
 function searchConvs(q) {
   const needle = q.toLowerCase();
   const out = [];
-  for (const { group, dms } of groupedConversations()) {
+  for (const { group, dms } of groupedConversations(null)) {
     if (SP.room && group.room.id !== SP.room) continue;
     const nameHit = group.room.name.toLowerCase().includes(needle);
     // 搜成员的名字，也列出有它的群（比如搜「Claude」，有 Claude 的群也出来）
@@ -2635,7 +2713,8 @@ const CHEVRON = uiIcon('chevron-down', 13);
 const GO_ICON = uiIcon('open', 16);
 
 function convRowHtml(c, i) {
-  const name = c.dm ? `${highlight(agentLabel(c.dm), SP.q)}<span class="dm-tag">${tr('私聊')}</span>` : highlight(c.room.name, SP.q);
+  const label = c.dm ? `${highlight(agentLabel(c.dm), SP.q)}<span class="dm-tag">${tr('私聊')}</span>` : highlight(c.room.name, SP.q);
+  const name = label + (c.room.archivedAt ? `<span class="dm-tag">${tr('已归档')}</span>` : '');
   const sub = c.dm
     ? tr('来自「{room}」', { room: c.room.name })
     : c.hasMember
@@ -2807,6 +2886,10 @@ function renderShell() {
   const conv = currentConv();
   $('#welcome').hidden = !!conv;
   $('#chat').hidden = !conv;
+  const archived = !!conv?.room.archivedAt;
+  $('#chat').classList.toggle('archived', archived);
+  $('#archive-note').hidden = !archived;
+  $('#model-switch').hidden = $('#btn-settings').hidden = archived;
   syncChatEffects(conv);
   if (!conv) {
     requestAnimationFrame(reportDragRegions);
@@ -2828,7 +2911,7 @@ function renderShell() {
   perm.className = `badge ${room.permission}`;
   perm.hidden = !!room.joint; // 联合群只有讨论档，顶栏那条已经写着，不再重复普通群的三档
   // 顶部的模型按钮：群里显示所有成员，私聊只显示对方
-  if (!$('#model-menu').hidden && !conv.room.members.includes($('#model-menu').dataset.agent)) closeModelMenu();
+  if (!$('#model-menu').hidden && (archived || !room.members.includes($('#model-menu').dataset.agent))) closeModelMenu();
   $('#model-switch').classList.toggle('many', !dm && room.members.length > 2);
   const modelOrder = dm ? [dm] : modelAgents(room.members);
   setHtml(
@@ -2843,7 +2926,7 @@ function renderShell() {
   entry.innerHTML = group && !dm
     ? `<span class="muted">${tr('私聊')}</span>${room.members.map((a) => `<button class="dm-btn" data-dm="${esc(a)}" title="${esc(tr('私聊 {name}', { name: agentLabel(a) }))}">${avatarHtml(a)}</button>`).join('')}<button class="dm-btn dm-more" data-dm-menu title="${tr('私聊')}" aria-label="${tr('私聊')}"><span class="dm-stack">${room.members.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="dm-label">${tr('私聊')}</span>${CHEVRON_SVG}${uiIcon('chat', 18, 'dm-icon')}</button>`
     : '';
-  const hideMentions = !!dm || !group;
+  const hideMentions = archived || !!dm || !group;
   $('#group-tools').hidden = hideMentions;
   $('#composer-target').hidden = hideMentions;
   // 手机上的 @ 按钮：只有群聊（两位以上）才有；私聊、单聊藏起来
@@ -2859,7 +2942,7 @@ function renderShell() {
   renderTargets(room, dm);
   const hint = $('#dm-hint');
   hint.hidden = !dm;
-  $('#chat').classList.toggle('can-mention', !dm && room.members.length > 1); // 群里点消息里的 @ 能填进输入框
+  $('#chat').classList.toggle('can-mention', !hideMentions); // 群里点消息里的 @ 能填进输入框
   hint.firstElementChild.textContent = dm
     ? tr('这里是你和 {name} 的私聊，{others} 看不到。{name} 记得群里的所有事。别的 AI 私下找它的对话也显示在这里；它主动找别人的，在对方的私聊里。', { name: agentName(dm), others: room.members.filter((a) => a !== dm).map(agentName).join(LIST_SEP) })
     : '';
@@ -3009,7 +3092,7 @@ function savedGroupImages(roomId, id) {
     .sort((a, b) => a.imageGroup.slot - b.imageGroup.slot || a.imageGroup.version - b.imageGroup.version);
 }
 
-const canActOnImage = (conv, m) => conv && !conv.room.joint && !m.pm && conv.room.members.includes(m.from)
+const canActOnImage = (conv, m) => conv && !conv.room.archivedAt && !conv.room.joint && !m.pm && conv.room.members.includes(m.from)
   && inConv(conv, m) && (!conv.dm || m.from === conv.dm);
 
 function imageRailHtml(roomId, images, selected) {
@@ -3103,10 +3186,11 @@ function quoteHtml(q) {
 
 function messageHtml(roomId, m, prev, conv) {
   if (m.imageGroup && m.seq !== m.imageGroup.updateSeq) return '';
+  const archived = !!conv.room.archivedAt;
   const sep = !prev || m.ts - prev.ts > 5 * 60 * 1000 ? `<div class="time-sep">${fmtTime(m.ts)}</div>` : '';
   if (m.from === 'system') {
     const forwarded = m.action?.type === 'forward' && isForwarded(roomId, m.action.seq);
-    const act = m.action?.type === 'fresh'
+    const act = archived ? '' : m.action?.type === 'fresh'
       ? `<button class="notice-action" data-fresh="${esc(m.action.agent)}">${esc(tr('给 {name} 换新会话', { name: agentName(m.action.agent) }))}</button>`
       : m.action?.type === 'forward'
         ? `<button class="notice-action" data-forward="${m.action.seq}"${forwarded ? ' disabled' : ''}>${forwarded ? tr('已发到群里') : tr('发到群里')}</button>`
@@ -3124,7 +3208,7 @@ function messageHtml(roomId, m, prev, conv) {
   const time = `<time class="msg-time" datetime="${d.toISOString()}" title="${full}">${fmtExact(m.ts)}</time>`;
   const act = (attr, title, icon) => `<button class="act-btn" ${attr} title="${title}" aria-label="${title}">${icon}</button>`;
   const copyBtn = m.text ? act(`data-copy="${m.seq}"`, tr('复制'), COPY_ICON) : '';
-  const replyBtn = act(`data-reply="${m.seq}"`, tr('回复这条'), REPLY_ICON);
+  const replyBtn = archived ? '' : act(`data-reply="${m.seq}"`, tr('回复这条'), REPLY_ICON);
   if (m.from === 'user') {
     const jroom = roomById(roomId);
     const remoteUser = jroom?.joint && m.node && m.node !== jroom.joint.selfNode;
@@ -3135,7 +3219,7 @@ function messageHtml(roomId, m, prev, conv) {
       const actions = `<div class="msg-actions">${copyBtn}${replyBtn}${time}</div>`;
       return `${sep}<div class="msg user peer-user" data-seq="${m.seq}">${jointPeerAvatar({ peerName: jroom.joint.peerName })}<div class="msg-body"><div class="msg-name">${esc(jroom.joint.peerName || '')}<span class="side-tag joint-tag">${tr('远程')}</span></div>${quote}${imagesHtml(roomId, m.images)}${text}${actions}</div></div>`;
     }
-    if (S.editMsg?.roomId === roomId && S.editMsg.seq === m.seq) {
+    if (!archived && S.editMsg?.roomId === roomId && S.editMsg.seq === m.seq) {
       return `${sep}<div class="msg user editing" data-seq="${m.seq}">${avatarHtml('user')}<div class="msg-body"><div class="edit-box">
         <div class="edit-field"><div class="input-mirror edit-mirror" aria-hidden="true" hidden></div><textarea class="edit-input" rows="1" aria-label="${tr('修改这条消息')}">${esc(S.editMsg.text)}</textarea></div>
         <div class="edit-actions"><span class="edit-hint">${tr('改好后会作为新消息发出，大家会知道你改了哪条')}</span><button class="secondary" data-edit-cancel>${tr('取消')}</button><button class="primary" data-edit-send>${tr('发送')}</button></div>
@@ -3147,7 +3231,8 @@ function messageHtml(roomId, m, prev, conv) {
     const edited = m.editOf
       ? `<button class="quote edit-quote" data-jump="${m.editOf.seq}" title="${tr('跳到原消息')}"><b>${tr('修改了')}</b><span>${esc(String(m.editOf.text || '').replace(/\s+/g, ' '))}</span></button>`
       : '';
-    const actions = `<div class="msg-actions">${time}${copyBtn}${act(`data-edit="${m.seq}"`, tr('编辑'), EDIT_ICON)}${replyBtn}</div>`;
+    const editBtn = archived ? '' : act(`data-edit="${m.seq}"`, tr('编辑'), EDIT_ICON);
+    const actions = `<div class="msg-actions">${time}${copyBtn}${editBtn}${replyBtn}</div>`;
     // 联合群里把自己发的标成「你」，和对方老板的消息区分开
     const mineName = jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
     return `${sep}<div class="msg user" data-seq="${m.seq}">${avatarHtml('user')}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${filesHtml(roomId, m.files)}${text}${actions}</div></div>`;
@@ -3173,7 +3258,7 @@ function messageHtml(roomId, m, prev, conv) {
     ? act(`data-speak="${m.seq}" class="act-btn${speaking ? ' on' : ''}"`, speaking ? tr('停止朗读') : tr('朗读'), speaking ? STOP_SPEAK_ICON : SPEAK_ICON)
     : '';
   // 私聊里的回复：可以转到群里（转过的就不再显示）
-  const forwardBtn = m.dm && m.text && conv.room.members.length > 1 && !isForwarded(roomId, m.seq) ? act(`data-forward="${m.seq}"`, tr('发到群里'), FORWARD_ICON) : '';
+  const forwardBtn = !archived && m.dm && m.text && conv.room.members.length > 1 && !isForwarded(roomId, m.seq) ? act(`data-forward="${m.seq}"`, tr('发到群里'), FORWARD_ICON) : '';
   const imageActions = m.imageGroup && canActOnImage(conv, m)
     ? act('data-image-edit', tr('修改这张'), EDIT_ICON) + act('data-image-extend', tr('继续出图'), uiIcon('plus', 16)) : '';
   const actions = `<div class="msg-actions">${copyBtn}${speakBtn}${forwardBtn}${replyBtn}${imageActions}${time}</div>`;
@@ -3211,6 +3296,15 @@ function renderMessages() {
   restoreEditor(typing);
   refreshFind();
   hydrateOpenSteps();
+}
+
+function refreshArchivedReader(wasArchived) {
+  const conv = currentConv();
+  if (!conv || !!conv.room.archivedAt === wasArchived) return;
+  if (conv.room.archivedAt) S.editMsg = null;
+  else restoreImageReplyDraft(conv);
+  if (S.imageViewer?.roomId === conv.roomId) renderImageViewerControls();
+  keepBottom(renderMessages);
 }
 
 // 「更早的 N 条」：手边（已经取下来的）还有更早的就先接本地的；
@@ -3380,7 +3474,7 @@ async function answerSwitch(agent, ok, btn) {
 
 async function forwardMessage(seq, btn) {
   const conv = currentConv();
-  if (!conv) return;
+  if (!conv || conv.room.archivedAt) return;
   btn.disabled = true;
   try {
     await api('POST', `/api/rooms/${conv.roomId}/forward`, { seq });
@@ -3512,6 +3606,7 @@ function toTagForm(text) {
 }
 
 function startEdit(seq) {
+  if (currentConv()?.room.archivedAt) return;
   const m = findMessage(seq);
   if (!m) return;
   const text = toTagForm(m.text || '');
@@ -3532,7 +3627,7 @@ async function sendEdit() {
   const ed = S.editMsg;
   const conv = currentConv();
   const m = ed && findMessage(ed.seq);
-  if (!m || !conv) return;
+  if (!m || !conv || conv.room.archivedAt) return;
   const text = cleanMentions(ed.text).trim();
   if (!text && !m.images?.length && !m.files?.length) return toast(tr('消息是空的'));
   if (text === String(m.text || '').trim()) return cancelEdit(); // 没改
@@ -4323,17 +4418,18 @@ window.addEventListener('popstate', (e) => {
   } else exitMobileChat();
 });
 
-async function openConv(key, { keepFocus = false, stayList = false, fromHistory = false } = {}) {
+async function openConv(key, { keepFocus = false, stayList = false, fromHistory = false, preserveSidebar = false } = {}) {
   releaseLiveHold();
   const c = parseKey(key);
-  if (!c || !roomById(c.roomId)) return;
+  const room = c && roomById(c.roomId);
+  if (!room) return;
+  if (!preserveSidebar) setArchiveView(!!room.archivedAt);
   if (!stayList) enterMobileChat(key, { fromHistory }); // 手机上点开聊天就切到聊天页；启动时留在列表
   if (c.dm && !S.openedDms.has(key)) S.openedDms.set(key, Date.now());
   const switching = S.current !== key;
   if (switching) {
     // 要打开的聊天在收起的收纳组里（比如从搜索里点过来）：先展开收纳组。私聊列表只由自己的箭头控制。
-    const folder = roomById(c.roomId)?.folder;
-    if (folder && collapsedFolders.delete(folder)) storeSet('clawchat.folderCollapsed', JSON.stringify([...collapsedFolders]));
+    expandRoomFolder(room);
     closeFind();
     saveDraft(S.current);
     stashAttachments(S.current); // 还没发出去的图片跟着这个会话收起来，切回来时还在
@@ -4357,19 +4453,14 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   renderShell();
   if (!S.messages.has(c.key)) $('#messages').innerHTML = '';
   if (!(await loadMessages(c)) || S.current !== key) return;
-  const imageDraft = switching && !S.replyTo && S.imageReplyDrafts.get(key);
-  if (imageDraft) {
-    const m = S.imageGroups.get(imageGroupKey(c.roomId, imageDraft.imageGroupId))?.get(imageDraft.seq);
-    if (m) startReplyTo(m, imageDraft.imageAction, false);
-    S.imageReplyDrafts.delete(key);
-  }
+  restoreImageReplyDraft(currentConv());
   if (c.dm) primeGroupMessages(c.roomId); // 私聊里的「发到群里」要看群里有没有这段，顺手把群里的消息取一份
   if (currentConv()) renderTargets(currentConv().room, currentConv().dm); // 消息读到了，才知道「上一位」是谁
   renderMessages();
   renderLive();
   scrollToBottom();
   replay($('#scroller'), 'switching');
-  if (!keepFocus && !stayList && !isNarrow()) $('#input').focus(); // 手机上等老板自己点输入框，别一进聊天就弹键盘
+  if (!keepFocus && !stayList && !isNarrow() && !currentConv()?.room.archivedAt) $('#input').focus(); // 手机上等老板自己点输入框，别一进聊天就弹键盘
 }
 
 // ---------------- 系统通知 ----------------
@@ -4623,7 +4714,8 @@ function handleEvent(ev) {
     case 'agents':
       applyAgents(ev.agents);
       break;
-    case 'rooms':
+    case 'rooms': {
+      const wasArchived = !!currentConv()?.room.archivedAt;
       S.rooms = ev.rooms || [];
       S.jointMembers = {};
       syncJointMembers();
@@ -4632,8 +4724,10 @@ function handleEvent(ev) {
       if (S.current && !currentConv()) S.current = null;
       renderConvsAfterMotion();
       renderShell();
+      refreshArchivedReader(wasArchived);
       renderEngines(); // 侧栏的黄色提醒只管有聊天用到的程序
       break;
+    }
     case 'cleared':
       // 这个群的聊天记录被清空了：本地的也清掉，正在看的话重画
       for (const k of convKeysOfRoom(ev.roomId)) {
@@ -4744,7 +4838,7 @@ function connect() {
       renderConvs();
       // 手机上停在列表页重连时，别自动跳进原来的聊天
       const stayList = isNarrow() && !document.documentElement.classList.contains('mobile-chat');
-      if (currentConv()) openConv(S.current, { stayList });
+      if (currentConv()) openConv(S.current, { keepFocus: true, stayList, preserveSidebar: true });
       else renderShell();
     } catch {}
   };
@@ -4905,7 +4999,7 @@ async function prepareImage(file) {
 
 function addFiles(files) {
   const conv = currentConv();
-  if (!conv) return;
+  if (!conv || conv.room.archivedAt) return;
   const incoming = [...files];
   if (conv.room.joint && incoming.some((file) => !imageType(file))) toast(tr('联合群请用「发文件」发送普通附件'));
   for (const file of incoming.filter((file) => !conv.room.joint || imageType(file)).slice(0, 20 - S.attachments.length)) {
@@ -5062,7 +5156,7 @@ function renderMirror(el, mirror) {
 async function sendMessage() {
   const conv = currentConv();
   const el = $('#input');
-  if (!conv || $('#btn-send').disabled) return;
+  if (!conv || conv.room.archivedAt || $('#btn-send').disabled) return;
   releaseLiveHold(); // 自己发了消息：回到最底下跟着走
   askNotifyPermission();
   // 先把要发的内容和归属定下来：下面等「最新一段」回来的时候，可能已经切去别的聊天、在那边打字了
@@ -5101,6 +5195,7 @@ async function sendMessage() {
     for (const a of kept) URL.revokeObjectURL(a.url);
   } catch (err) {
     // 没发出去：字放回原来那个会话（这期间可能已经切到别的会话了）
+    if (reply?.imageAction) S.imageReplyDrafts.set(draftKey, reply);
     if (S.current !== draftKey) {
       S.drafts[draftKey] = raw;
       storeSet('clawchat.drafts', JSON.stringify(S.drafts));
@@ -5113,10 +5208,8 @@ async function sendMessage() {
     el.value = raw;
     S.attachments = kept;
     renderAttachments();
-    if (reply?.imageAction) {
-      const m = S.imageGroups.get(imageGroupKey(conv.roomId, reply.imageGroupId))?.get(reply.seq);
-      if (m) startReplyTo(m, reply.imageAction);
-    } else if (reply) startReply(reply.seq);
+    if (reply?.imageAction) restoreImageReplyDraft(currentConv(), true);
+    else if (reply) startReply(reply.seq);
     autoGrow();
     toast(err.message);
   }
@@ -5367,6 +5460,14 @@ function selectMentionOnBackspace(e) {
 
 // ---------------- 回复 ----------------
 
+function restoreImageReplyDraft(conv, focus = false) {
+  if (!conv || conv.room.archivedAt || S.replyTo) return;
+  const draft = S.imageReplyDrafts.get(conv.key);
+  if (!draft) return;
+  startReplyTo(draft.imageMessage, draft.imageAction, focus);
+  if (S.replyTo) S.imageReplyDrafts.delete(conv.key);
+}
+
 function startReply(seq) {
   const conv = currentConv();
   const m = conv && findMessage(seq); // 消息缓存是按会话存的，用 conv.roomId 找不到
@@ -5375,8 +5476,9 @@ function startReply(seq) {
 
 function startReplyTo(m, imageAction = null, focus = true) {
   const conv = currentConv();
-  if (!conv || (imageAction && !canActOnImage(conv, m))) return;
-  S.replyTo = { seq: m.seq, from: m.from, ...(imageAction ? { imageAction, imageGroupId: m.imageGroup.id } : {}) };
+  if (!conv || conv.room.archivedAt || (imageAction && !canActOnImage(conv, m))) return;
+  // 保留指定的原图消息；重连只加载最近的消息，作图草稿也可能引用更早的版本。
+  S.replyTo = { seq: m.seq, from: m.from, ...(imageAction ? { imageAction, imageMessage: m } : {}) };
   $('#reply-who').textContent = imageAction === 'revise' ? tr('修改这张')
     : imageAction === 'extend' ? tr('继续出图') : tr('回复 {name}', { name: whoLabel(m.from) });
   $('#reply-snippet').textContent = imageAction === 'revise' ? tr('第 {slot} 张 · V{version}', m.imageGroup)
@@ -7199,6 +7301,8 @@ function openDialog(room, preset = null) {
   del.hidden = !room;
   del.textContent = solo ? tr('删除聊天') : tr('删除群聊');
   $('#btn-clear').hidden = !room;
+  $('#btn-room-archive').hidden = $('#btn-room-pin').hidden = !room || !!room.archivedAt;
+  $('#btn-room-pin').textContent = room?.pinnedAt ? tr('取消置顶') : tr('置顶');
   PENDING_CLONES = new Set(); // 上一次没保存就关掉的话，别把那张卡带进来
   $('#clone-picker').hidden = true;
   rebuildMembers();
@@ -7722,6 +7826,19 @@ function bind() {
   $('#btn-cancel').onclick = () => closeDialog($('#dlg-room'));
   $('#btn-delete').onclick = deleteRoom;
   $('#btn-clear').onclick = clearRoom;
+  $('#btn-room-archive').onclick = async () => {
+    const version = roomDialogVersion;
+    if (S.editing && await setRoomSidebarMark(S.editing, 'archive', true) && version === roomDialogVersion) closeDialog($('#dlg-room'));
+  };
+  $('#btn-room-pin').onclick = async () => {
+    const room = roomById(S.editing);
+    const version = roomDialogVersion;
+    if (!room) return;
+    const pin = !room.pinnedAt;
+    if (await setRoomSidebarMark(room.id, 'pin', pin) && version === roomDialogVersion) {
+      $('#btn-room-pin').textContent = pin ? tr('取消置顶') : tr('置顶');
+    }
+  };
   $('#room-form').addEventListener('submit', submitDialog);
   formField('name').addEventListener('input', renderRoomAvatarPicker);
   $('#room-avatar-options').addEventListener('click', (event) => {
@@ -7841,6 +7958,7 @@ function bind() {
     const text = sink.value;
     if (!text) return;
     sink.value = '';
+    if (currentConv()?.room.archivedAt) return;
     const el = $('#input');
     el.focus();
     editInput(el, el.value.length, el.value.length, text);
@@ -7876,7 +7994,7 @@ function bind() {
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (folderId) toggleFolder(folderId);
-      else $('#input').focus();
+      else if (!currentConv()?.room.archivedAt) $('#input').focus();
     }
   });
   list.addEventListener('dragend', () => {
@@ -8316,6 +8434,20 @@ function bind() {
     }),
   );
   $('#btn-app-settings').onclick = () => openSettings();
+  $('#btn-archive').onclick = (e) => {
+    setArchiveView(!S.archiveView);
+    renderConvs();
+    if (S.archiveView && e.detail === 0) ($('#conv-list .conv-open') || $('#btn-close-archive')).focus();
+  };
+  $('#btn-close-archive').onclick = () => {
+    setArchiveView(false);
+    renderConvs();
+    $('#btn-archive').focus({ preventScroll: true });
+  };
+  $('#btn-restore-archive').onclick = () => {
+    const conv = currentConv();
+    if (conv?.room.archivedAt) setRoomSidebarMark(conv.roomId, 'archive', false);
+  };
   $('#usage-mode').addEventListener('click', (event) => {
     const choice = event.target.closest('button')?.dataset.usageMode;
     if (!choice || choice === usageMode) return;
@@ -8649,7 +8781,7 @@ function bind() {
   const chat = $('#chat');
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
   chat.addEventListener('dragenter', (e) => {
-    if (!hasFiles(e)) return;
+    if (!hasFiles(e) || currentConv()?.room.archivedAt) return;
     dragDepth++;
     $('#drop-overlay').hidden = false;
   });
@@ -8854,7 +8986,7 @@ function renderJointBar() {
   const room = jointRoom();
   const joint = room?.joint;
   $('#chat').classList.toggle('joint', !!joint);
-  if (!joint) return void (bar.hidden = true);
+  if (!joint || room.archivedAt) return void (bar.hidden = true);
   const chip = (m) => `<span class="joint-chip${m.online === false ? ' off' : ''}" title="${esc(agentName(m.key))}">${avatarHtml(m.key)}<span class="joint-chip-name">${esc(agentName(m.key))}</span></span>`;
   const list = room.jointMembers || [];
   const mine = list.filter((m) => m.mine).map(chip).join('');
