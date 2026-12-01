@@ -42,9 +42,14 @@ const PROJECTS_DIR = process.env.CLAWCHAT_PROJECTS
 
 setLang(readConfig().uiLang); // 界面上次用的语言（系统通知、群里的提示也用它）
 const store = new Store();
+const getApprovalMode = () => readConfig().approvalMode === 'auto' ? 'auto' : 'manual';
 // 联合群里对方的成员（remote）不在本机跑：交给联合群的任务队列，由对方的 ClawChat 来领
 // 联合群里本机的 AI 走 joint.guarded：按老板定的权限档跑，对方叫它动手前先问老板
-const hub = new Hub(store, { tiers: (agent, room) => agentTiers(agent, room), run: (id, opts) => (AGENTS[id]?.remote ? joint.host.run(id, opts) : opts.room?.joint ? joint.guarded(opts.room.id, id, opts, opts.messages) : runAgent(id, opts)) });
+const hub = new Hub(store, {
+  tiers: (agent, room) => agentTiers(agent, room),
+  approvalMode: getApprovalMode,
+  run: (id, opts) => (AGENTS[id]?.remote ? joint.host.run(id, opts) : opts.room?.joint ? joint.guarded(opts.room.id, id, opts, opts.messages) : runAgent(id, opts)),
+});
 const wechat = new WeChatBridge({ hub, store, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
 const clients = new Set();
 const remoteClients = new Set(); // 其中从手机（经 Tailscale）连进来的：关掉手机访问时马上断开
@@ -947,7 +952,7 @@ function events(req, res, access = 'local') {
     connection: 'keep-alive',
   });
   res.write('retry: 2000\n\n');
-  res.write(`data: ${JSON.stringify({ type: 'status', runs: hub.status(), queued: hub.queued() })}\n\n`);
+  res.write(`data: ${JSON.stringify({ type: 'status', runs: hub.status(), queued: hub.queued(), approvalMode: getApprovalMode() })}\n\n`);
   clients.add(res);
   if (access === 'remote') remoteClients.add(res);
   const ping = setInterval(() => res.write(': ping\n\n'), 25000);
@@ -1013,6 +1018,7 @@ async function api(req, res, url, access = 'local') {
       folders: store.listFolders(),
       runs: hub.status(true),
       permissions: hub.pendingPermissions(),
+      approvalMode: getApprovalMode(),
       usage: getUsage(),
       queued: hub.queued(),
       engines,
@@ -1123,6 +1129,13 @@ async function api(req, res, url, access = 'local') {
   }
   if (parts[0] === 'app') {
     if (method === 'GET' && !parts[1]) return send(res, 200, { ...(await appInfo()), dataDir: DATA_DIR, projectsDir: PROJECTS_DIR });
+    if (method === 'POST' && parts[1] === 'approval-mode' && !parts[2]) {
+      const { mode } = (await readBody(req)) || {};
+      if (mode !== 'manual' && mode !== 'auto') return send(res, 400, { error: tr('审批模式无效') });
+      saveConfig({ approvalMode: mode });
+      hub.emit('event', { type: 'approval-mode', mode });
+      return send(res, 200, { mode });
+    }
     if (method === 'POST' && parts[1] === 'desktop-workspaces' && bundledBuild && process.platform === 'darwin' && access === 'local') {
       saveConfig({ codexDesktopIndex: true });
       const script = path.join(ROOT, 'scripts', 'connect-harness-desktop.mjs');

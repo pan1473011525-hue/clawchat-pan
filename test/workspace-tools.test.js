@@ -68,7 +68,7 @@ async function freePort() {
   return port;
 }
 
-test('隔离实例：附件、成员工作区、原生续会话和三种权限回执', { timeout: 45000, skip: process.platform === 'win32' }, async (t) => {
+test('隔离实例：附件、成员工作区、原生续会话和手动／自动审批', { timeout: 45000, skip: process.platform === 'win32' }, async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-workspaces-'));
   const home = path.join(root, 'data');
   const directories = ['primary', 'harness', 'gemini'].map((name) => path.join(fs.realpathSync(root), name));
@@ -121,7 +121,10 @@ test('隔离实例：附件、成员工作区、原生续会话和三种权限�
     });
   };
   await start();
-  const { engines } = await json('/api/state');
+  const { engines, approvalMode } = await json('/api/state');
+  const approvalModeUrl = '/api/app/approval-mode';
+  assert.equal(approvalMode, 'manual');
+  assert.equal((await request(approvalModeUrl, 'POST', { mode: 'unknown' })).status, 400);
   assert.deepEqual(engines.dsh.models.map((m) => [m.id, m.vision, m.efforts]), [['deepseek-flash', true, ['low', 'high', 'max']]]);
   const group = (await json('/api/rooms', 'POST', {
     name: '工作区联调', members: ['gpt', 'gemini', 'dsh'], cwd: primary, extraDirs: [harness, gemini],
@@ -163,6 +166,8 @@ test('隔离实例：附件、成员工作区、原生续会话和三种权限�
     return permissions.length === 3 && permissions;
   });
   assert.deepEqual(approvals.map((p) => p.agent).sort(), ['dsh', 'gemini', 'gpt']);
+  assert.deepEqual(await json(approvalModeUrl, 'POST', { mode: 'auto' }), { mode: 'auto' });
+  assert.deepEqual((await json('/api/state')).permissions, approvals);
   for (const ask of approvals) {
     assert.equal(ask.roomId, group.id);
     assert.equal(ask.command, 'echo test');
@@ -202,10 +207,41 @@ test('隔离实例：附件、成员工作区、原生续会话和三种权限�
     assert.doesNotMatch(archive, /不会进工作区归档的私聊/);
   }
 
+  const { room: autoRoom } = await json('/api/rooms', 'POST', {
+    name: '自动放权联调', members: ['gpt', 'gemini', 'dsh'], permission: 'project',
+  });
+  const autoMessagesUrl = `/api/rooms/${autoRoom.id}/messages`;
+  const autoReplies = (messages) => messages.filter((m) => m.autoApproved === true);
+  const { messages: initialMessages } = await json(autoMessagesUrl);
+  await json(autoMessagesUrl, 'POST', { text: '@ChatGPT @Gemini @DeepSeek Harness 审批测试' });
+  const autoMessages = await until('三位 Agent 收到自动授权', async () => {
+    const { messages } = await json(autoMessagesUrl);
+    return messages.filter((m) => m.text.includes('已允许本次')).length === 3 && messages;
+  });
+  const marked = autoReplies(autoMessages);
+  assert.deepEqual(marked.map((m) => m.from).sort(), ['dsh', 'gemini', 'gpt']);
+  assert.ok(marked.every((m) => m.text.includes('已允许本次')));
+  assert.deepEqual(autoMessages.filter((m) => m.from === 'system'), initialMessages.filter((m) => m.from === 'system'));
+  assert.ok(autoMessages.every((m) => !m.text.includes('本次对话使用了自动授权')));
+  assert.equal((await json('/api/state')).permissions.length, 0);
+  await json(autoMessagesUrl, 'POST', { text: '@ChatGPT 这轮不需要工具权限' });
+  const ordinary = await until('无需授权的下一轮已回复', async () => {
+    const { messages } = await json(autoMessagesUrl);
+    return messages.find((m) => m.from === 'gpt' && m.seq > autoMessages.at(-1).seq);
+  });
+  assert.equal(ordinary.autoApproved, undefined);
+
   await stop();
   fs.writeFileSync(dshLog, JSON.stringify({ ...dsh, model: '["deepseek-official","deepseek-v4-flash"]', effort: 'high' }));
   await start();
-  assert.equal((await json('/api/state')).rooms.find(({ id }) => id === group.id).avatar.imageV, withAvatar.avatar.imageV);
+  const restarted = await json('/api/state');
+  assert.equal(restarted.approvalMode, 'auto');
+  assert.deepEqual(autoReplies((await json(autoMessagesUrl)).messages), marked);
+  assert.deepEqual(await json(approvalModeUrl, 'POST', { mode: 'manual' }), { mode: 'manual' });
+  await json(autoMessagesUrl, 'POST', { text: '@ChatGPT 切回手动的审批测试' });
+  const manualAgain = await until('切回手动后等待授权', async () => (await json('/api/state')).permissions.find((p) => p.roomId === autoRoom.id));
+  await json(`/api/rooms/${autoRoom.id}/permissions/${manualAgain.id}`, 'POST', { approve: false });
+  assert.equal(restarted.rooms.find(({ id }) => id === group.id).avatar.imageV, withAvatar.avatar.imageV);
   assert.equal((await json(url, 'PATCH', { avatar: null })).room.avatar, null);
   assert.equal((await request(avatarUrl)).status, 404);
   await json(url, 'PATCH', { efforts: { dsh: 'max' } });
