@@ -5,7 +5,7 @@ ClawChat Pan 由 Pan 在 Lenka0605 的 ClawChat 0.7.95 上开发，保留上游�
 本地 AI 群聊：你、Claude（Claude Code）、ChatGPT（Codex）、DeepSeek、GLM（智谱）、Gemini（Google）、Grok（xAI）、Cursor（Anysphere），还有你自己接进来的 API（任何 OpenAI 兼容平台），在一个群里一起在你的项目文件夹里干活。
 
 - ClawChat 服务、项目资料和聊天记录保存在本机。模型请求发往选定的提供方，微信消息通过用户绑定的 iLink 连接收发。
-- 正式安装包支持 Apple 芯片 Mac 和 Windows x64。两个平台使用同一版本号，从同一个 GitHub Releases 渠道检查更新。 [ClawChat Pan Releases](https://github.com/pan1473011525-hue/clawchat-pan/releases)
+- ClawChat Pan 提供 Apple 芯片 Mac 和 Windows x64 桌面客户端。两个平台使用同一版本号，并通过 GitHub Releases 提供安装包和更新。 [ClawChat Pan Releases](https://github.com/pan1473011525-hue/clawchat-pan/releases)
 - 源码运行需要 Node.js 22+ 和所选 Agent 的命令行程序。DeepSeek、GLM 和自定义 API 共用 Claude Code，DeepSeek Harness 则通过本机 `dsh` 接入。可以在「设置 → 程序与模型」检查程序版本和登录状态。
 
 ## Pan 0.7.95 的新增与调整
@@ -36,17 +36,16 @@ Sarasa 字体附带 SIL Open Font License。源码版也可在本机打包时提
 
 ![外观主题和聊天动效设置](docs/screenshots/appearance.png)
 
-## 在 Windows 上安装
+## 安装 Windows 桌面客户端
 
-1. 下载与正式版本对应的 ClawChat Pan Windows x64 安装程序。需要 Intel 或 AMD 的 64 位 Windows 10 或 Windows 11。 [下载 Windows 安装包](https://github.com/pan1473011525-hue/clawchat-pan/releases/latest)
-2. 双击安装程序。安装包已内置 Node.js，安装到当前用户的本地应用目录，并在桌面和开始菜单创建 ClawChat 快捷方式。
+1. 下载 ClawChat Pan 的 Windows x64 安装包。支持搭载 Intel 或 AMD 处理器的 64 位 Windows 10 和 Windows 11。 [下载 Windows 安装包](https://github.com/pan1473011525-hue/clawchat-pan/releases/latest)
+2. 双击下载的安装程序（文件名以 `-Setup.exe` 结尾）。客户端内置 Node.js，安装到当前用户的本地应用目录。安装后，从桌面或开始菜单打开 ClawChat，客户端会启动本地后台服务并打开应用窗口。
 3. 打开「设置 → 程序与模型」安装所需的 Agent 并登录。DeepSeek 和 GLM 共用 Claude Code，并在 ClawChat 中填写各自的 API Key。
 
-关掉窗口后，任务可以在后台继续。需要退出时，在「设置 → 通用」点「退出 ClawChat」。可以在 Windows 的「已安装的应用」中卸载 ClawChat。聊天和设置保存在用户目录的 `.clawchat` 下，覆盖安装和卸载均保留它们。
+关掉窗口后，任务可以在后台继续。需要退出时，在「设置 → 通用」点「退出 ClawChat」。在「设置 → 软件更新」检查和安装新版，在 Windows 的「已安装的应用」中卸载 ClawChat。聊天记录、会话和配置默认保存在 `%USERPROFILE%\.clawchat`，覆盖安装和卸载会保留这些数据。
 
-Windows 上和 Mac 的几处不同：
+### Windows 使用说明
 
-- 窗口是用 Edge 的「应用模式」打开的（没有地址栏，看起来就是一个独立软件），Edge 是 Windows 10 自带的。
 - Claude Code 在原生 Windows 上没有沙盒（官方文档写明不支持）。「项目内放手干」时 Claude、DeepSeek、GLM 能改项目文件夹里的文件、跑命令，但命令能不能只动项目文件夹，要靠它们自觉（已经在提示词里交代过）。ChatGPT（Codex）有自己的 Windows 沙盒，ClawChat 会选不需要管理员权限的那种。
 - HEIC 这类图片格式 Windows 转换不了，要先另存成 JPG / PNG；太大的图会先在本地缩小再发。
 
@@ -298,7 +297,7 @@ ChatGPT（Codex）每看一张图，包括它自己刚做出来的图，都会�
 
 ## 装到另一台 Mac
 
-（Windows 见上面的「在 Windows 上安装」。）
+（Windows 见「安装 Windows 桌面客户端」。）
 
 需要 Node.js 22+、Xcode 命令行工具（`xcode-select --install`），以及你想用的那几位的命令行：登录好的 Claude Code（Claude、DeepSeek、GLM 都要）、Codex（ChatGPT）、Antigravity CLI 或 Gemini CLI（Gemini）、Grok Build（Grok）、Cursor CLI（Cursor）。没装的那几个也可以在「设置 → 程序与模型」里点「安装」「登录」。
 
