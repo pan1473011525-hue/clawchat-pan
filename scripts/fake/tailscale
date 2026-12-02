@@ -23,10 +23,10 @@ if (args[0] === 'status') {
 // Serve 的设置存在 $CLAWCHAT_HOME/fake-tailscale-serve.json：{ "/": "http://..." } 是转发；
 // 也可以手动写 { "/": { "Path": "/some/dir" } }、{ "/": { "Text": "hi" } } 模拟别的东西占着；"tcp443": true 模拟 443 被直接转发。
 // 状态写 status-fail / status-broken / status-empty 模拟读不出 Serve 设置
-const serveFile = path.join(home, 'fake-tailscale-serve.json');
-const handlers = () => {
+const serveFile = (port) => path.join(home, port === '443' ? 'fake-tailscale-serve.json' : `fake-tailscale-serve-${port}.json`);
+const handlers = (port) => {
   try {
-    return JSON.parse(fs.readFileSync(serveFile, 'utf8'));
+    return JSON.parse(fs.readFileSync(serveFile(port), 'utf8'));
   } catch {
     return {};
   }
@@ -38,19 +38,28 @@ if (args[0] === 'serve' && args[1] === 'status') {
   }
   if (mode === 'status-broken') process.stdout.write('{"Web": ');
   if (mode === 'status-broken' || mode === 'status-empty') process.exit(0);
-  const { tcp443, ...h } = handlers();
-  const web = Object.keys(h).length ? { 'fake-mac.tail-fake.ts.net:443': { Handlers: Object.fromEntries(Object.entries(h).map(([k, v]) => [k, typeof v === 'string' ? { Proxy: v } : v])) } } : null;
-  const sc = web || tcp443 ? { TCP: { 443: tcp443 ? { TCPForward: '127.0.0.1:9000' } : { HTTPS: true } }, ...(web ? { Web: web } : {}) } : null;
+  const web = {};
+  const tcp = {};
+  for (const port of ['443', '8443']) {
+    const { [`tcp${port}`]: forward, ...h } = handlers(port);
+    if (!forward && !Object.keys(h).length) continue;
+    tcp[port] = forward ? { TCPForward: '127.0.0.1:9000' } : { HTTPS: true };
+    if (Object.keys(h).length) {
+      web[`fake-mac.tail-fake.ts.net:${port}`] = { Handlers: Object.fromEntries(Object.entries(h).map(([k, v]) => [k, typeof v === 'string' ? { Proxy: v } : v])) };
+    }
+  }
+  const sc = Object.keys(tcp).length ? { TCP: tcp, Web: web } : null;
   process.stdout.write(JSON.stringify(sc, null, 2) + '\n');
   process.exit(0);
 }
 if (args[0] === 'serve') {
+  const port = (args.find((a) => a.startsWith('--https=')) || '--https=443').slice(8);
   const mount = (args.find((a) => a.startsWith('--set-path=')) || '--set-path=/').slice(11);
-  const h = handlers();
+  const h = handlers(port);
   if (args.at(-1) === 'off' && mode === 'off-error') process.exit(1);
   if (args.at(-1) === 'off') delete h[mount];
   else if (mode !== 'serve-error') h[mount] = args.at(-1);
-  fs.writeFileSync(serveFile, JSON.stringify(h));
+  fs.writeFileSync(serveFile(port), JSON.stringify(h));
   if (mode === 'serve-error' && !args.includes('off')) {
     // 和真的一样：链接打在 stdout，然后一直等老板去网页上开通，不会自己退出
     // 链接故意拆成两次输出，测「只认整行」

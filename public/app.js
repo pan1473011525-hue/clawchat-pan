@@ -1146,7 +1146,8 @@ function convTitle(c) {
 
 function updateBadge() {
   const n = [...S.unread.values()].reduce((a, b) => a + b, 0);
-  document.title = n ? `(${n}) ClawChat` : 'ClawChat';
+  const name = S.workbenchTest ? tr('ClawChat 测试版') : 'ClawChat';
+  document.title = n ? `(${n}) ${name}` : name;
   native({ type: 'badge', count: n });
 }
 
@@ -4061,6 +4062,14 @@ function setApprovalMode(mode) {
 }
 
 function applyState(st) {
+  S.workbenchTest = !!st.workbenchTest;
+  document.documentElement.classList.toggle('workbench-test', S.workbenchTest);
+  if (S.workbenchTest) {
+    $('#side-brand-name').textContent = tr('ClawChat 测试版');
+    $('#btn-check-update').hidden = true;
+    $('#release-update-hint').hidden = true;
+    updateBadge();
+  }
   S.permissions = new Map((st.permissions || []).map((item) => [item.id, item]));
   S.rooms = st.rooms || [];
   S.agents = st.agents || {};
@@ -6276,7 +6285,9 @@ async function openSettings(tab = 'general') {
     const ver = info.commit ? tr('{version}（{commit}）', { version: info.version, commit: info.commit }) : info.version;
     $('#set-version').textContent = ver;
     $('#about-version').textContent = tr('版本 {version}', { version: ver });
-    $('#upd-title').textContent = `ClawChat ${info.version}`;
+    const appName = info.workbenchTest ? tr('ClawChat 测试版') : 'ClawChat';
+    $('#upd-title').textContent = `${appName} ${info.version}`;
+    $('[data-panel="about"] h3').textContent = appName;
     const repo = info.repo ? `<a href="${esc(info.repo)}" target="_blank" rel="noopener">${esc(info.repo.replace(/^https:\/\//, ''))}</a>` : tr('还没关联 GitHub 仓库');
     $('#set-repo').innerHTML = repo;
     $('#about-repo').textContent = info.repo ? info.repo.replace(/^https:\/\//, '') : '';
@@ -6296,7 +6307,9 @@ async function connectDesktopWorkspaces() {
   try {
     if ((await askConfirm({
       title: tr('连接桌面工作区…'),
-      text: tr('为当前 ClawChat 的群会话启用 Codex 项目登记，并连接 DeepSeek Harness 桌面。'),
+      text: S.workbenchTest
+        ? tr('允许测试群向本机的 Codex、Antigravity 和 DeepSeek Harness 桌面登记工作区。')
+        : tr('为当前 ClawChat 的群会话启用 Codex 项目登记，并连接 DeepSeek Harness 桌面。'),
       ok: tr('连接'),
     })) !== true) return;
     status.hidden = false;
@@ -6469,6 +6482,10 @@ async function checkForUpdate(show = false) {
   }
   setUpdateDot(res.ok && (res.behind > 0 || res.needsRestart), res);
   if (!show) return;
+  if (res.manualOnly) {
+    status.textContent = tr('测试版通过单独的测试安装包更新。');
+    return;
+  }
   if (!res.ok) {
     status.innerHTML = `<span class="error">${esc(res.error)}</span>`;
     return;
@@ -9723,8 +9740,10 @@ async function init() {
     if (!document.querySelector('dialog[open]')) checkPendingJointApprovals();
   }, 1400);
   // 启动后悄悄查一次有没有新版本，之后每 10 分钟查一次
-  setTimeout(() => checkForUpdate(false), 5000);
-  setInterval(() => checkForUpdate(false), 10 * 60 * 1000);
+  if (!S.workbenchTest) {
+    setTimeout(() => checkForUpdate(false), 5000);
+    setInterval(() => checkForUpdate(false), 10 * 60 * 1000);
+  }
 }
 
 init();

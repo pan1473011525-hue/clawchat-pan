@@ -192,6 +192,7 @@ html.native #sidebar { background: var(--side-native); }
 .side-head { display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 10px 0 16px; flex: none; }
 html.native .side-head { padding-left: 80px; }
 html.native .logo { visibility: hidden; }
+html.native.workbench-test .logo { visibility: visible; }
 .logo { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; display: inline-flex; align-items: center; gap: 7px; }
 .archive-title { font-size: 15px; font-weight: 600; }
 /* 顶栏的 ClawChat 图标（液态玻璃气泡，和 App 图标同一张）：浏览器的顶栏显示；Mac 外壳里整行隐藏 */

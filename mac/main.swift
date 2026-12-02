@@ -4,6 +4,10 @@ import UniformTypeIdentifiers
 import UserNotifications
 import WebKit
 
+private let workbenchTest = Bundle.main.bundleIdentifier == "local.clawchat.workbench-test"
+private var appName: String { workbenchTest ? L("ClawChat 测试版", "ClawChat Test") : "ClawChat" }
+private let biometricTag = Data((workbenchTest ? "com.clawchat.workbench-test.biometric" : "com.clawchat.biometric").utf8)
+
 // ClawChat 的原生外壳：启动本地服务（server.js），用 WKWebView 打开界面。
 // 关闭窗口不退出（两位可以继续在后台干活），⌘Q 退出时一并停掉服务。
 
@@ -53,11 +57,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var webView: WKWebView!
     let dragView = DragView()
     var server: Process?
-    let port = Int(ProcessInfo.processInfo.environment["CLAWCHAT_PORT"] ?? "") ?? 7317
+    let port = workbenchTest ? 17317 : (Int(ProcessInfo.processInfo.environment["CLAWCHAT_PORT"] ?? "") ?? 7317)
     var baseURL: URL { URL(string: "http://127.0.0.1:\(port)/")! }
     let bundledBuild = Bundle.main.object(forInfoDictionaryKey: "ClawChatBundledBuild") as? String
-    let dataURL = ProcessInfo.processInfo.environment["CLAWCHAT_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".clawchat")
+    let dataURL: URL = {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        if workbenchTest { return home.appendingPathComponent(".clawchat-workbench-test") }
+        return ProcessInfo.processInfo.environment["CLAWCHAT_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+            ?? home.appendingPathComponent(".clawchat")
+    }()
     var logURL: URL { dataURL.appendingPathComponent("server.log") }
     var rootURL: URL? {
         if bundledBuild != nil { return Bundle.main.resourceURL?.appendingPathComponent("Backend") }
@@ -83,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "ClawChat"
+        window.title = appName
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 760, height: 520)
@@ -257,6 +265,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func showOccupiedPort() {
+        if workbenchTest {
+            webView.loadHTMLString(statusPage(L("测试版端口 \(port) 已被占用。请退出占用该端口的测试实例后再打开。", "Test port \(port) is in use. Quit the test instance using it and reopen the app.")), baseURL: nil)
+            return
+        }
         webView.loadHTMLString(statusPage(L("端口 \(port) 上还在运行其他服务。请先退出旧版 ClawChat，再重新打开应用。",
                                             "Port \(port) is already in use. Quit the previous ClawChat and reopen the app.")), baseURL: nil)
     }
@@ -282,6 +294,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         p.arguments = [entry]
         p.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
+        if workbenchTest {
+            env["CLAWCHAT_HOME"] = dataURL.path
+            env["CLAWCHAT_PROJECTS"] = dataURL.appendingPathComponent("projects").path
+        }
         env["CLAWCHAT_PORT"] = String(port)
         env["CLAWCHAT_APP"] = "1" // 告诉服务它在应用里运行：在线升级后由脚本重新打包并重开应用
         if let bundledBuild {
@@ -300,7 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             }
         }
         p.environment = env
-        try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if !FileManager.default.fileExists(atPath: logURL.path) {
             FileManager.default.createFile(atPath: logURL.path, contents: nil)
         }
@@ -467,9 +483,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 // 409 = 这台电脑已经被别的钥匙登记过（不是这次启动登记的）。不能悄悄失败，要弹给老板看
                 if let http = resp as? HTTPURLResponse, http.statusCode == 409 {
                     DispatchQueue.main.async {
+                        let keyFile = self.dataURL.appendingPathComponent("joint-biometric.json").path
                         self.notify(title: L("Touch ID", "Touch ID"),
-                            text: L("这台电脑的 Touch ID 钥匙已被登记过，不是这次启动登记的；如果不是你自己做的，请删除 ~/.clawchat/joint-biometric.json 后重启 ClawChat",
-                                    "This Mac's Touch ID key was already enrolled, not by this launch. If you did not do this, delete ~/.clawchat/joint-biometric.json and restart ClawChat"),
+                            text: L("这台电脑的 Touch ID 钥匙已被登记过。如果需要重新登记，请删除 \(keyFile) 后重启 \(appName)。",
+                                    "This Mac already has an enrolled Touch ID key. To enroll again, delete \(keyFile) and restart \(appName)."),
                             key: "biometric-enroll-409")
                     }
                 }
@@ -485,11 +502,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     // 取（或生成）指纹钥匙：Secure Enclave 里不可导出的 EC256，按 tag 从钥匙串查（kSecClassKey）
     func biometricPrivateKey() -> SecKey? {
-        let tag = "com.clawchat.biometric".data(using: .utf8)!
         let find: [String: Any] = [
             kSecClass as String: kSecClassKey,
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrApplicationTag as String: tag,
+            kSecAttrApplicationTag as String: biometricTag,
             kSecReturnRef as String: true,
         ]
         var item: CFTypeRef?
@@ -504,7 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             kSecAttrKeySizeInBits as String: 256,
             kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
             kSecAttrIsPermanent as String: true,
-            kSecAttrApplicationTag as String: tag,
+            kSecAttrApplicationTag as String: biometricTag,
             kSecAttrAccessControl as String: acl as Any,
         ]
         return SecKeyCreateRandomKey(make as CFDictionary, nil)
@@ -537,11 +553,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 return
             }
             // 取（或生成）钥匙；把这次的认证上下文带进钥匙操作
-            let tag = "com.clawchat.biometric".data(using: .utf8)!
             let find: [String: Any] = [
                 kSecClass as String: kSecClassKey,
                 kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-                kSecAttrApplicationTag as String: tag,
+                kSecAttrApplicationTag as String: biometricTag,
                 kSecReturnRef as String: true,
                 kSecUseAuthenticationContext as String: ctx,
             ]
@@ -558,7 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                     kSecAttrKeySizeInBits as String: 256,
                     kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
                     kSecAttrIsPermanent as String: true,
-                    kSecAttrApplicationTag as String: tag,
+                    kSecAttrApplicationTag as String: biometricTag,
                     kSecAttrAccessControl as String: acl as Any,
                     kSecUseAuthenticationContext as String: ctx,
                 ]
@@ -681,10 +696,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: L("关于 ClawChat", "About ClawChat"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        let update = NSMenuItem(title: L("检查更新…", "Check for Updates…"), action: #selector(checkForUpdates(_:)), keyEquivalent: "")
-        update.target = self
-        appMenu.addItem(update)
+        appMenu.addItem(withTitle: L("关于 \(appName)", "About \(appName)"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        if !workbenchTest {
+            let update = NSMenuItem(title: L("检查更新…", "Check for Updates…"), action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+            update.target = self
+            appMenu.addItem(update)
+        }
         appMenu.addItem(.separator())
         let settings = NSMenuItem(title: L("设置…", "Settings…"), action: #selector(openSettings(_:)), keyEquivalent: ",")
         settings.target = self
@@ -695,9 +712,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             appMenu.addItem(desktops)
         }
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: L("隐藏 ClawChat", "Hide ClawChat"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: L("隐藏 \(appName)", "Hide \(appName)"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: L("退出 ClawChat", "Quit ClawChat"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: L("退出 \(appName)", "Quit \(appName)"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
 

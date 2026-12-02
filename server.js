@@ -26,10 +26,11 @@ import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readC
 import { agentWorkspace, archiveGroupMessage, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
 import { imageGroupRecords } from './lib/image-groups.js';
+import { workbenchTest } from './lib/build-profile.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
-const PORT = Number(process.env.CLAWCHAT_PORT) || 7317;
+const PORT = Number(process.env.CLAWCHAT_PORT) || (workbenchTest ? 17317 : 7317);
 const HOST = '127.0.0.1';
 const ROOM_AVATAR_PRESETS = [
   ['film', '🎬', '影视', 3], ['story', '📖', '故事', 6], ['image', '🖼️', '图像', 0], ['code', '💻', '代码', 4],
@@ -43,7 +44,7 @@ const FOLDER_AVATAR_PRESETS = [
 // 新建群时项目文件夹留空：自动建在这里。测试、另起的实例（设了 CLAWCHAT_HOME）建在自己的数据目录里，
 // 不往老板的 ~/ClawChatProjects 里堆空的测试文件夹（以前留下过二十多个「甲群」「插话测试」这类）
 const PROJECTS_DIR = process.env.CLAWCHAT_PROJECTS
-  || (process.env.CLAWCHAT_HOME && path.resolve(process.env.CLAWCHAT_HOME) !== path.join(os.homedir(), '.clawchat')
+  || (workbenchTest || (process.env.CLAWCHAT_HOME && path.resolve(process.env.CLAWCHAT_HOME) !== path.join(os.homedir(), '.clawchat'))
     ? path.join(DATA_DIR, 'projects')
     : path.join(os.homedir(), 'ClawChatProjects'));
 
@@ -1082,6 +1083,7 @@ async function api(req, res, url, access = 'local') {
       defaults: roomStartDefaults(),
       projectsDir: PROJECTS_DIR,
       platform: process.platform,
+      workbenchTest,
       inApp: process.env.CLAWCHAT_APP === '1',
       restartPending: pendingRestart,
       updateRollback, // 上次升级后新版本没能启动，已经退回原来的版本：{ from, to, fromVersion, toVersion }
@@ -1218,6 +1220,7 @@ async function api(req, res, url, access = 'local') {
     // when：'idle' 等大家这一轮都干完再重启；不传就马上重启（正在干的活重启后自动接着做）
     // 等大家干完再更新的：先不拉新代码（免得页面先换成新的、服务还是旧的），干完了再拉、再重启
     if (method === 'POST' && parts[1] === 'update') {
+      if (workbenchTest) throw httpError(409, tr('测试版通过单独的测试安装包更新。'));
       const { when, version } = await readBody(req);
       if (bundledBuild) {
         if (access !== 'local') return send(res, 403, { error: 'forbidden' });
@@ -2004,8 +2007,11 @@ server.listen(PORT, HOST, () => {
   refreshEngines().then(() => {
     console.log(`[clawchat] 程序：${engineSummary()}`);
     // 启动检测完在后台静默查一次 Gemini、Grok 的余量（不阻塞启动，拿到后推给前端）
-    readGrokRateLimits();
-    readGeminiRateLimits();
+    // 两个客户端可共用同一个订阅，测试版启动时不额外唤起用量查询。
+    if (!workbenchTest) {
+      readGrokRateLimits();
+      readGeminiRateLimits();
+    }
   });
   setInterval(refreshEngines, 5 * 60 * 1000); // 定时重新读模型目录：出了新模型不用重启就能看到
 });

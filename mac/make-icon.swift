@@ -8,6 +8,7 @@ import Cocoa
 
 let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let root = here.deletingLastPathComponent()
+let testIcon = CommandLine.arguments.dropFirst().contains("--workbench-test")
 guard let art = NSImage(contentsOf: here.appendingPathComponent("icon-art.png")) else {
     FileHandle.standardError.write("找不到 icon-art.png\n".data(using: .utf8)!)
     exit(1)
@@ -38,6 +39,18 @@ func render(_ px: Int, mac: Bool) -> Data {
     }
     shape.addClip()
     art.draw(in: tile)
+
+    if testIcon {
+        let band = NSRect(x: tile.minX, y: tile.minY, width: tile.width, height: tile.height * 0.26)
+        NSColor(srgbRed: 1, green: 0.73, blue: 0.18, alpha: 1).setFill()
+        NSBezierPath(rect: band).fill()
+        let text = NSAttributedString(string: "TEST", attributes: [
+            .font: NSFont.systemFont(ofSize: band.height * 0.77, weight: .heavy),
+            .foregroundColor: NSColor(white: 0.12, alpha: 1),
+        ])
+        let size = text.size()
+        text.draw(at: NSPoint(x: band.midX - size.width / 2, y: band.midY - size.height / 2))
+    }
 
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!

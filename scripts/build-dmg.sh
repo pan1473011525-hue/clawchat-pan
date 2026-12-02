@@ -1,10 +1,21 @@
 #!/bin/bash
-# 打包同名覆盖版。Node 目录须包含 bin/node（macOS arm64）及其 LICENSE。
+# Node 目录须包含 bin/node（macOS arm64）及其 LICENSE。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP_NAME=ClawChat
+APP_ID=local.clawchat.app
+EXECUTABLE=ClawChat
+TEST_FLAG=
+if [[ "${1:-}" == "--workbench-test" ]]; then
+  TEST_FLAG="$1"
+  APP_NAME="ClawChat 测试版"
+  APP_ID=local.clawchat.workbench-test
+  EXECUTABLE=ClawChatWorkbenchTest
+  shift
+fi
 if [ "$#" -ne 2 ]; then
-  echo "用法：bash scripts/build-dmg.sh <输出.dmg> <Node.js 运行时目录>" >&2
+  echo "用法：bash scripts/build-dmg.sh [--workbench-test] <输出.dmg> <Node.js 运行时目录>" >&2
   exit 2
 fi
 OUTPUT="$1"
@@ -25,17 +36,17 @@ fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/clawchat-dmg.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 VOLUME="$WORK/volume"
-APP="$VOLUME/ClawChat.app"
+APP="$VOLUME/$APP_NAME.app"
 BIN="$APP/Contents/MacOS"
 RESOURCES="$APP/Contents/Resources"
 BACKEND="$RESOURCES/Backend"
 mkdir -p "$BIN" "$BACKEND/scripts" "$WORK/swift-cache"
 "$NODE_DIST/bin/node" "$ROOT/scripts/stage-release-icons.mjs" "$BACKEND/public/icons"
 
-echo "→ 编译 ClawChat.app"
+echo "→ 编译 $APP_NAME.app"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos13.5 -module-cache-path "$WORK/swift-cache" \
-  -o "$BIN/ClawChat" "$ROOT/mac/main.swift" -framework Cocoa -framework WebKit
-xcrun swift -module-cache-path "$WORK/swift-cache" "$ROOT/mac/make-icon.swift" "$WORK/ClawChat.iconset"
+  -o "$BIN/$EXECUTABLE" "$ROOT/mac/main.swift" -framework Cocoa -framework WebKit
+xcrun swift -module-cache-path "$WORK/swift-cache" "$ROOT/mac/make-icon.swift" "$WORK/ClawChat.iconset" "$TEST_FLAG"
 iconutil -c icns -o "$RESOURCES/ClawChat.icns" "$WORK/ClawChat.iconset"
 
 echo "→ 装入运行时和后端"
@@ -68,6 +79,21 @@ FONTS
 fi
 cp -X "$ROOT/scripts/connect-harness-desktop.mjs" "$ROOT/scripts/finish-release.mjs" "$BACKEND/scripts/"
 cp -X "$WORK/ClawChat.iconset/icon_256x256.png" "$BACKEND/public/app-icon.png"
+if [[ -n "$TEST_FLAG" ]]; then
+  cp -X "$BACKEND/public/app-icon.png" "$BACKEND/public/favicon.png"
+  "$BIN/node" --input-type=commonjs - "$BACKEND" <<'TEST_MANIFEST'
+const fs = require('node:fs');
+const path = require('node:path');
+for (const [name, changes] of [
+  ['package.json', { clawchatChannel: 'workbench-test' }],
+  ['public/manifest.json', { name: 'ClawChat 测试版', short_name: 'ClawChat Test' }],
+]) {
+  const file = path.join(process.argv[2], name);
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...manifest, ...changes }, null, 2) + '\n');
+}
+TEST_MANIFEST
+fi
 VERSION="$("$BIN/node" -p 'require(process.argv[1]).version' "$BACKEND/package.json")"
 BUILD_ID="$(uuidgen)"
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -75,10 +101,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>ClawChat</string>
-  <key>CFBundleDisplayName</key><string>ClawChat</string>
-  <key>CFBundleIdentifier</key><string>local.clawchat.app</string>
-  <key>CFBundleExecutable</key><string>ClawChat</string>
+  <key>CFBundleName</key><string>$APP_NAME</string>
+  <key>CFBundleDisplayName</key><string>$APP_NAME</string>
+  <key>CFBundleIdentifier</key><string>$APP_ID</string>
+  <key>CFBundleExecutable</key><string>$EXECUTABLE</string>
   <key>CFBundleIconFile</key><string>ClawChat</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -93,6 +119,19 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$APP/Contents/Info.plist"
 ln -s /Applications "$VOLUME/Applications"
+if [[ -n "$TEST_FLAG" ]]; then
+cat > "$VOLUME/安装说明.txt" <<'TEST_INSTRUCTIONS'
+ClawChat 工作台测试版
+
+把「ClawChat 测试版」拖到「Applications」，然后从「应用程序」打开它。Dock 图标下方有黄色 TEST 标识，可与 ClawChat 正式版同时运行。
+本包适用于 Apple 芯片 Mac，需要 macOS 13.5 或更新版本。
+
+本地服务使用 127.0.0.1:17317。聊天、设置、日志保存在 ~/.clawchat-workbench-test，默认新建的项目放在其中的 projects 文件夹。首次打开是一个新的工作台。
+本机安装的 AI 命令行、订阅登录和你手动选择的已有项目文件夹可以由两版共用。用默认的新项目文件夹即可单独测试。
+测试版主持联合群时，通过 Tailscale 的 HTTPS 8443 接入。受邀同事请使用同一测试版。测试版也可以加入正式版主持的联合群。
+更新测试版时，退出「ClawChat 测试版」，用后续测试安装包替换同名应用。
+TEST_INSTRUCTIONS
+else
 cat > "$VOLUME/安装说明.txt" <<'INSTRUCTIONS'
 ClawChat 覆盖安装
 
@@ -104,12 +143,13 @@ ClawChat 覆盖安装
 接入微信时，在「设置 → 通用 → 微信」选择聊天，再用手机微信扫码确认。
 本包适用于 Apple 芯片 Mac，系统需要 macOS 13.5 或更新版本。此后可在「设置 → 软件更新」检查和安装正式版本。
 INSTRUCTIONS
+fi
 
 echo "→ 使用现有 ClawChat 证书签名"
 CLAWCHAT_HOME="$HOME/.clawchat" CLAWCHAT_SIGN_EXISTING_ONLY=1 bash "$ROOT/scripts/sign-app.sh" "$APP"
 
 echo "→ 生成并校验 DMG"
-hdiutil create -srcfolder "$VOLUME" -volname ClawChat -fs HFS+ -format UDZO "$WORK/ClawChat.dmg"
+hdiutil create -srcfolder "$VOLUME" -volname "$APP_NAME" -fs HFS+ -format UDZO "$WORK/ClawChat.dmg"
 hdiutil verify "$WORK/ClawChat.dmg"
 mv -n "$WORK/ClawChat.dmg" "$OUTPUT"
 [ ! -e "$WORK/ClawChat.dmg" ] || { echo "目标文件已存在，DMG 未覆盖" >&2; exit 1; }
