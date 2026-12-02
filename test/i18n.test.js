@@ -7,7 +7,9 @@ import { tr, setLang, getLang } from '../lib/i18n.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCALES = path.join(ROOT, 'public', 'locales');
-const SOURCES = ['public/app.js', 'public/manager-bot.js', 'public/message-history.js', 'server.js', 'lib/hub.js', 'lib/task-brief.js', 'lib/store.js', 'lib/updater.js', 'lib/agents.js', 'lib/gemini.js', 'lib/antigravity.js', 'lib/providers.js', 'lib/cursor.js', 'lib/workbuddy.js', 'lib/joint-files.js', 'lib/joint-files-routes.js', 'lib/joint-biometric.js', 'lib/manager-bot.js', 'lib/wechat.js'];
+const SOURCES = ['public/app.js', 'public/manager-bot.js', 'public/message-history.js', 'server.js', 'lib/hub.js', 'lib/task-brief.js', 'lib/store.js', 'lib/updater.js', 'lib/agents.js', 'lib/gemini.js', 'lib/antigravity.js', 'lib/providers.js', 'lib/cursor.js', 'lib/workbuddy.js', 'lib/manager-bot.js', 'lib/wechat.js'];
+
+SOURCES.push('lib/task-plan.js', 'public/task-plan.js', 'public/run-diagnostics.js');
 
 function loadDict(lang) {
   const dir = path.join(LOCALES, lang);

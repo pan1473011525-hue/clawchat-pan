@@ -63,7 +63,11 @@ test('Gemini：合并增量回复，记录会话和实际模型，清理临时�
 test('Gemini：续接精确会话，切回默认也明确传模型，权限分开处理', () => {
   const args = geminiArgs({ room, sessionFile: '/历史记录.jsonl' });
   assert.equal(args[args.indexOf('--session-file') + 1], '/历史记录.jsonl');
-  assert.equal(args[args.indexOf('--model') + 1], 'auto');
+  assert.equal(args[args.indexOf('--model') + 1], 'gemini-4-neon');
+  for (const [stored, expected] of [['auto', 'gemini-4-neon'], ['gemini-2.5-pro', 'gemini-2.5-pro']]) {
+    const manual = geminiArgs({ room: { ...room, models: { gemini: stored } } });
+    assert.equal(manual[manual.indexOf('--model') + 1], expected);
+  }
   assert.ok(args.includes('yolo'));
   assert.equal(args.includes('--sandbox'), false);
   assert.ok(geminiArgs({ room: { ...room, permission: 'project' } }).includes('--sandbox'));

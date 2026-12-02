@@ -141,7 +141,7 @@ test('订阅和 API 不自动互相回退；切换入口时报会话找不到，
   saveConfig({ geminiKey: 'dummy-api-key' });
   const api = await detectGemini({ which(name) { checked = name; return null; } });
   assert.equal(checked, 'gemini'); assert.equal(api.authMode, 'api');
-  assert.equal(api.defaultModel, 'auto'); assert.equal(api.defaultEffort, '');
+  assert.equal(api.defaultModel, 'gemini-4-neon'); assert.equal(api.defaultEffort, '');
   const switched = await runGemini({ room, session: 'agy:native-id', prompt: '测试' }, runtime()).done;
   assert.equal(switched.ok, false); assert.match(switched.error, /session not found/);
   saveConfig({ geminiKey: '' });
@@ -296,14 +296,14 @@ test('订阅：模型列表按 agy models 来；固定的模型或思考强度�
   try {
     const ids = antigravityModels().map((m) => m.id);
     assert.deepEqual(ids, ['gemini-3.8-flash', 'claude-sonnet-4-6'], '同一模型的几档合成一项，不再单列 auto');
-    const info = antigravityDefaults(antigravityModels());
-    assert.equal(info.defaultModel, 'gemini-3.8-flash');
-    assert.equal(info.defaultEffort, 'medium');
+    const info = antigravityDefaults();
+    assert.equal(info.defaultModel, 'gemini-4-neon');
+    assert.equal(info.defaultEffort, 'high');
     const manual = antigravityArgs({ room: { ...room, models: { gemini: 'gemini-3.8-flash' } } });
     assert.equal(manual[manual.indexOf('--model') + 1], 'gemini-3.8-flash-high');
     assert.ok(!ids.includes('gemini-4-argon-high'), '账号没开通的不出现在列表里');
     const unavailableRoom = { cwd: root, permission: 'project', models: { gemini: 'gemini-4-argon-high' } };
-    for (const selected of [unavailableRoom, { ...room, models: { gemini: 'gemini-3.8-flash' }, efforts: { gemini: 'max' } },
+    for (const selected of [room, unavailableRoom, { ...room, models: { gemini: 'gemini-3.8-flash' }, efforts: { gemini: 'max' } },
       { ...room, models: { gemini: 'claude-sonnet-4-6' }, efforts: { gemini: 'high' } }]) {
       assert.throws(() => antigravityArgs({ room: selected }), /重新选择/);
       for (const onApproval of [undefined, () => true]) {
@@ -422,8 +422,8 @@ test('订阅：拿不到模型列表时仍选择正确的完整型号', async ()
     assert.equal(agyModelId({ models: { gemini: 'gemini-4-hydrogen-low' }, efforts: {} }), 'gemini-4-hydrogen-low', '老的完整型号原样');
     assert.equal(agyModelId({ models: { gemini: 'gemini-pro-orchestrator-neon' }, efforts: { gemini: 'high' } }), 'gemini-pro-orchestrator-neon', '不是家族型号的不乱拼');
     agyState.models = [{ id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)' }, { id: 'gemini-3.8-flash-medium', name: 'Gemini 3.8 Flash (Medium)' }];
-    assert.equal(agyModelId({ models: {}, efforts: { gemini: 'high' } }), 'gemini-3.8-flash-high', '默认 + 高');
-    assert.equal(agyModelId({ models: {}, efforts: {} }), 'gemini-3.8-flash-medium', '默认 + 默认');
+    assert.equal(agyModelId({ models: {}, efforts: { gemini: 'high' } }), 'gemini-4-neon-high', '默认 + 高');
+    assert.equal(agyModelId({ models: {}, efforts: {} }), 'gemini-4-neon-high', '默认 + 默认');
     // agyState.models 为空时，agyShown 也按家族拆出思考强度，不误拆单档型号
     agyState.models = null;
     assert.deepEqual(agyShown('gemini-4-hydrogen-high'), { model: 'gemini-4-hydrogen', effort: 'high' });

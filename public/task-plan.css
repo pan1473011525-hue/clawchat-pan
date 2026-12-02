@@ -1,0 +1,23 @@
+.task-plan-sheet .sheet-body { gap: 9px; }
+.task-step { border-radius: 11px; background: var(--glass); box-shadow: var(--glass-edge); padding: 0 12px; }
+.task-step summary { display: flex; gap: 9px; align-items: baseline; min-height: 36px; padding: 9px 0; cursor: pointer; font-size: 12px; }
+.task-step summary::-webkit-details-marker { display: none; }
+.task-step summary::before { content: '›'; color: var(--muted); align-self: center; }
+.task-step[open] summary::before { transform: rotate(90deg); }
+.step-title { flex: 1; overflow-wrap: anywhere; font-weight: 600; }
+.step-owner, .step-status, .step-artifact small { font-size: 11px; color: var(--muted); }
+.step-content { padding: 2px 0 12px 13px; display: grid; gap: 10px; }
+.step-detail, .step-field { display: grid; gap: 5px; font-size: 12px; overflow-wrap: anywhere; }
+.step-detail strong, .step-field strong, .step-deps legend { font-size: 11px; font-weight: 600; color: var(--muted); }
+.step-detail > span { white-space: pre-wrap; }
+.step-artifact { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; }
+.step-artifact code, .step-artifact .step-link { font: 12px var(--mono); overflow-wrap: anywhere; white-space: normal; }
+.step-link { border: 0; padding: 0; background: none; color: var(--accent); cursor: pointer; text-align: start; }
+.step-link:hover { text-decoration: underline; }
+.step-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.step-actions button { font-size: 11px; min-height: 24px; }
+.step-field :is(input, select, textarea) { background: var(--glass); box-shadow: var(--glass-edge); color: var(--text); font: inherit; border: 0; border-radius: 7px; padding: 7px; width: 100%; }
+.step-field textarea { min-height: 48px; resize: vertical; }
+.step-deps { border: 0; padding: 0; margin: 0; font-size: 12px; }
+.step-deps label { display: block; padding: 3px 0; overflow-wrap: anywhere; }
+.step-deps input { vertical-align: middle; margin-right: 5px; }

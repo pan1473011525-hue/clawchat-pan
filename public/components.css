@@ -506,7 +506,7 @@
 .segmented-slider:has(> :last-child[aria-pressed="true"])::before { transform: translateX(calc(100% + 2px)); }
 .segmented-slider > button { position: relative; min-width: 0; }
 .segmented-slider > button[aria-pressed="true"] { background: transparent; box-shadow: none; }
-:is(.segmented, .joint-level) > button:focus-visible { outline: 1.5px solid var(--ui-focus); outline-offset: -1px; }
+.segmented > button:focus-visible { outline: 1.5px solid var(--ui-focus); outline-offset: -1px; }
 .segmented-slider > button:disabled { opacity: 0.65; cursor: default; }
 
 /* 群头像的预览、上传和预设选择。 */

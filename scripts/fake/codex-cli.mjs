@@ -5,20 +5,15 @@ import crypto from 'node:crypto';
 
 const args = process.argv.slice(2);
 const send = (ev) => process.stdout.write(`${JSON.stringify(ev)}\n`);
-// 版本号要不低于联合群文件夹档要求的 0.165.0（lib/joint-discussion.js 的 jointFolderVersionSupported），
-// 要测「版本太旧」就设 FAKE_CODEX_VERSION
 if (args[0] === '--version') console.log(`codex-cli ${process.env.FAKE_CODEX_VERSION || '0.165.0'}-fake`);
 else if (args[0] === 'login') {
   if (process.env.FAKE_CODEX_LOGGED_OUT) { console.error('Not logged in'); process.exitCode = 1; }
   else console.log('Logged in using ChatGPT (fake)');
 } else if (args[0] === 'features' && args[1] === 'list') {
-  // 联合群讨论档启动前，lib/agents.js 会用 features list 确认这个 Codex 认识全部禁用开关
-  // （旧版会悄悄忽略未知 feature）。清单要和 lib/joint-discussion.js 的 JOINT_CODEX_CONFIG 保持同步。
+  // 微信总管启动前会确认程序支持所有禁用开关。
   const feats = ['shell_tool', 'view_image', 'multi_agent', 'apps', 'plugins', 'remote_plugin', 'memories',
     'hooks', 'goals', 'browser_use', 'browser_use_external', 'computer_use', 'code_mode', 'code_mode_host',
-    'code_mode_only', 'request_permissions_tool', 'skill_search',
-    // 文件夹档另外要求的：受管网络代理
-    'network_proxy'];
+    'code_mode_only', 'request_permissions_tool', 'skill_search'];
   const missing = new Set((process.env.FAKE_CODEX_MISSING_FEATURES || '').split(',').filter(Boolean));
   for (const f of feats.filter((f) => !missing.has(f))) console.log(`${f}  enabled`);
 }

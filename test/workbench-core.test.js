@@ -195,19 +195,15 @@ test('交接失败只暂停这一项，重启后可重试；停止接手者可�
   assert.equal(disk.getState(room.id).handoffs.length, 0);
 });
 
-test('消息已写入而侧栏失败时重补公开事件，工作区归档与联合群事件分别只出现一次', async (t) => {
+test('消息已写入而侧栏失败时重补公开事件，工作区归档只出现一次', async (t) => {
   const { store, room, hub, calls, run } = setup(t);
   const { archiveGroupMessage } = await import('../lib/workspaces.js');
-  const { JointHost } = await import('../lib/joint.js');
   const directory = fs.mkdtempSync(path.join(root, 'archive-'));
-  const jointRoom = { ...room, joint: { role: 'host' } };
   const archiveRoom = { ...room, cwd: directory };
-  const host = new JointHost({ listRooms: () => [], getRoom: () => jointRoom }, hub);
   const received = [];
   const observe = (event) => {
     if (event.type !== 'message' || !event.message.deliveryId) return;
     received.push(event);
-    host.onMessage(room.id, event.message);
     assert.deepEqual(archiveGroupMessage(archiveRoom, event.message, {}, {}, event.recovered), []);
   };
   hub.on('event', observe);
@@ -226,7 +222,6 @@ test('消息已写入而侧栏失败时重补公开事件，工作区归档与�
   assert.ok(received[0].recovered);
   assert.equal(disk.getRoom(room.id).last.text, '原始公开结果');
   observe(received[0]);
-  assert.equal(host.eventLog(room.id).list.filter((e) => e.msg?.text === '原始公开结果').length, 1);
   const archive = fs.readFileSync(path.join(directory, '.clawchat/chats', room.id + '.md'), 'utf8');
   assert.equal(archive.split('原始公开结果').length - 1, 1);
 });

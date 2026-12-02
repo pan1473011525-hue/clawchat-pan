@@ -15,7 +15,6 @@
   "目录": "Directory",
   "允许本次": "Allow this request",
   "等待你授权": "Waiting for approval",
-  "联合群请用「发文件」发送普通附件": "Use Send File for attachments in a linked group",
   "{name} 的工作区": "Workspace for {name}",
   "工作区归档失败：{cwd}（{error}）": "Could not archive the workspace chat in {cwd} ({error})",
   "额外目录设置不对": "Invalid additional directories",

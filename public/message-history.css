@@ -23,7 +23,6 @@
   pointer-events: none;
 }
 #chat > .message-history { top: calc(var(--head-h, 52px) + 12px); bottom: calc(var(--composer-h, 96px) + 12px); }
-#chat.joint #message-history { top: calc(var(--head-h, 52px) + var(--joint-bar-h, 44px) + 12px); }
 .message-history:has(.history-card:not([hidden])) { z-index: 8; }
 .history-marks {
   width: 100%;

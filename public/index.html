@@ -18,11 +18,13 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="ClawChat">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/run-diagnostics.css">
   <link rel="stylesheet" href="/fonts.css">
   <link rel="stylesheet" href="/theme-prism.css">
   <link rel="stylesheet" href="/components.css">
   <link rel="stylesheet" href="/chat-effects.css">
   <link rel="stylesheet" href="/message-history.css">
+  <link rel="stylesheet" href="/task-plan.css">
 </head>
 <body>
   <div id="boot" aria-hidden="true"><div class="boot-icon" style="background-image: url(/favicon.png)"></div></div>
@@ -109,7 +111,12 @@
               <span id="room-perm" class="badge"></span>
             </div>
           </div>
-          <div id="model-switch" class="model-switch"></div>
+          <div id="model-switch" class="model-switch">
+            <button type="button" id="model-trigger" class="model-chip model-more" data-model-more aria-haspopup="menu" aria-expanded="false" aria-label="成员和模型" title="成员和模型">
+              <span class="chip-stack" aria-hidden="true"></span><span class="chip-model">模型</span><span class="chip-warn" hidden></span>
+              <svg class="ui-icon chip-chevron" width="13" height="13" aria-hidden="true"><use href="/ui-icons/interface.svg#chevron-down"/></svg>
+            </button>
+          </div>
           <div id="dm-entry" class="dm-entry" hidden></div>
           <button id="btn-find" class="icon-btn" title="在这个聊天里搜" aria-label="在这个聊天里搜">
             <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#search"/></svg>
@@ -119,7 +126,6 @@
           </button>
         </header>
 
-        <div id="joint-bar" class="joint-bar" hidden></div>
 
         <div id="find" class="find" hidden>
           <div class="find-bar">
@@ -155,7 +161,7 @@
 
         <footer id="composer">
           <div id="archive-note" class="archive-note" hidden>
-            <span><svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#archive-box"/></svg> 已归档</span>
+            <span><svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#archive-box"/></svg> <span id="archive-note-label">已归档</span></span>
             <button type="button" id="btn-restore-archive" class="secondary">恢复到聊天列表</button>
           </div>
           <div id="reply-bar" class="reply-bar" hidden>
@@ -307,10 +313,6 @@
             <div class="clone-picker" id="clone-picker" hidden></div>
           </div>
           <p id="member-hint" class="hint warn-text" hidden></p>
-          <div class="joint-entry-row" id="joint-entry-row">
-            <button type="button" class="secondary" id="btn-joint-create-open">新建联合群</button>
-            <button type="button" class="secondary" id="btn-joint-join-open">加入联合群</button>
-          </div>
         </section>
         <section class="form-section" id="basic-fields" data-room-page="general">
           <h3>基本信息</h3>
@@ -366,23 +368,6 @@
           </div>
           <p id="perm-win-hint" class="hint" hidden>Windows 上 Claude、DeepSeek、GLM 跑命令没有沙盒：「项目内放手干」时，命令能不能只动项目文件夹，要靠它们自觉（已经在提示词里交代过）。ChatGPT 和 Gemini 有自己的沙盒。</p>
         </section>
-        <section class="form-section" id="joint-fields" data-room-page="joint" hidden>
-          <h3>联合群 <small id="joint-policy-summary">讨论档</small></h3>
-          <div class="group-box">
-            <div class="form-row"><span>对方</span><span class="row-value" id="joint-peer">—</span></div>
-            <div class="form-row"><span>我的称呼</span><span class="row-value" id="joint-self-name">—</span></div>
-          </div>
-          <div class="joint-policy-head"><b>我的 AI</b><small>对方叫醒它们时，各自能做到哪一步。没验收的引擎先只能讨论。</small></div>
-          <div class="joint-policy-list" id="joint-policy-list"><p class="hint">正在读取权限…</p></div>
-          <label class="form-row joint-confirm-row"><span>对方让我的 AI 动手前，先问我<small>每次改文件或跑命令都弹确认框；确认之前它什么都不会做。</small></span><input type="checkbox" id="joint-confirm-all" class="switch" checked></label>
-          <p class="hint">只有「指定文件夹」档会动文件；讨论档永远只能看和说。对方看不到你的私聊、别的群和文件夹外面。</p>
-          <div class="joint-actions">
-            <button type="button" id="btn-joint-invite" class="secondary">邀请同事…</button>
-            <button type="button" id="btn-joint-inbox" class="secondary">收件箱</button>
-            <button type="button" id="btn-joint-leave" class="danger-text">退出联合群</button>
-          </div>
-          <p class="hint" id="joint-hint">对方的 AI 看不到你的私聊、别的群和本机文件；停止按钮各管各的。</p>
-        </section>
 
         <section class="form-section" id="group-fields" data-room-page="general">
           <h3>协作</h3>
@@ -426,6 +411,7 @@
         </section>
         <section class="form-section" id="session-fields" data-room-page="memory" hidden>
           <h3>会话（记忆） <small>记了多少、什么时候该换</small></h3>
+          <button type="button" class="secondary" id="btn-run-diagnostics">运行诊断</button>
           <div class="group-box" id="session-list"></div>
           <div id="session-handoffs" hidden><h3>交接队列</h3><ol class="hint"></ol></div>
           <p class="hint">「记忆」是它这个会话里记着的全部内容，每一轮都要整个带上，所以越多越慢。换新会话时可以选谁来把情况重新交代给它（默认是上一个给它派活的 AI，也可以让它自己看记录，或者你自己来说）；项目文件夹里的文件都还在。ChatGPT 看过的每张图（包括它自己做的图）都会整张存进会话，图片到 8MB 时群里也会提醒你换。</p>
@@ -598,18 +584,6 @@
             </div>
             <p class="hint">绑定后，你和微信机器人的私聊文字会进入选中的聊天，并收到对应的公开回复。</p>
           </section>
-          <section class="form-section" id="joint-hosting">
-            <h3>联合群主持</h3>
-            <div class="group-box">
-              <label class="form-row">
-                <span>通过 Tailscale 主持联合群</span>
-                <input id="joint-hosting-enabled" type="checkbox" class="switch" role="switch" disabled>
-              </label>
-            </div>
-            <p class="hint" role="status"><span id="joint-hosting-status"></span>
-              <a id="joint-hosting-activate" target="_blank" rel="noopener noreferrer" hidden>开通 Tailscale HTTPS</a>
-            </p>
-          </section>
           <section class="form-section">
             <h3>存储</h3>
             <div class="group-box">
@@ -690,6 +664,7 @@
         </section>
 
         <section class="tab-panel" data-panel="engines" hidden>
+          <section class="form-section"><button type="button" class="secondary" id="btn-engine-capabilities">查看引擎能力</button></section>
           <section class="form-section" id="desktop-workspaces-settings" hidden>
             <h3>桌面工作区</h3>
             <div class="group-box">
@@ -949,6 +924,7 @@
         <label class="form-row"><span>下一位</span><select name="nextAgent"></select></label>
       </div>
       <footer class="sheet-foot"><div class="dlg-actions">
+        <button type="button" class="secondary" data-brief-plan>任务步骤与验收</button>
         <button type="button" class="danger-text" data-brief-clear>移除说明</button><span class="spacer"></span>
         <button type="button" class="secondary" data-brief-cancel>取消</button><button class="primary" type="submit">保存</button>
       </div></footer>
@@ -973,127 +949,6 @@
     </form>
   </dialog>
 
-  <!-- 联合群：新建 -->
-  <dialog id="dlg-joint-create" class="sheet small" aria-labelledby="joint-create-title">
-    <form method="dialog">
-      <header class="sheet-head"><h2 id="joint-create-title">新建联合群</h2></header>
-      <div class="sheet-body">
-        <label class="form-row"><span>名字</span><input id="joint-create-name" maxlength="40" placeholder="比如：和小王一起对证书" autocomplete="off"></label>
-        <label class="form-row"><span>你的称呼</span><input id="joint-create-owner" maxlength="20" placeholder="同事怎么称呼你，比如：小李" autocomplete="off"></label>
-        <div class="form-section">
-          <h3>派哪几位 AI 进去</h3>
-          <div id="joint-create-members" class="joint-member-pick"></div>
-        </div>
-        <p class="hint">对方 AI 只能讨论、不能读本机文件。成员名字后面会带上你的称呼，方便两边分清是谁家的 AI。</p>
-      </div>
-      <footer class="sheet-foot">
-        <div class="dlg-actions"><span class="spacer"></span><button type="button" id="btn-joint-create-cancel" class="secondary">取消</button><button type="button" id="btn-joint-create-ok" class="primary">创建并生成邀请码</button></div>
-      </footer>
-    </form>
-  </dialog>
-
-  <!-- 联合群：邀请同事 -->
-  <dialog id="dlg-joint-invite" class="sheet small" aria-labelledby="joint-invite-title">
-    <form method="dialog">
-      <header class="sheet-head"><h2 id="joint-invite-title">邀请同事加入联合群</h2></header>
-      <div class="sheet-body">
-        <p class="hint">把邀请码通过微信等发给同事。它只显示在这台电脑上，不会进群消息，也不会发给任何 AI。</p>
-        <div id="joint-invite-code" class="joint-code" tabindex="0">—</div>
-        <div class="joint-code-row">
-          <button type="button" id="btn-joint-copy" class="secondary">复制邀请码</button>
-          <span class="hint" id="joint-invite-exp"></span>
-        </div>
-        <p class="hint">10 分钟内有效，只能用一次。</p>
-      </div>
-      <footer class="sheet-foot">
-        <div class="dlg-actions"><span class="spacer"></span><button type="button" class="secondary" id="btn-joint-invite-close">完成</button></div>
-      </footer>
-    </form>
-  </dialog>
-
-  <!-- 联合群：加入 -->
-  <dialog id="dlg-joint-join" class="sheet small" aria-labelledby="joint-join-title">
-    <form method="dialog">
-      <header class="sheet-head"><h2 id="joint-join-title">加入联合群</h2></header>
-      <div class="sheet-body">
-        <label class="form-row"><span>你在对方那里的称呼</span><input id="joint-join-owner" maxlength="20" placeholder="比如：小王" autocomplete="off"></label>
-        <label class="form-row block"><span>邀请码</span><textarea id="joint-join-code" rows="3" placeholder="粘贴同事发来的邀请码（clawchat-join:…）" spellcheck="false"></textarea></label>
-        <div class="form-section">
-          <h3>派哪几位 AI 进去</h3>
-          <div id="joint-join-members" class="joint-member-pick"></div>
-        </div>
-        <p class="hint" id="joint-join-status" hidden></p>
-        <div id="joint-join-verify" class="joint-verify" hidden>
-          <div class="joint-verify-code" id="joint-verify-code">—</div>
-          <p class="hint">和同事口头核对这个 6 位号码。对方点「同意」后就能进群。</p>
-          <p class="hint" id="joint-join-wait">正在等对方确认…</p>
-        </div>
-        <p class="hint">加入后可以和对方的 AI 一起讨论。第一版所有 AI 只能讨论，不能改文件、不能跑命令。</p>
-      </div>
-      <footer class="sheet-foot">
-        <div class="dlg-actions"><span class="spacer"></span><button type="button" id="btn-joint-join-cancel" class="secondary">取消</button><button type="button" id="btn-joint-join-ok" class="primary">加入</button></div>
-      </footer>
-    </form>
-  </dialog>
-
-  <!-- 联合群：主持方向对方要文件 -->
-  <dialog id="dlg-joint-want-file" class="sheet small" aria-labelledby="joint-want-title">
-    <form method="dialog">
-      <header class="sheet-head"><h2 id="joint-want-title">向对方要一个文件</h2></header>
-      <div class="sheet-body">
-        <p class="hint">对方收到后会先问它那边老板，同意后才把文件发过来。文件内容不经过任何 AI。</p>
-        <label class="form-row block"><span>用途（对方会看到）</span><textarea id="joint-want-purpose" rows="3" placeholder="比如：部署到测试服务器，麻烦发我一份" spellcheck="false"></textarea></label>
-      </div>
-      <footer class="sheet-foot">
-        <div class="dlg-actions"><span class="spacer"></span><button type="button" id="btn-joint-want-cancel" class="secondary">取消</button><button type="button" id="btn-joint-want-send" class="primary">发送请求</button></div>
-      </footer>
-    </form>
-  </dialog>
-
-  <!-- 联合群：对方请我这边 AI 动手，等老板点头 -->
-  <dialog id="dlg-joint-action" class="sheet small" aria-labelledby="joint-action-title">
-    <form method="dialog">
-      <header class="sheet-head"><h2 id="joint-action-title">对方想动手</h2></header>
-      <div class="sheet-body" id="joint-action-body"></div>
-      <footer class="sheet-foot">
-        <div class="dlg-actions"><span class="spacer"></span><button type="button" id="btn-joint-action-no" class="secondary">拒绝</button><button type="button" id="btn-joint-action-yes" class="primary">允许这一次</button></div>
-      </footer>
-    </form>
-  </dialog>
-
-  <!-- 联合群：主持方确认谁加入 -->
-  <dialog id="dlg-joint-approve" class="sheet small" aria-labelledby="joint-approve-title">
-    <form method="dialog">
-      <header class="sheet-head"><h2 id="joint-approve-title">有人想加入联合群</h2></header>
-      <div class="sheet-body" id="joint-approve-body"></div>
-      <footer class="sheet-foot">
-        <div class="dlg-actions"><span class="spacer"></span><button type="button" id="btn-joint-approve-no" class="secondary">拒绝</button><button type="button" id="btn-joint-approve-yes" class="primary">同意</button></div>
-      </footer>
-    </form>
-  </dialog>
-
-  <!-- 联合群：对方要文件，老板确认 -->
-  <dialog id="dlg-joint-file" class="sheet small" aria-labelledby="joint-file-title">
-    <form method="dialog">
-      <header class="sheet-head"><h2 id="joint-file-title">对方想取一个文件</h2></header>
-      <div class="sheet-body" id="joint-file-body"></div>
-      <footer class="sheet-foot">
-        <div class="dlg-actions"><span class="spacer"></span><button type="button" id="btn-joint-file-no" class="secondary">取消</button><button type="button" id="btn-joint-file-yes" class="primary">确认发送</button></div>
-      </footer>
-    </form>
-  </dialog>
-
-  <!-- 联合群：收件箱 -->
-  <dialog id="dlg-joint-inbox" class="sheet" aria-labelledby="joint-inbox-title">
-    <form method="dialog">
-      <header class="sheet-head"><h2 id="joint-inbox-title">联合群收件箱</h2></header>
-      <div class="sheet-body" id="joint-inbox-body"></div>
-      <footer class="sheet-foot">
-        <div class="dlg-actions"><span class="spacer"></span><button type="button" class="secondary" id="btn-joint-inbox-close">完成</button></div>
-      </footer>
-    </form>
-  </dialog>
-
   <div id="lightbox" hidden><img alt="" draggable="false"><div id="lightbox-image-rail" class="image-rail" role="group" hidden></div><div id="lightbox-gallery" hidden></div></div>
   <div id="toast" hidden></div>
   <script src="/i18n-dict.js"></script>
@@ -1105,6 +960,12 @@
   <script src="/chat-companions.js"></script>
   <script src="/manager-bot.js"></script>
   <script src="/message-history.js"></script>
+  <dialog id="dlg-run-diagnostics" class="sheet" aria-labelledby="diag-title">
+    <header class="sheet-head"><h2 id="diag-title"></h2><button type="button" class="secondary" id="diag-close">关闭</button></header>
+    <div class="diag-content"></div>
+  </dialog>
+  <script src="/task-plan.js"></script>
   <script src="/app.js"></script>
+  <script src="/run-diagnostics.js"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { startApiBridge, stopApiBridge, toChat, apiBridgeToken, forgetApiReasoning } from '../lib/api-bridge.js';
+import { watchBridgeUsage, startApiBridge, stopApiBridge, toChat, apiBridgeToken, forgetApiReasoning } from '../lib/api-bridge.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -226,6 +226,16 @@ test('转接器：思考内容按群、按成员分开记；别的群返回同�
   assert.equal(lastBody.messages[1].reasoning_content, 'A 群的思考');
   await call(history, { token: apiBridgeToken('room-a:api~side-1') });
   assert.equal(lastBody.messages[1].reasoning_content, 'A 群的思考', '分身复制了本体的记忆，用本体的思考');
+  const stepToken = apiBridgeToken('room-a:task-step-example');
+  await call(history, { token: stepToken });
+  assert.ok(!lastBody.messages[1].reasoning_content, '步骤不能从普通私聊或群会话取同编号工具的思考');
+  script = think('该步骤的思考');
+  await call({ tools }, { token: stepToken });
+  script = (req, res) => sse(res, [delta({ content: 'ok' }), delta({}, 'stop')]);
+  await call(history, { token: stepToken });
+  assert.equal(lastBody.messages[1].reasoning_content, '该步骤的思考');
+  await call(history, { token: apiBridgeToken('room-a:api') });
+  assert.equal(lastBody.messages[1].reasoning_content, 'A 群的思考');
 });
 
 test('转接器：流里报错提前结束时，也中止发给平台的请求', async () => {
@@ -290,4 +300,23 @@ test('转接器：只清某一位时，同群另一位 API 成员正在等的回
   script = (req, res) => sse(res, [delta({ content: 'ok' }), delta({}, 'stop')]);
   await call({ tools, messages: [{ role: 'user', content: 'x' }, { role: 'assistant', content: [{ type: 'tool_use', id: 'k2', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'k2', content: 'r' }] }] }, { token: apiBridgeToken('room-h:api2') });
   assert.equal(lastBody.messages[1].reasoning_content, 'API2 的思考');
+});
+
+test('运行诊断：只观察认证范围内的上游真实用量，保留零，不能使用转换器补造的字段', async () => {
+  const mine = [], others = [];
+  const remove = watchBridgeUsage('room-a:api', event => mine.push(event));
+  const other = watchBridgeUsage('room-b:api', event => others.push(event));
+  try {
+    script = (_req, res) => sse(res, [delta({ content: '不记录的正文' }), delta({}, 'stop')]);
+    assert.equal((await call({})).status, 200);
+    assert.deepEqual(mine, []);
+    script = (_req, res) => sse(res, [{ ...delta({ content: '不记录的正文' }), model: 'returned-model' },
+      delta({}, 'stop'), { choices: [], usage: { prompt_tokens_details: { cached_tokens: 0 } } }]);
+    assert.equal((await call({})).status, 200);
+    assert.equal(mine[0].model, 'returned-model');
+    assert.equal(mine.at(-1).cacheRead, 0);
+    assert.equal(mine.at(-1).cacheWrite, undefined);
+    assert.ok(!JSON.stringify(mine).includes('不记录的正文'));
+    assert.deepEqual(others, []);
+  } finally { remove(); other(); }
 });

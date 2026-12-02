@@ -41,7 +41,7 @@ function fixture(t, { plan, summary, attachmentReader, worker = () => answer('�
   const first = room('广告片群', ['gpt', 'claude']);
   const second = room('剪辑群', ['claude']);
   const blocked = room('未授权群', ['gpt']);
-  const joint = store.createRoom({ name: '联合群', members: ['gpt'], cwd: data, joint: { role: 'guest' } });
+  const joint = store.createRoom({ name: '联合群', members: ['gpt'], cwd: data, archivedJoint: {}, archivedAt: 1 });
   const workerCalls = [];
   const plannerCalls = [];
   const hub = new Hub(store, { run(agent, opts) {
@@ -53,7 +53,7 @@ function fixture(t, { plan, summary, attachmentReader, worker = () => answer('�
   const manager = new ManagerBot({
     store, hub, load: () => null, save: (state) => { saved = structuredClone(state); },
     run(agent, opts) {
-      assert.equal(opts.room.jointDiscussion, true);
+      assert.equal(opts.room.managerPlanner, true);
       assert.equal(opts.room.id, MANAGER_TARGET);
       assert.equal(opts.ephemeral, true);
       const input = JSON.parse(opts.prompt);
