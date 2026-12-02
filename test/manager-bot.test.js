@@ -537,3 +537,177 @@ test('归档聊天保留授权可读的历史，并拒绝排队中的派单和�
   assert.equal(f.workerCalls.length, 1);
   assert.ok(!f.store.getMessages(f.first.id).some((item) => item.managerTaskId));
 });
+
+test('绑定的微信私聊能收项目原图和群里最近公开的生成图，指定路径时无需模型参与', async (t) => {
+  const f = fixture(t, { plan: ({ first }) => [{ type: 'send_image', roomId: first.id }] });
+  f.manager.configure(config([grant(f.first)]));
+  const projects = path.join(data, 'projects');
+  fs.mkdirSync(projects, { recursive: true });
+  const project = fs.mkdtempSync(path.join(projects, 'image-'));
+  f.store.updateRoom(f.first.id, { cwd: project, name: '出图验收群' });
+  const renders = path.join(project, '交付');
+  fs.mkdirSync(renders);
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXyoAAAAASUVORK5CYII=', 'base64');
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+  const generated = { id: '0123456789abcdef.gif', type: 'image/gif' };
+  const picture = path.join(renders, '开场 定稿.png');
+  fs.writeFileSync(picture, image);
+  const uploads = f.store.uploadsDir(f.first.id);
+  fs.mkdirSync(uploads, { recursive: true });
+  fs.writeFileSync(path.join(uploads, generated.id), gif);
+  f.hub.post(f.first.id, { from: 'gpt', text: '开场已交付 [定稿](<交付/开场%20定稿.png>)' });
+  f.hub.post(f.first.id, { from: 'gpt', text: '仅老板', dm: 'gpt', images: [generated] });
+  f.hub.post(f.first.id, { from: 'gpt', text: '<私聊老板>[内部图](<交付/开场%20定稿.png>)</私聊老板>' });
+
+  const sent = [];
+  const bridge = new WeChatBridge({
+    manager: f.manager, hub: f.hub, store: f.store, saveAccount() {},
+    api: {
+      updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
+      send: async (_account, context, text) => { sent.push({ context, text }); return {}; },
+      sendImage: async (account, context, bytes, _signal, canSend) => {
+        assert.equal(account.userId, 'owner');
+        assert.ok(canSend());
+        sent.push({ context, bytes });
+        return {};
+      },
+    },
+  });
+  t.after(() => bridge.close());
+  bridge.start({ botId: 'bot', userId: 'owner', token: 'fixture', roomId: MANAGER_TARGET });
+  const receive = (id, text, from = 'owner') => bridge.receive(bridge.account, {
+    message_type: 1, message_id: id, from_user_id: from, context_token: id,
+    item_list: [{ type: 1, text_item: { text } }],
+  });
+
+  receive('another-user', '发图 ' + picture, 'another-user');
+  assert.equal(f.manager.view().requests.length, 0);
+
+  receive('exact-path', '发图 "' + picture + '"');
+  await until(() => f.manager.view().requests[0]?.state === 'done');
+  assert.equal(f.plannerCalls.length, 0);
+  assert.match(f.manager.view().requests[0].reply, /已发送图片「开场 定稿.png」/);
+  assert.deepEqual(sent.slice(0, 2), [
+    { context: 'exact-path', text: '已收到，正在处理。' }, { context: 'exact-path', bytes: image },
+  ]);
+
+  receive('public-link', '把出图验收群最新公开发的图发给我');
+  await until(() => sent.some(({ context, bytes }) => context === 'public-link' && bytes));
+  assert.deepEqual(sent.at(-1), { context: 'public-link', bytes: image });
+  assert.equal(f.plannerCalls.length, 1);
+  assert.doesNotMatch(JSON.stringify(f.plannerCalls), /定稿\.png|内部图/);
+
+  f.hub.post(f.first.id, { from: 'gpt', text: '', generatedImage: true, images: [generated] });
+  receive('generated-picture', '把出图验收群最新公开发的图发给我');
+  await until(() => f.manager.view().requests[0]?.state === 'done' && sent.length === 6);
+  assert.deepEqual(sent.at(-1), { context: 'generated-picture', bytes: gif });
+});
+
+test('微信总管对未授权群、越界图片和模型臆造的路径不发图，上传失败可见', async (t) => {
+  const f = fixture(t, { plan: ({ first, blocked }, input) => [{
+    type: 'send_image',
+    roomId: input.本轮请求.includes('保密素材群') ? blocked.id : first.id,
+    ...(!/(?:最新|最近)/.test(input.本轮请求) && { path: '开场.png' }),
+  }] });
+  const base = path.join(data, 'projects');
+  fs.mkdirSync(base, { recursive: true });
+  const project = fs.mkdtempSync(path.join(base, 'authorized-'));
+  const other = fs.mkdtempSync(path.join(base, 'blocked-'));
+  f.store.updateRoom(f.first.id, { cwd: project, name: '导出验收群' });
+  f.store.updateRoom(f.blocked.id, { cwd: other, name: '保密素材群' });
+  f.manager.configure(config([grant(f.first)]));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXyoAAAAASUVORK5CYII=', 'base64');
+  fs.writeFileSync(path.join(project, '开场.png'), png);
+  f.hub.post(f.first.id, { from: 'gpt', text: '已交付 [开场](开场.png)' });
+  fs.writeFileSync(path.join(other, '私有.png'), png);
+  fs.symlinkSync(other, path.join(project, '越界'), process.platform === 'win32' ? 'junction' : 'dir');
+  fs.writeFileSync(path.join(project, '假图.png'), '这是文字');
+  const big = path.join(project, '大图.png');
+  fs.writeFileSync(big, png);
+  fs.truncateSync(big, 25 * 1024 * 1024 + 1);
+
+  const tried = [];
+  const submitted = (text) => f.manager.submit(text, {
+    binding: 'owner',
+    reply: async (_text, _canSend, bytes) => {
+      if (!bytes) return;
+      tried.push(text);
+      return false;
+    },
+  });
+  const cases = [
+    ['把保密素材群最新图片发给我', /未授权/],
+    ['查一下导出验收群最新发布进度', /请发/],
+    ['查看导出验收群最近回传的图', /请发/],
+    ['导出验收群最新一张图已经发给我了吗？', /请发/],
+    ['发图 ' + path.join(project, '越界', '私有.png'), /没找到/],
+    ['发图 ' + path.join(other, '私有.png'), /没找到/],
+    ['发图 ' + path.join(project, '假图.png'), /无法读取/],
+    ['发图 ' + path.join(project, '大图.png'), /超过 25 MB/],
+    ['把导出验收群的结尾.png发给我', /请发/],
+    ['导出验收群的开场.png不要发给我', /请发/],
+    ['发图 ' + path.join(project, '开场.png'), /微信回传失败/],
+  ];
+  for (const [request, reason] of cases) {
+    const id = submitted(request);
+    await until(() => getRequest(f.manager, id)?.state === 'failed');
+    assert.match(getRequest(f.manager, id).reply, reason);
+  }
+  assert.deepEqual(tried, [cases.at(-1)[0]]);
+});
+
+test('总管按请求点名的群取图，慢速上传期间仍返回文字回执和结果', async (t) => {
+  const f = fixture(t, {
+    plan: (_, { 本轮请求: text }) => text === '另一个文字请求' ? [{ type: 'reply', text: '文字请求处理完毕' }]
+      : [{ type: 'send_image', path: '剪辑独有.png' }],
+  });
+  const projects = path.join(data, 'projects');
+  fs.mkdirSync(projects, { recursive: true });
+  const firstDir = fs.mkdtempSync(path.join(projects, 'image-ads-'));
+  const secondDir = fs.mkdtempSync(path.join(projects, 'image-edits-'));
+  f.store.updateRoom(f.first.id, { cwd: firstDir, name: '镜头交付群' });
+  f.store.updateRoom(f.second.id, { cwd: secondDir, name: '字幕交付群' });
+  f.manager.configure(config([grant(f.first), grant(f.second)]));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXyoAAAAASUVORK5CYII=', 'base64');
+  fs.writeFileSync(path.join(secondDir, '剪辑独有.png'), png);
+  const delivery = Promise.withResolvers();
+  const textSends = [];
+  const uploads = [];
+  const bridge = new WeChatBridge({
+    manager: f.manager, hub: f.hub, store: f.store, saveAccount() {},
+    api: {
+      updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
+      send: async (_account, context, text) => { textSends.push({ context, text }); return {}; },
+      sendImage: async (_account, context, bytes, _signal, canSend) => {
+        uploads.push({ context, bytes });
+        await delivery.promise;
+        return canSend() ? {} : null;
+      },
+    },
+  });
+  t.after(() => { bridge.close(); delivery.resolve(); });
+  bridge.start({ botId: 'bot', userId: 'owner', token: 'fixture', roomId: MANAGER_TARGET });
+  const receive = (context, text) => bridge.receive(bridge.account, {
+    message_type: 1, message_id: context, from_user_id: 'owner', context_token: context,
+    item_list: [{ type: 1, text_item: { text } }],
+  });
+
+  receive('wrong-room', '把镜头交付群的剪辑独有.png发给我');
+  await until(() => textSends.some(({ text }) => text.includes('没找到')));
+  assert.equal(uploads.length, 0);
+
+  receive('matching-room', '把字幕交付群的剪辑独有.png发给我');
+  await until(() => uploads.length === 1);
+  assert.deepEqual(uploads[0], { context: 'matching-room', bytes: png });
+  receive('check', '状态');
+  receive('text', '另一个文字请求');
+  await until(() => textSends.some(({ context, text }) => context === 'text' && text === '文字请求处理完毕'));
+  assert.ok(textSends.some(({ context }) => context === 'check'));
+  assert.equal(f.manager.view().requests.find(({ text }) => text.includes('把字幕交付群')).state, 'working');
+  assert.equal(f.manager.busy(), true);
+
+  f.manager.configure(config([grant(f.first)]));
+  delivery.resolve();
+  await until(() => textSends.some(({ context, text }) => context === 'matching-room' && text.includes('授权已变化')));
+  assert.equal(f.manager.view().requests.find(({ text }) => text.includes('把字幕交付群')).state, 'failed');
+});

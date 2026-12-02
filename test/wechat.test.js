@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createDecipheriv, createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ILINK_BASE, ilinkBase } from '../integrations/wechat/ilink.js';
+import { ILINK_BASE, createILink, ilinkBase } from '../integrations/wechat/ilink.js';
 
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-wechat-'));
 process.env.CLAWCHAT_HOME = data;
@@ -194,4 +195,79 @@ test('Harness 写锁重试保留微信来源，只在成功后切换会话', asy
       assert.equal(state.cursors.dsh, 0);
     }
   }
+});
+
+test('iLink 图片使用加密 CDN 上传和同一私聊的原生图片消息', async (t) => {
+  const account = { userId: 'linked-user', token: 'fixture-iLink-token' };
+  const image = Buffer.from('89504e470d0a1a0a012345', 'hex');
+  const cdn = 'https://novac2c.cdn.weixin.qq.com/c2c/upload';
+  const calls = [];
+  let retries = 0;
+  let upload;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push(url.pathname);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'error');
+    if (url.pathname === '/ilink/bot/getuploadurl') {
+      assert.equal(options.headers.Authorization, 'Bearer ' + account.token);
+      upload = JSON.parse(options.body);
+      assert.deepEqual({
+        media: upload.media_type, to: upload.to_user_id, size: upload.rawsize, md5: upload.rawfilemd5,
+        thumbnail: upload.no_need_thumb, encrypted: upload.filesize,
+      }, {
+        media: 1, to: account.userId, size: image.length, md5: createHash('md5').update(image).digest('hex'),
+        thumbnail: true, encrypted: 16,
+      });
+      return Response.json({ upload_full_url: cdn + '?test=full', upload_param: 'unused' });
+    }
+    if (url.pathname === '/c2c/upload') {
+      assert.equal(String(url), cdn + '?test=full');
+      assert.deepEqual(options.headers, { 'Content-Type': 'application/octet-stream' });
+      const decipher = createDecipheriv('aes-128-ecb', Buffer.from(upload.aeskey, 'hex'), null);
+      assert.deepEqual(Buffer.concat([decipher.update(options.body), decipher.final()]), image);
+      return ++retries === 1 ? new Response(null, { status: 503 })
+        : new Response(null, { headers: { 'x-encrypted-param': 'cdn-download' } });
+    }
+    assert.equal(options.headers.Authorization, 'Bearer ' + account.token);
+    const { msg } = JSON.parse(options.body);
+    assert.equal(msg.to_user_id, account.userId);
+    assert.equal(msg.context_token, 'owner-private-context');
+    assert.deepEqual(msg.item_list, [{ type: 2, image_item: {
+      media: { encrypt_query_param: 'cdn-download', aes_key: Buffer.from(upload.aeskey).toString('base64'), encrypt_type: 1 },
+      mid_size: 16,
+    } }]);
+    return Response.json({ ret: 0 });
+  });
+  const result = await createILink().sendImage(account, 'owner-private-context', image, new AbortController().signal, () => true);
+  assert.deepEqual(result, { ret: 0 });
+  assert.deepEqual(calls, ['/ilink/bot/getuploadurl', '/c2c/upload', '/c2c/upload', '/ilink/bot/sendmessage']);
+});
+
+test('iLink 旧版上传参数兼容，授权撤销后不发消息，也不访问外部上传地址', async (t) => {
+  const account = { userId: 'user', token: 'fixture' };
+  let uploadResponse = { upload_param: '星 /+=' };
+  let allowed = true;
+  const destinations = [];
+  let fileKey;
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    destinations.push(url.pathname);
+    if (url.pathname === '/ilink/bot/getuploadurl') {
+      fileKey = JSON.parse(body).filekey;
+      return Response.json(uploadResponse);
+    }
+    assert.equal(url.hostname, 'novac2c.cdn.weixin.qq.com');
+    assert.equal(url.searchParams.get('encrypted_query_param'), uploadResponse.upload_param);
+    assert.equal(url.searchParams.get('filekey'), fileKey);
+    allowed = false;
+    return new Response(null, { headers: { 'x-encrypted-param': 'download' } });
+  });
+  const send = () => createILink().sendImage(account, 'context', Buffer.from('image bytes'),
+    new AbortController().signal, () => allowed);
+  assert.equal(await send(), null);
+  assert.deepEqual(destinations, ['/ilink/bot/getuploadurl', '/c2c/upload']);
+  destinations.length = 0;
+  allowed = true;
+  uploadResponse = { upload_full_url: 'https://novac2c.cdn.weixin.qq.com.evil.example/upload' };
+  await assert.rejects(send, /媒体上传地址无效/);
+  assert.deepEqual(destinations, ['/ilink/bot/getuploadurl']);
 });

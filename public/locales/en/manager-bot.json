@@ -66,5 +66,14 @@
   "总管 Bot 暂时无法处理这条请求。": "The Coordinator Bot cannot process this request right now.",
   "总管任务结果": "Coordinator results",
   "部分群的授权已撤销。": "Access was revoked for some chats.",
-  "微信已绑定，总管 Bot 当前未启用。": "WeChat is linked. The Coordinator Bot is currently disabled."
+  "微信已绑定，总管 Bot 当前未启用。": "WeChat is linked. The Coordinator Bot is currently disabled.",
+  "请在已绑定的微信私聊里请求回传图片。": "Request the image in the linked WeChat direct message.",
+  "请发「发图 图片路径」，或说清要哪个群最近公开发过的图片。": "Send “send image <path>” or name the chat whose latest publicly shared image you want.",
+  "找到了几张同路径的图片，请发完整路径或加上群名。": "More than one image matches that path. Send the full path or add the chat name.",
+  "没找到可回传的图片。请确认群已授权读取，图片已公开发过或位于群的项目目录。": "No image is available to send. Check that the chat allows reading and that the image was shared publicly or is in a project folder for that chat.",
+  "这张图片超过 25 MB，请发一张较小的图片。": "This image exceeds 25 MB. Choose a smaller image.",
+  "这张图片无法读取。请检查文件是否存在，并确认它是 PNG、JPEG、GIF 或 WebP 图片。": "This image could not be read. Check that the file exists and is a PNG, JPEG, GIF, or WebP image.",
+  "已找到图片，但微信回传失败，请稍后再试。": "The image was found, but WeChat could not send it. Try again later.",
+  "已发送图片「{name}」。": "Sent the image “{name}”.",
+  "请单独发送图片回传请求。": "Send the image request in a separate message."
 }

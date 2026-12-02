@@ -1,6 +1,7 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 
 export const ILINK_BASE = 'https://ilinkai.weixin.qq.com';
+const CDN_UPLOAD = 'https://novac2c.cdn.weixin.qq.com/c2c/upload';
 // 与腾讯公开发布的微信 iLink 2.4.10 协议对齐。
 const CHANNEL_VERSION = '2.4.10';
 const CLIENT_VERSION = '132106';
@@ -12,6 +13,44 @@ export function ilinkBase(value = ILINK_BASE) {
     throw new Error('微信返回的服务地址无效');
   }
   return url.origin;
+}
+
+function uploadUrl({ upload_full_url, upload_param }, filekey) {
+  if (typeof upload_full_url === 'string' && upload_full_url.trim()) {
+    const url = new URL(upload_full_url);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash
+      || !/(^|\.)cdn\.weixin\.qq\.com$/.test(url.hostname)) {
+      throw new Error('微信返回的媒体上传地址无效');
+    }
+    return url;
+  }
+  if (typeof upload_param !== 'string' || !upload_param) throw new Error('微信没有返回媒体上传参数');
+  const url = new URL(CDN_UPLOAD);
+  url.searchParams.set('encrypted_query_param', upload_param);
+  url.searchParams.set('filekey', filekey);
+  return url;
+}
+
+async function uploadImage(url, bytes, signal, canSend) {
+  // CDN 可重试，避免重试发送图片消息造成重复投递。
+  for (let attempt = 1; attempt <= 3 && canSend(); attempt++) {
+    let response;
+    try {
+      response = await fetch(url, {
+        method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes, signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+      });
+    } catch (err) {
+      if (attempt === 3 || signal.aborted) throw err;
+      continue;
+    }
+    const downloadParam = response.headers.get('x-encrypted-param')?.trim();
+    await response.body?.cancel();
+    if (response.status === 200 && downloadParam) return downloadParam;
+    if (response.status >= 400 && response.status < 500) break;
+  }
+  if (canSend()) throw new Error('微信媒体上传失败');
+  return null;
 }
 
 export function createILink() {
@@ -39,6 +78,19 @@ export function createILink() {
   }
 
   const baseInfo = { channel_version: CHANNEL_VERSION, bot_agent: 'ClawChat' };
+  function sendItem(account, contextToken, item, signal) {
+    return request(account.baseUrl, 'sendmessage', {
+      token: account.token, signal,
+      body: {
+        base_info: baseInfo,
+        msg: {
+          from_user_id: '', to_user_id: account.userId, client_id: 'clawchat-' + randomUUID(),
+          message_type: 2, message_state: 2, context_token: contextToken, item_list: [item],
+        },
+      },
+    });
+  }
+
   return {
     qr(signal) {
       return request(ILINK_BASE, 'get_bot_qrcode?bot_type=3', { body: { local_token_list: [] }, signal });
@@ -54,17 +106,34 @@ export function createILink() {
       });
     },
     send(account, contextToken, text, signal) {
-      return request(account.baseUrl, 'sendmessage', {
+      return sendItem(account, contextToken, { type: 1, text_item: { text } }, signal);
+    },
+    async sendImage(account, contextToken, bytes, signal, canSend) {
+      if (!canSend()) return null;
+      const key = randomBytes(16);
+      const aeskey = key.toString('hex');
+      const filekey = randomBytes(16).toString('hex');
+      const cipher = createCipheriv('aes-128-ecb', key, null);
+      const encrypted = Buffer.concat([cipher.update(bytes), cipher.final()]);
+      const result = await request(account.baseUrl, 'getuploadurl', {
         token: account.token, signal,
         body: {
-          base_info: baseInfo,
-          msg: {
-            from_user_id: '', to_user_id: account.userId, client_id: `clawchat-${randomUUID()}`,
-            message_type: 2, message_state: 2, context_token: contextToken,
-            item_list: [{ type: 1, text_item: { text } }],
-          },
+          base_info: baseInfo, filekey, media_type: 1, to_user_id: account.userId,
+          rawsize: bytes.length, rawfilemd5: createHash('md5').update(bytes).digest('hex'),
+          filesize: encrypted.length, no_need_thumb: true, aeskey,
         },
       });
+      if (result.ret || result.errcode) return result;
+      if (!canSend()) return null;
+      const downloadParam = await uploadImage(uploadUrl(result, filekey), encrypted, signal, canSend);
+      if (!downloadParam || !canSend()) return null;
+      return sendItem(account, contextToken, {
+        type: 2,
+        image_item: {
+          media: { encrypt_query_param: downloadParam, aes_key: Buffer.from(aeskey).toString('base64'), encrypt_type: 1 },
+          mid_size: encrypted.length,
+        },
+      }, signal);
     },
   };
 }
