@@ -364,13 +364,16 @@ mark.found { background: rgba(255, 204, 0, 0.45); color: inherit; border-radius:
 .side-foot { display: grid; gap: 6px; padding: 8px 10px 10px; font-size: 11px; color: var(--muted); flex: none; }
 .side-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .side-action {
-  min-width: 0; min-height: 34px; border: 0; background: transparent; border-radius: 8px; padding: 6px 8px; display: flex; align-items: center; gap: 8px;
+  position: relative; min-width: 0; min-height: 34px; border: 0; background: transparent; border-radius: 8px; padding: 6px 4px;
+  display: flex; align-items: center; justify-content: center;
   color: var(--text); font-size: 13px; white-space: nowrap;
 }
+.side-action-label { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 .side-action:hover { background: var(--fill); }
 .side-action[aria-pressed="true"] { background: var(--select); }
 .side-action svg { color: var(--muted); }
 .update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); display: inline-block; margin-left: 4px; }
+.side-action > .update-dot { position: absolute; top: 3px; right: 6px; margin: 0; }
 .engine { display: flex; align-items: center; gap: 6px; line-height: 1.6; }
 #custom-model-status { margin: 0; font-size: 12px; min-height: 18px; }
 #custom-model-status.error { color: var(--danger); }
@@ -1521,10 +1524,9 @@ dialog.prefs {
 
 /* ---------- 侧栏底部：只有出问题时才显示的提醒 ---------- */
 .engine-warn {
-  margin-left: auto; font-size: 11px; color: #b25000; background: rgba(255, 159, 10, 0.16); padding: 1px 7px; border-radius: 9px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px;
+  position: absolute; bottom: 3px; right: 6px; width: 7px; height: 7px; border-radius: 50%;
+  background: #ff9f0a; font-size: 0; overflow: hidden;
 }
-.engine-warn::before { content: "⚠︎ "; }
 
 /* 分身：本体在群里忙时，先来回私聊的那一位 */
 .side-tag {
@@ -1891,12 +1893,10 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .members { grid-template-columns: 1fr; gap: 6px; }
 
   /* 手机上的底栏也均分设置和归档，触控目标高 44px。 */
-  .side-action { position: relative; min-height: 44px; justify-content: center; }
+  .side-action { min-height: 44px; }
   .side-action svg { width: 20px; height: 20px; }
-  /* 程序有问题（比如没填 Key）的提示：手机上只留一个橙色小点，点进设置再看详情 */
-  .side-foot .engine-warn:not([hidden]) { position: absolute; bottom: 9px; right: 9px; width: 7px; height: 7px; padding: 0; border-radius: 50%; background: #ff9f0a; font-size: 0; overflow: hidden; }
-  .side-foot .engine-warn::before { content: none; }
-  .side-foot .update-dot { position: absolute; top: 9px; right: 9px; margin: 0; }
+  .side-foot .engine-warn { bottom: 9px; right: 9px; }
+  .side-foot .update-dot { top: 9px; right: 9px; }
   .side-foot .update-badge { width: 32px; height: 32px; }
   #btn-new { width: 44px; height: 44px; }
   #btn-new svg { width: 20px; height: 20px; }

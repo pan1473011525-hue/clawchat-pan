@@ -1695,7 +1695,7 @@ function renderEngines() {
   const warn = $('#engine-warn');
   warn.hidden = !missing.length;
   warn.textContent = missing.length ? tr('{names} 还不能用', { names: missing.join(LIST_SEP) }) : '';
-  warn.title = missing.length ? tr('打开设置看详情') : '';
+  warn.title = missing.length ? `${warn.textContent}\n${tr('打开设置看详情')}` : '';
   $('#welcome-engines').innerHTML = ENGINE_INFO.map(({ key, name }) => {
     const e = S.engines[key];
     return `<div class="engine"><span class="dot ${e ? (e.ok ? 'ok' : 'bad') : ''}"></span>${tr('{name}：{state}', { name, state: engineState(e, key) })}</div>`;
