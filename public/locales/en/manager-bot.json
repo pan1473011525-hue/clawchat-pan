@@ -79,5 +79,12 @@
   "已发送图片「{name}」。": "Sent the image “{name}”.",
   "已发送视频「{name}」。": "Sent the video “{name}”.",
   "已发送文件「{name}」。": "Sent the file “{name}”.",
-  "请分开发送，每条消息只请求回传一个文件。": "Request one file per message."
+  "请分开发送，每条消息只请求回传一个文件。": "Request one file per message.",
+  "请确认由哪个群的哪位成员制作这份文件。": "Specify the chat and the member who should create the file.",
+  "成员提供了多个成品，请说明要回传哪一个。": "The member provided multiple deliverables. Specify which file to send.",
+  "成员已完成任务，我还没找到可回传的成品文件。": "The member completed the task. No deliverable is available to send yet.",
+  "正在回传文件": "Sending file",
+  "已停止文件回传。": "File delivery stopped.",
+  "接下来默认处理「{room}」。": "“{room}” is now the default chat.",
+  "当前默认是「{room}」，要换群请直接说群名。": "“{room}” is the default chat. Name a different chat to switch."
 }

@@ -5018,6 +5018,7 @@ function handleEvent(ev) {
         syncMemberFields(); // 登录、安装完成时，建群提示跟着更新
       }
       offerClaudeCode('start');
+      if (managerPanelOpen()) renderManagerGptOptions();
       break;
     case 'engine-login-done':
       if (ev.engine === 'workbuddy') {

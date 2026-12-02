@@ -1232,7 +1232,22 @@ async function api(req, res, url, access = 'local') {
     if (method === 'POST') {
       const body = (await readBody(req)) || {};
       if (body.action === 'settings') {
-        const { name, avatar } = body;
+        const { name, avatar, gptModel, gptEffort } = body;
+        if (gptModel !== undefined || gptEffort !== undefined) {
+          const previous = manager.view('preview').settings;
+          const model = gptModel ?? previous.gptModel ?? '';
+          const effort = gptEffort ?? previous.gptEffort ?? '';
+          if ((gptModel !== undefined && typeof gptModel !== 'string')
+            || (gptEffort !== undefined && typeof gptEffort !== 'string')
+            || (model && !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(model))
+            || (effort && !EFFORT_ORDER.includes(effort))) throw httpError(400, tr('总管 Bot 设置无效。'));
+          if (model !== (previous.gptModel || '') && !validModel('codex', model)) {
+            throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: tr('当前的 Codex'), model }));
+          }
+          if ((gptEffort !== undefined || model !== (previous.gptModel || '')) && !validEffort('gpt', model, effort)) {
+            throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: 'ChatGPT', effort: effortLabel(effort) }));
+          }
+        }
         manager.configure({ ...body, name: normalizeProfileName(name), avatar: avatar == null ? avatar : validateAvatarImage(avatar) });
         return send(res, 200, manager.view());
       }

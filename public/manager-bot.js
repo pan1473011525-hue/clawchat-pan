@@ -85,6 +85,13 @@ function managerGrantDraft() {
   }));
 }
 
+function renderManagerGptOptions() {
+  const { model, effort } = managerUI.gptDraft || managerUI.gptOptions || {};
+  $('#manager-gpt-options').hidden = managerUI.agent !== 'gpt';
+  setHtml($('#manager-gpt-model-slot'), modelSelectHtml('gpt', model, 'id="manager-gpt-model"'));
+  setHtml($('#manager-gpt-effort-slot'), effortSelectHtml('gpt', model, effort, 'id="manager-gpt-effort"'));
+}
+
 function renderManagerEditor() {
   const { avatarDraft, avatarV, nameDirty, routingDirty, saving, uploading, switchingAgent } = managerUI;
   const src = avatarDraft === undefined ? managerAvatarUrl(avatarV) : avatarDraft;
@@ -107,7 +114,7 @@ function renderManagerEditor() {
     button.disabled = !!uploading;
   }
   $('#manager-fields').disabled = busy;
-  $('#manager-save').disabled = busy || !!uploading || !(routingDirty || nameDirty || avatarDraft !== undefined);
+  $('#manager-save').disabled = busy || !!uploading || !(routingDirty || nameDirty || managerUI.gptDraft || avatarDraft !== undefined);
 }
 
 function renderManagerSettings(view) {
@@ -127,6 +134,7 @@ function renderManagerSettings(view) {
   }).join(''));
   $('#manager-grants-table').hidden = !view.rooms.length;
   $('#manager-no-rooms').hidden = !!view.rooms.length;
+  renderManagerGptOptions();
   renderManagerEditor();
 }
 
@@ -229,10 +237,13 @@ function renderManagerIdentity(profileChanged) {
 }
 
 function applyManagerSummary(view) {
-  const { enabled, agent, name, avatarV } = view.settings;
+  const { enabled, agent, name, avatarV, gptModel, gptEffort } = view.settings;
   const rosterChanged = enabled !== managerUI.enabled || name !== managerUI.name || agent !== managerUI.agent;
   const profileChanged = name !== managerUI.name || avatarV !== managerUI.avatarV || agent !== managerUI.agent;
-  Object.assign(managerUI, { enabled, agent, name, avatarV, routingVersion: view.routingVersion, last: view.last, working: !!view.working });
+  Object.assign(managerUI, {
+    enabled, agent, name, avatarV, gptOptions: { model: gptModel || '', effort: gptEffort || '' },
+    routingVersion: view.routingVersion, last: view.last, working: !!view.working,
+  });
   renderManagerIdentity(profileChanged);
   updateManagerComposer();
   if (rosterChanged && !managerChatActive()) syncChatEffects();
@@ -346,8 +357,17 @@ function initManagerBot() {
     renderManagerEditor();
   });
   settings.addEventListener('change', (event) => {
-    if (!event.target.matches('#manager-enabled, #manager-grants [data-grant]')) return;
-    managerUI.routingDirty = true;
+    if (event.target.matches('#manager-gpt-model, #manager-gpt-effort')) {
+      const model = $('#manager-gpt-model').value;
+      const selected = $('#manager-gpt-effort').value;
+      const effort = effortsFor('gpt', model).includes(selected) ? selected : '';
+      managerUI.gptDraft = { model, effort };
+      if (event.target.id === 'manager-gpt-model') {
+        setHtml($('#manager-gpt-effort-slot'), effortSelectHtml('gpt', model, effort, 'id="manager-gpt-effort"'));
+      }
+    } else if (event.target.matches('#manager-enabled, #manager-grants [data-grant]')) {
+      managerUI.routingDirty = true;
+    } else return;
     renderManagerEditor();
   });
   avatar.onclick = () => fileInput.click();
@@ -390,6 +410,7 @@ function initManagerBot() {
     if ($('#manager-save').disabled) return;
     const patch = { action: 'settings', avatar: managerUI.avatarDraft };
     if (managerUI.nameDirty) patch.name = name.value;
+    if (managerUI.gptDraft) Object.assign(patch, { gptModel: managerUI.gptDraft.model, gptEffort: managerUI.gptDraft.effort });
     if (managerUI.routingDirty) {
       Object.assign(patch, { enabled: $('#manager-enabled').checked, grants: managerGrantDraft() });
     }
@@ -397,7 +418,7 @@ function initManagerBot() {
     renderManagerEditor();
     try {
       const view = await api('POST', MANAGER_API, patch);
-      Object.assign(managerUI, { nameDirty: false, routingDirty: false, avatarDraft: undefined });
+      Object.assign(managerUI, { nameDirty: false, routingDirty: false, gptDraft: undefined, avatarDraft: undefined });
       applyManagerSummary(view);
       renderManagerSettings(view);
       $('#manager-status').textContent = tr('总管 Bot 设置已保存。');

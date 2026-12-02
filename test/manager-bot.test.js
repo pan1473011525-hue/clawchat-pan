@@ -57,7 +57,7 @@ function fixture(t, { plan, summary, attachmentReader, worker = () => answer('�
       assert.equal(opts.room.id, MANAGER_TARGET);
       assert.equal(opts.ephemeral, true);
       const input = JSON.parse(opts.prompt);
-      plannerCalls.push({ agent, input });
+      plannerCalls.push({ agent, input, room: opts.room });
       if (Object.hasOwn(input, '文件')) return attachmentReader?.(input, opts.inlineImages) || answer('已读附件');
       if (!Object.hasOwn(input, '本轮请求')) return summary?.(input) || answer('两个项目都在进行');
       const actions = plan?.({ first, second, blocked, joint }, input);
@@ -592,7 +592,7 @@ test('绑定的微信私聊能收项目原图和群里最近公开的生成图�
     { context: 'exact-path', text: '已收到，正在处理。' }, { context: 'exact-path', bytes: image },
   ]);
 
-  receive('public-link', '把出图验收群最新公开发的图发给我');
+  receive('public-link', '请把出图验收群最新公开发的图发给我');
   await until(() => sent.some(({ context, bytes }) => context === 'public-link' && bytes));
   assert.deepEqual(sent.at(-1), { context: 'public-link', bytes: image });
   assert.equal(f.plannerCalls.length, 0);
@@ -860,4 +860,294 @@ test('微信说去问问他们时，使用同一绑定上条请求理解指代�
   await until(() => getRequest(f.manager, newBindingId)?.state === 'done');
   assert.equal(f.plannerCalls.at(-1).input.上一条请求, undefined);
   assert.equal(f.workerCalls.length, 1);
+});
+
+test('微信派单打包完成后回传 ZIP 附件，使用完整成果回复中的成品而不回传本机路径', async (t) => {
+  const member = held();
+  const f = fixture(t, {
+    plan: ({ first }) => [assign(first, 'gpt', '把四张场景图打包成 ZIP')],
+    worker: () => member,
+  });
+  const projects = path.join(data, 'projects');
+  fs.mkdirSync(projects, { recursive: true });
+  const project = fs.mkdtempSync(path.join(projects, 'manager-packing-'));
+  const roomName = '场景交付验收';
+  f.store.updateRoom(f.first.id, { cwd: project, name: roomName });
+  f.manager.configure(config([grant(f.first)]));
+  const name = '四张场景图 定稿.zip';
+  const zipPath = path.join(project, name);
+  const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');
+  fs.writeFileSync(zipPath, zip);
+  fs.writeFileSync(path.join(project, '参考.zip'), zip);
+  const sent = [];
+  const transfer = Promise.withResolvers();
+  const bridge = new WeChatBridge({
+    manager: f.manager, hub: f.hub, store: f.store, saveAccount() {},
+    api: {
+      updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
+      send: async (_account, context, text) => { sent.push({ context, text }); return {}; },
+      sendMedia: async (account, context, media, _signal, canSend) => {
+        assert.equal(account.userId, 'owner');
+        assert.ok(canSend());
+        sent.push({ context, kind: media.kind, name: media.name, bytes: media.bytes });
+        await transfer.promise;
+        return {};
+      },
+    },
+  });
+  t.after(() => { bridge.close(); transfer.resolve(); });
+  bridge.start({ botId: 'bot', userId: 'owner', token: 'fixture', roomId: MANAGER_TARGET });
+  bridge.receive(bridge.account, {
+    message_type: 1, message_id: 'pack-then-send', context_token: 'pack-context', from_user_id: 'owner',
+    item_list: [{ type: 1, text_item: { text: '你让' + roomName + '里的 ChatGPT 把四张场景图打包成zip，你再发给我' } }],
+  });
+  await until(() => f.workerCalls.length === 1 && sent.length === 2);
+  assert.match(f.workerCalls[0].prompt, /交付文件：完整路径/);
+  member.finish('已经处理。原来的参考包在 [参考](参考.zip)。\n' + '四张场景图已确认。'.repeat(120)
+    + '\n交付文件：[' + name + '](<' + zipPath + '>)');
+  await until(() => sent.length === 3);
+  assert.deepEqual(sent[2], { context: 'pack-context', kind: 'file', name, bytes: zip });
+  assert.equal(f.manager.view().requests[0].state, 'working');
+  assert.equal(f.manager.view().requests[0].tasks[0].state, 'sending');
+  assert.ok(f.manager.busy());
+  assert.ok(sent.slice(0, 2).every(({ text }) => !text.includes(zipPath)));
+  transfer.resolve();
+  await until(() => f.manager.view().requests[0].state === 'done');
+  const result = f.manager.view().requests[0];
+  assert.equal(result.result, '已发送文件「' + name + '」。');
+  assert.equal(result.tasks[0].state, 'done');
+  assert.doesNotMatch(JSON.stringify(result), /manager-packing-/);
+});
+
+test('派单回传不会采用私聊路径、越权路径或有歧义的成品，也不把本机路径当回执', async (t) => {
+  const projectBase = path.join(data, 'projects');
+  fs.mkdirSync(projectBase, { recursive: true });
+  const project = fs.mkdtempSync(path.join(projectBase, 'manager-result-'));
+  const external = fs.mkdtempSync(path.join(projectBase, 'manager-other-'));
+  const createZip = (folder, filename) => fs.writeFileSync(path.join(folder, filename), Buffer.from('504b0506000000000000000000000000000000000000', 'hex'));
+  createZip(project, '秘密.zip');
+  createZip(project, '羽量.zip');
+  createZip(external, '其他项目.zip');
+  let worker = held();
+  const f = fixture(t, {
+    plan: ({ first }) => [assign(first, 'gpt', '打包出一个 ZIP')],
+    worker: () => worker,
+  });
+  const roomName = '剪辑交付验收';
+  f.store.updateRoom(f.first.id, { cwd: project, name: roomName });
+  f.manager.configure(config([grant(f.first)]));
+  const messages = [];
+  const text = '你让' + roomName + '打包成一个ZIP后发给我';
+  const runTask = async (result, reason, revoke = false) => {
+    worker = held();
+    const old = f.workerCalls.length;
+    f.manager.configure(config([grant(f.first)]));
+    const id = f.manager.submit(text, { binding: 'owner', reply: async (text, _canSend, media) => {
+      messages.push({ text, media });
+      return {};
+    } });
+    await until(() => f.workerCalls.length === old + 1);
+    if (revoke) f.manager.configure(config([grant(f.first, { read: false })]));
+    worker.finish(result);
+    await until(() => getRequest(f.manager, id)?.state === 'failed');
+    const request = getRequest(f.manager, id);
+    assert.match(request.result, reason);
+    assert.equal(request.tasks[0].state, 'done');
+  };
+  await runTask('<私聊老板>交付文件：[源文件](秘密.zip)</私聊老板>\n[别的项目](' + path.join(external, '其他项目.zip') + ')', /还没找到/);
+  await runTask('已经打包好。可用 [第一版](秘密.zip) 或 [第二版](羽量.zip)', /多个成品/);
+  await runTask('这次没生成新的包，旧备份在 [参考](秘密.zip)。', /还没找到/);
+  await runTask('交付文件：[内部](秘密.zip)', /授权已变化/, true);
+  assert.ok(messages.every(({ text, media }) => !media && !text.includes('.zip')));
+});
+
+test('总管独立保存 ChatGPT 模型和思考强度，切换回来后用于识别下一条请求', async (t) => {
+  const f = fixture(t, { plan: () => [{ type: 'reply', text: '收到' }] });
+  f.manager.configure({ ...config([]), agent: 'gpt', gptModel: 'fixture-choice', gptEffort: 'high' });
+  const firstId = f.manager.submit('看怎么处理');
+  await until(() => getRequest(f.manager, firstId)?.state === 'done');
+  assert.equal(f.plannerCalls[0].room.models.gpt, 'fixture-choice');
+  assert.equal(f.plannerCalls[0].room.efforts.gpt, 'high');
+  assert.equal(f.plannerCalls[0].room.permission, 'readonly');
+
+  const revision = f.manager.routingVersion;
+  f.manager.configure({ gptEffort: 'xhigh' });
+  assert.equal(f.manager.routingVersion, revision);
+  const switchTo = (from, agent) => f.manager.switchAgent({ from, agent, enabled: true, routingVersion: f.manager.routingVersion });
+  switchTo('gpt', 'claude');
+  const claudeId = f.manager.submit('Claude 的请求');
+  await until(() => getRequest(f.manager, claudeId)?.state === 'done');
+  assert.equal(f.plannerCalls.at(-1).room.models, undefined);
+
+  switchTo('claude', 'gpt');
+  const restored = new ManagerBot({ store: f.store, hub: f.hub, run: f.manager.run, load: f.saved, save() {} });
+  t.after(() => restored.close());
+  const lastId = restored.submit('从已保存设置恢复');
+  await until(() => getRequest(restored, lastId)?.state === 'done');
+  assert.equal(f.plannerCalls.at(-1).agent, 'gpt');
+  assert.equal(f.plannerCalls.at(-1).room.models.gpt, 'fixture-choice');
+  assert.equal(f.plannerCalls.at(-1).room.efforts.gpt, 'xhigh');
+});
+
+test('微信私聊记住点名的群，切换和多群请求按各自范围处理', async (t) => {
+  const primary = '画面交付小组';
+  const secondary = '配乐交付小组';
+  const f = fixture(t, {
+    plan: ({ first, second }, input) => {
+      if (input.本轮请求.includes('两个群')) return [{ type: 'read', roomId: first.id }, { type: 'read', roomId: second.id }];
+      if (input.本轮请求.includes('故意跨群')) return [{ type: 'read', roomId: first.id }];
+      if (input.本轮请求.includes('最新')) return [{ type: 'send_media' }];
+      return [{ type: 'read', roomId: first.id }];
+    },
+  });
+  const projects = path.join(data, 'projects');
+  fs.mkdirSync(projects, { recursive: true });
+  const firstDir = fs.mkdtempSync(path.join(projects, 'remember-a-'));
+  const secondDir = fs.mkdtempSync(path.join(projects, 'remember-b-'));
+  f.store.updateRoom(f.first.id, { cwd: firstDir, name: primary });
+  f.store.updateRoom(f.second.id, { cwd: secondDir, name: secondary });
+  f.manager.configure(config([grant(f.first), grant(f.second)]));
+  fs.writeFileSync(path.join(firstDir, '画面报价.pdf'), '%PDF-1.7\npicture\n%%EOF');
+  fs.writeFileSync(path.join(secondDir, '配乐报价.pdf'), '%PDF-1.7\nmusic\n%%EOF');
+  f.hub.post(f.first.id, { from: 'gpt', text: '已交付 [画面报价](画面报价.pdf)' });
+  f.hub.post(f.second.id, { from: 'claude', text: '已交付 [配乐报价](配乐报价.pdf)' });
+  const sent = [];
+  const submit = (manager, text, binding = 'owner') => manager.submit(text, { binding, reply: async (_text, _canSend, media) => {
+    if (media) sent.push(media.name);
+    return true;
+  } });
+  const selected = submit(f.manager, '查一下' + primary + '的进度');
+  await until(() => getRequest(f.manager, selected)?.state === 'done');
+
+  const restored = new ManagerBot({ store: f.store, hub: f.hub, run: f.manager.run, load: f.saved, save() {} });
+  t.after(() => restored.close());
+  const initial = submit(restored, '最新公开发过的 PDF 发给我');
+  await until(() => getRequest(restored, initial)?.state === 'done');
+  assert.deepEqual(sent, ['画面报价.pdf']);
+
+  fs.mkdirSync(path.join(secondDir, '成品'));
+  fs.writeFileSync(path.join(secondDir, '成品', secondary + '.zip'), Buffer.from('504b0506000000000000000000000000000000000000', 'hex'));
+  const relative = submit(restored, '发文件 成品/' + secondary + '.zip');
+  await until(() => getRequest(restored, relative)?.state === 'failed');
+  assert.match(getRequest(restored, relative).reply, /没找到/);
+  assert.deepEqual(sent, ['画面报价.pdf']);
+
+  const switchId = submit(restored, '接下来用' + secondary);
+  await until(() => getRequest(restored, switchId)?.state === 'done');
+  assert.match(getRequest(restored, switchId).reply, /接下来默认处理「配乐交付小组」/);
+  const multi = submit(restored, '查一下' + primary + '和' + secondary + '这两个群');
+  await until(() => getRequest(restored, multi)?.state === 'done');
+  const next = submit(restored, '请把最新的 PDF 发给我');
+  await until(() => getRequest(restored, next)?.state === 'done');
+  assert.deepEqual(sent, ['画面报价.pdf', '配乐报价.pdf']);
+
+  const misrouted = submit(restored, '故意跨群的测试');
+  await until(() => getRequest(restored, misrouted)?.state === 'failed');
+  assert.match(getRequest(restored, misrouted).reply, /当前默认是「配乐交付小组」/);
+  assert.deepEqual(f.plannerCalls.at(-1).input.聊天.map(({ id }) => id), [f.second.id]);
+
+  const unrelated = submit(restored, '最新公开发过的 PDF 发给我', 'other-bound-account');
+  await until(() => getRequest(restored, unrelated)?.state === 'failed');
+  assert.equal(f.plannerCalls.at(-1).input.当前默认群, undefined);
+  assert.deepEqual(sent, ['画面报价.pdf', '配乐报价.pdf']);
+});
+
+test('GPT 可规划自然语言的派单与交付，指定成员与文件上传可单独停止', async (t) => {
+  const f = fixture(t, { plan: ({ first }, input) => [{
+    ...assign(first, input.本轮请求.includes('错人') ? 'claude' : 'gpt', '把资料整理成压缩包'),
+    deliver: 'zip',
+  }] });
+  const projects = path.join(data, 'projects');
+  fs.mkdirSync(projects, { recursive: true });
+  const project = fs.mkdtempSync(path.join(projects, 'planned-delivery-'));
+  const name = '自然指令验收组';
+  f.store.updateRoom(f.first.id, { cwd: project, name });
+  f.manager.configure(config([grant(f.first)]));
+  fs.writeFileSync(path.join(project, '最终资料.zip'), Buffer.from('504b0506000000000000000000000000000000000000', 'hex'));
+  // 使用了默认工作群，当前的口语化请求由模型判断是派单并发送成果。
+  f.workerCalls.length = 0;
+  const selected = f.manager.submit('接下来用' + name, { binding: 'owner' });
+  await until(() => getRequest(f.manager, selected)?.state === 'done');
+  const speech = '麻烦 ChatGPT 把这些素材收成一个包，做完把成品发给我';
+  let transfer;
+  f.hub.run = (agent, opts) => {
+    f.workerCalls.push({ agent, ...opts });
+    return answer('交付文件：最终资料.zip', 'managed-session');
+  };
+  const id = f.manager.submit(speech, { binding: 'owner', reply: async (_text, _allowed, media) => {
+    if (!media) return true;
+    transfer = media.signal;
+    return new Promise((resolve) => media.signal.addEventListener('abort', () => resolve(false), { once: true }));
+  } });
+  await until(() => !!transfer);
+  assert.equal(getRequest(f.manager, id).tasks[0].label, '正在回传文件');
+  assert.match(f.manager.stop('owner', id), /停止/);
+  assert.ok(transfer.aborted);
+  await f.manager.mediaQueue;
+  assert.equal(getRequest(f.manager, id).result, '已停止文件回传。');
+
+  const wrong = f.manager.submit('让 ChatGPT 打包成 ZIP，再发给我，这是错人测试，发给我', { binding: 'owner', reply: () => true });
+  await until(() => getRequest(f.manager, wrong)?.state === 'failed');
+  assert.match(getRequest(f.manager, wrong).reply, /哪位成员/);
+  assert.equal(f.workerCalls.length, 1);
+});
+
+test('默认群约束模型选中的查单和停止，只有明确编号的快捷指令可跨群操作', async (t) => {
+  const primary = '优先任务组';
+  const secondary = '并行任务组';
+  const firstWorker = held();
+  const secondWorker = held();
+  let otherTaskId;
+  const f = fixture(t, {
+    plan: ({ first, second }, { 本轮请求: text }) => {
+      if (text === '分派两个群') return [assign(first, 'gpt', '第一项任务'), assign(second, 'claude', '第二项任务')];
+      if (text.includes('并行任务组的状态')) return [{ type: 'status' }];
+      if (text.includes('优先任务组的任务')) return [{ type: 'stop', id: otherTaskId }];
+      return [{ type: text.includes('停止') ? 'stop' : 'status', id: otherTaskId }];
+    },
+    worker: ({ agent }) => agent === 'gpt' ? firstWorker : secondWorker,
+  });
+  f.store.updateRoom(f.first.id, { name: primary });
+  f.store.updateRoom(f.second.id, { name: secondary });
+  f.manager.configure(config([grant(f.first), grant(f.second)]));
+  const submit = (text) => f.manager.submit(text, { binding: 'owner' });
+  const batch = submit('分派两个群');
+  await until(() => {
+    const tasks = getRequest(f.manager, batch)?.tasks || [];
+    return tasks.length === 2 && tasks.every(({ state }) => state === 'running');
+  });
+  otherTaskId = getRequest(f.manager, batch).tasks.find(({ roomId }) => roomId === f.second.id).id;
+  const selection = submit('切到' + primary);
+  await until(() => getRequest(f.manager, selection)?.state === 'done');
+
+  const status = submit('帮我查一下那项任务的结果');
+  await until(() => getRequest(f.manager, status)?.state === 'done');
+  assert.match(getRequest(f.manager, status).reply, /没有找到/);
+  assert.ok(f.plannerCalls.at(-1).input.最近任务.every(({ tasks }) => tasks.every(({ room }) => room === primary)));
+  const stop = submit('帮我停止刚才那项任务');
+  await until(() => getRequest(f.manager, stop)?.state === 'done');
+  assert.match(getRequest(f.manager, stop).reply, /没有找到/);
+  assert.equal(secondWorker.killed, false);
+
+  const namedStatus = submit('并行任务组的状态怎么样');
+  await until(() => getRequest(f.manager, namedStatus)?.state === 'done');
+  assert.match(getRequest(f.manager, namedStatus).reply, /并行任务组/);
+  assert.doesNotMatch(getRequest(f.manager, namedStatus).reply, /优先任务组/);
+  assert.deepEqual(f.plannerCalls.at(-1).input.聊天.map(({ name }) => name), [secondary]);
+  const namedStop = submit('停止优先任务组的任务');
+  await until(() => getRequest(f.manager, namedStop)?.state === 'done');
+  assert.equal(secondWorker.killed, false);
+
+  const exact = submit('停止 ' + otherTaskId);
+  assert.match(getRequest(f.manager, exact).reply, /已发出停止请求/);
+  assert.ok(secondWorker.killed);
+});
+
+test('模型不能把索取现有文件或发给第三方误判为制作后回传', async () => {
+  const { assignedMediaRequest } = await import('../lib/manager-media.js');
+  assert.equal(assignedMediaRequest('请把甲群最新公开发过的 PDF 发给我'), null);
+  assert.equal(assignedMediaRequest('把现有文件发给我', 'zip'), null);
+  assert.equal(assignedMediaRequest('不要让他们再做新的，把现有 ZIP 文件发给我', 'zip'), null);
+  assert.equal(assignedMediaRequest('请把已经生成的 ZIP 发给我', 'zip'), null);
+  assert.equal(assignedMediaRequest('你让甲群打包成 ZIP，之后向客户回传', 'zip'), null);
 });
