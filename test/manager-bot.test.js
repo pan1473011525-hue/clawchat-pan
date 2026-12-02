@@ -595,13 +595,21 @@ test('绑定的微信私聊能收项目原图和群里最近公开的生成图�
   receive('public-link', '把出图验收群最新公开发的图发给我');
   await until(() => sent.some(({ context, bytes }) => context === 'public-link' && bytes));
   assert.deepEqual(sent.at(-1), { context: 'public-link', bytes: image });
-  assert.equal(f.plannerCalls.length, 1);
-  assert.doesNotMatch(JSON.stringify(f.plannerCalls), /定稿\.png|内部图/);
+  assert.equal(f.plannerCalls.length, 0);
 
   f.hub.post(f.first.id, { from: 'gpt', text: '', generatedImage: true, images: [generated] });
-  receive('generated-picture', '把出图验收群最新公开发的图发给我');
+  const reference = { id: 'fedcba9876543210.png', type: 'image/png' };
+  fs.writeFileSync(path.join(uploads, reference.id), image);
+  f.hub.post(f.first.id, { from: 'user', text: '这张只是参考图', images: [reference] });
+  f.hub.post(f.first.id, { from: 'gpt', text: '这张是转发的参考图', images: [reference] });
+  receive('generated-picture', '出图验收群这个群聊里最新生成的那张图片 发给我');
   await until(() => f.manager.view().requests[0]?.state === 'done' && sent.length === 6);
   assert.deepEqual(sent.at(-1), { context: 'generated-picture', bytes: gif });
+
+  receive('newest-public-picture', '发图 出图验收群最新公开的图片');
+  await until(() => f.manager.view().requests[0]?.state === 'done' && sent.length === 8);
+  assert.deepEqual(sent.at(-1), { context: 'newest-public-picture', bytes: image });
+  assert.equal(f.plannerCalls.length, 0);
 });
 
 test('微信总管对未授权群、越界图片和模型臆造的路径不发图，上传失败可见', async (t) => {
@@ -641,6 +649,10 @@ test('微信总管对未授权群、越界图片和模型臆造的路径不发�
     ['查一下导出验收群最新发布进度', /请发/],
     ['查看导出验收群最近回传的图', /请发/],
     ['导出验收群最新一张图已经发给我了吗？', /请发/],
+    ['导出验收群最新生成的图片的链接发给我', /请发/],
+    ['把导出验收群最新图片都发给我', /每条消息/],
+    ['导出验收群最近生成的四张 PNG 发给我', /每条消息/],
+    ['send all the latest photos from 导出验收群 to me', /每条消息/],
     ['发图 ' + path.join(project, '越界', '私有.png'), /没找到/],
     ['发图 ' + path.join(other, '私有.png'), /没找到/],
     ['发图 ' + path.join(project, '假图.png'), /无法读取/],
@@ -810,4 +822,42 @@ test('微信总管按请求回传办公文档、压缩包、视频和音频文�
   receive('invalid-pdf', '把' + chatName + '最新的 PDF 发给我');
   await until(() => sent.some(({ context, text }) => context === 'invalid-pdf' && /无法读取/.test(text || '')));
   assert.equal(sent.some(({ context, kind }) => context === 'invalid-pdf' && kind), false);
+});
+
+test('微信说去问问他们时，使用同一绑定上条请求理解指代，派单沿用现有群授权', async (t) => {
+  const original = '想拿到出图小组前面生成的四张图，怎么一起回传？';
+  const followup = '你可以去问问他们，你有权限';
+  const other = '另一位绑定用户的请求';
+  const f = fixture(t, {
+    plan: ({ first }, input) => {
+      if (input.本轮请求 === followup && input.上一条请求) {
+        assert.equal(input.上一条请求, original);
+        assert.ok(!input.等待回答的问题);
+        assert.ok(input.聊天.some(({ id, assign }) => id === first.id && assign));
+        return [assign(first, 'gpt', '请核对出图小组已经生成的四张图，并给出公开的文件位置。')];
+      }
+      return [{ type: 'reply', text: '待确认已公开的素材。' }];
+    },
+  });
+  f.store.updateRoom(f.first.id, { name: '出图小组' });
+  f.manager.configure(config([grant(f.first)]));
+  const originalId = f.manager.submit(original, { binding: 'owner' });
+  await until(() => getRequest(f.manager, originalId)?.state === 'done');
+  const otherId = f.manager.submit(other, { binding: 'other' });
+  await until(() => getRequest(f.manager, otherId)?.state === 'done');
+
+  const followedId = f.manager.submit(followup, { binding: 'owner' });
+  await until(() => getRequest(f.manager, followedId)?.state === 'done');
+  assert.equal(f.workerCalls.length, 1);
+  assert.equal(f.workerCalls[0].room.id, f.first.id);
+  assert.equal(f.workerCalls[0].room.cwd, f.first.cwd);
+  assert.equal(f.workerCalls[0].room.permission, f.first.permission);
+  const negated = '不用去问问他们';
+  const negatedId = f.manager.submit(negated, { binding: 'owner' });
+  await until(() => getRequest(f.manager, negatedId)?.state === 'done');
+  assert.equal(f.plannerCalls.at(-1).input.上一条请求, undefined);
+  const newBindingId = f.manager.submit(followup, { binding: 'new' });
+  await until(() => getRequest(f.manager, newBindingId)?.state === 'done');
+  assert.equal(f.plannerCalls.at(-1).input.上一条请求, undefined);
+  assert.equal(f.workerCalls.length, 1);
 });
