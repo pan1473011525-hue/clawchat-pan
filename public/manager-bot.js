@@ -85,11 +85,19 @@ function managerGrantDraft() {
   }));
 }
 
+function renderManagerGptEffort(model, effort) {
+  const select = effortSelectHtml('gpt', model, effort, 'id="manager-gpt-effort" aria-labelledby="manager-gpt-effort-label"');
+  setHtml($('#manager-gpt-effort-row'), `<span id="manager-gpt-effort-label">${esc(tr('思考强度'))}</span>${select}`);
+}
+
 function renderManagerGptOptions() {
   const { model, effort } = managerUI.gptDraft || managerUI.gptOptions || {};
-  $('#manager-gpt-options').hidden = managerUI.agent !== 'gpt';
-  setHtml($('#manager-gpt-model-slot'), modelSelectHtml('gpt', model, 'id="manager-gpt-model"'));
-  setHtml($('#manager-gpt-effort-slot'), effortSelectHtml('gpt', model, effort, 'id="manager-gpt-effort"'));
+  const modelRow = $('#manager-gpt-model-row');
+  const select = modelSelectHtml('gpt', model, 'id="manager-gpt-model" aria-labelledby="manager-gpt-model-label"');
+  setHtml(modelRow, `<span id="manager-gpt-model-label">${esc(tr('ChatGPT 模型'))}</span>${select}`);
+  renderManagerGptEffort(model, effort);
+  modelRow.hidden = managerUI.agent !== 'gpt';
+  $('#manager-gpt-effort-row').hidden = modelRow.hidden;
 }
 
 function renderManagerEditor() {
@@ -362,9 +370,7 @@ function initManagerBot() {
       const selected = $('#manager-gpt-effort').value;
       const effort = effortsFor('gpt', model).includes(selected) ? selected : '';
       managerUI.gptDraft = { model, effort };
-      if (event.target.id === 'manager-gpt-model') {
-        setHtml($('#manager-gpt-effort-slot'), effortSelectHtml('gpt', model, effort, 'id="manager-gpt-effort"'));
-      }
+      if (event.target.id === 'manager-gpt-model') renderManagerGptEffort(model, effort);
     } else if (event.target.matches('#manager-enabled, #manager-grants [data-grant]')) {
       managerUI.routingDirty = true;
     } else return;

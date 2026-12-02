@@ -298,21 +298,22 @@
   grid-template-columns: minmax(0, 1fr);
 }
 :is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range, > .model-pair, > .tier-controls),
-#dlg-settings .agent-name-row {
+#dlg-settings :is(.agent-name-row, .manager-agent-row) {
   display: grid;
   align-items: center;
   gap: 8px 12px;
   min-height: calc(var(--settings-control-height) + 12px);
   line-height: 1.4;
 }
-:is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range) {
+:is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range),
+#dlg-settings .manager-agent-row {
   grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-control-width));
 }
 #dlg-room .form-row:has(> .model-pair, > .tier-controls) {
   grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-model-width));
 }
 :is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range, > .model-pair, > .tier-controls) > :is(span, label):first-child,
-#dlg-settings .agent-name-row > label {
+#dlg-settings :is(.agent-name-row > label, .manager-agent-row > span) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -494,14 +495,7 @@
   height: var(--settings-control-height);
   color: var(--text);
 }
-#dlg-settings .manager-agent-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 12px;
-}
-.manager-agent-row > span { overflow-wrap: anywhere; }
-#manager-agent { width: 168px; }
+#manager-agent { min-height: var(--settings-control-height); }
 
 /* 双选项分段控件，滑块跟随已选状态。 */
 .segmented-slider { position: relative; isolation: isolate; min-height: 28px; }
@@ -814,7 +808,6 @@
     --settings-control-width: clamp(9.75rem, 60%, 10.5rem);
     --settings-model-width: 16rem;
   }
-  #manager-agent { min-height: var(--settings-control-height); }
   #dlg-settings .settings-field-row { grid-template-columns: minmax(0, 1fr); }
   :is(#dlg-settings, #dlg-room) .form-row > select,
   #dlg-room :is(.model-pair, .tier-controls) > :is(select, .tier-pick) { font-size: 16px; }
@@ -836,7 +829,8 @@
 }
 
 @media (max-width: 380px) {
-  :is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range) {
+  :is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range),
+  #dlg-settings .manager-agent-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 5px;
     padding-block: 8px;
