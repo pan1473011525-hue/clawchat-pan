@@ -200,6 +200,8 @@ function trackChrome() {
     }
     chat.style.setProperty('--composer-h', `${composer.offsetHeight}px`);
     if (stay) scrollToBottom();
+    updateScrollbar();
+    updateToBottom();
   };
   const ro = new ResizeObserver(sync);
   ro.observe(chat);
@@ -3091,6 +3093,7 @@ function renderShell() {
   $('#model-switch').hidden = $('#btn-settings').hidden = archived;
   syncChatEffects(conv);
   if (!conv) {
+    messageHistory.setConversation(null);
     requestAnimationFrame(reportDragRegions);
     return;
   }
@@ -3553,6 +3556,7 @@ async function loadEarlier(upTo = null) {
     const older = Array.isArray(res) ? res : res.messages || [];
     if (S.current !== conv.key) return; // 等的这会儿已经点去别的聊天了
     if ((S.clearGen.get(conv.roomId) || 0) !== gen) return; // 等的这会儿清空了：这些旧消息不要了
+    if (boundsOf(conv) !== b) return; // 点历史或搜索跳到了另一段，旧分页不能接过去
     rememberImageGroups(conv.roomId, res.imageGroups || older);
     if (older.length) {
       b.first = older[0].seq;
@@ -4207,8 +4211,7 @@ function renderStopControls(conv) {
 }
 
 // ---------------- 消息区的滚动条和「回到最新」按钮 ----------------
-// 系统滚动条藏起来（顶栏、输入区浮在消息上，会把它两头盖住），换成自己画的一条：只在两者之间，
-// 鼠标移到右边缘才出现，可以拖、可以点。往上翻离最新消息远了，右下角出现「回到最新」按钮（仿飞书），翻上去时来的新消息数也标在上面
+// 顶栏和输入区浮在消息上，滚动条画在两者之间。往上翻时右下角显示「回到最新」和新消息数。
 
 function updateScrollbar() {
   const s = $('#scroller');
@@ -4226,7 +4229,9 @@ function updateScrollbar() {
 function updateToBottom() {
   const s = $('#scroller');
   const btn = $('#btn-to-bottom');
-  const far = s.scrollHeight - s.scrollTop - s.clientHeight > Math.max(240, s.clientHeight * 0.5);
+  const conv = currentConv();
+  const hasLater = conv && boundsOf(conv).hasLater;
+  const far = hasLater || s.scrollHeight - s.scrollTop - s.clientHeight > Math.max(240, s.clientHeight * 0.5);
   if (!far) S.newBelow = 0;
   btn.classList.toggle('show', far);
   btn.tabIndex = far ? 0 : -1;
@@ -4237,8 +4242,10 @@ function updateToBottom() {
 }
 
 async function jumpToBottom() {
+  const request = ++messageJump;
   const conv = currentConv();
-  if (conv && boundsOf(conv).hasLater) await loadLatestWindow(); // 跳到过老消息：先把最新的一段取回来
+  if (conv && boundsOf(conv).hasLater) await loadLatestWindow(request); // 跳到过老消息：先把最新的一段取回来
+  if (request !== messageJump) return;
   const s = $('#scroller');
   S.newBelow = 0;
   const target = s.scrollHeight - s.clientHeight;
@@ -4247,6 +4254,7 @@ async function jumpToBottom() {
   s.scrollTo({ top: s.scrollHeight, behavior: reduceMotion() ? 'auto' : 'smooth' });
   // 滚动期间图片可能加载出来把列表撑高：最后对准一次，并恢复「贴着最底下」
   setTimeout(() => {
+    if (request !== messageJump) return;
     scrollToBottom();
     S.pinned = true;
     updateToBottom();
@@ -4257,18 +4265,7 @@ function bindScrollbar() {
   const s = $('#scroller');
   const bar = $('#scrollbar');
   const thumb = bar.firstElementChild;
-  let hideTimer = 0;
   let grab = null; // 拖动时，鼠标按在滑块上的位置
-  const show = (on) => {
-    clearTimeout(hideTimer);
-    if (on) bar.classList.add('show');
-    else if (grab === null) hideTimer = setTimeout(() => bar.classList.remove('show'), 600);
-  };
-  $('#chat').addEventListener('mousemove', (e) => {
-    const r = bar.getBoundingClientRect();
-    show(e.clientX >= r.left - 18 && e.clientY >= r.top && e.clientY <= r.bottom);
-  });
-  $('#chat').addEventListener('mouseleave', () => show(false));
   const moveTo = (y) => {
     const r = bar.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (y - r.top - grab) / Math.max(1, r.height - thumb.offsetHeight)));
@@ -4290,7 +4287,6 @@ function bindScrollbar() {
     if (grab === null) return;
     grab = null;
     bar.classList.remove('dragging');
-    show(false);
     if (S.rendered?.from && s.scrollTop < 400) loadEarlier(); // 拖的时候不接更早的消息（滑块会跳），松手再接
   };
   bar.addEventListener('pointerup', end);
@@ -4307,6 +4303,9 @@ function bindScrollbar() {
   const ro = new ResizeObserver(() => requestAnimationFrame(() => (updateScrollbar(), updateToBottom())));
   ro.observe(s, { box: 'border-box' }); // 只看外框：顶栏、输入区变高时上下留白会变，那不用管
   ro.observe($('#messages'));
+  ro.observe($('#live'));
+  ro.observe($('#permission-cards'));
+  ro.observe($('#joint-bar'));
   $('#btn-to-bottom').onclick = jumpToBottom;
 }
 
@@ -4434,7 +4433,7 @@ async function loadMessages(conv) {
   try {
     const res = await api('GET', `/api/rooms/${conv.roomId}/messages?limit=${MSG_PAGE}&conv=${encodeURIComponent(convTag(conv))}`);
     const messages = Array.isArray(res) ? res : res.messages || []; // 服务端不认识分页参数时会发来全部（老版本）
-    if ((S.clearGen.get(conv.roomId) || 0) !== gen) return true; // 等的这会儿清空了：空的就是对的
+    if ((S.clearGen.get(conv.roomId) || 0) !== gen || S.messages.has(conv.key)) return true; // 清空或已有另一个请求填好这段
     rememberImageGroups(conv.roomId, res.imageGroups || messages);
     const merged = mergeMessages(conv.key, [...messages, ...(S.early.get(conv.key) || [])]);
     S.early.delete(conv.key);
@@ -4451,16 +4450,12 @@ async function loadMessages(conv) {
 const arrSorted = (list) => list.slice().sort((a, b) => a.seq - b.seq);
 
 // 要跳到一条还没取下来的老消息：取它附近的一段，整段画出来再跳
-async function ensureSeqLoaded(seq) {
-  const conv = currentConv();
-  if (!conv) return false;
+async function ensureSeqLoaded(conv, seq, acceptsJump) {
   if ((S.messages.get(conv.key) || []).some((m) => m.seq === seq)) return true;
-  const gen = S.clearGen.get(conv.roomId) || 0;
   try {
     const res = await api('GET', `/api/rooms/${conv.roomId}/messages?limit=${MSG_PAGE}&conv=${encodeURIComponent(convTag(conv))}&around=${seq}`);
     const around = Array.isArray(res) ? res : res.messages || [];
-    if (!around.length || S.current !== conv.key) return false;
-    if ((S.clearGen.get(conv.roomId) || 0) !== gen) return false; // 等的这会儿清空了：旧消息不要了
+    if (!around.length || !acceptsJump()) return false;
     rememberImageGroups(conv.roomId, res.imageGroups || around);
     // 整段换掉：和原来那段之间隔着没取下来的消息，混在一起会跳号
     const map = new Map(around.map((m) => [m.seq, m]));
@@ -4475,7 +4470,7 @@ async function ensureSeqLoaded(seq) {
 }
 
 // 跳到过很老的一段以后，再回到最新的这一段
-async function loadLatestWindow() {
+async function loadLatestWindow(request = ++messageJump) {
   const conv = currentConv();
   if (!conv) return false;
   const gen = S.clearGen.get(conv.roomId) || 0;
@@ -4484,7 +4479,7 @@ async function loadLatestWindow() {
   try {
     const res = await api('GET', `/api/rooms/${conv.roomId}/messages?limit=${MSG_PAGE}&conv=${encodeURIComponent(convTag(conv))}`);
     const latest = Array.isArray(res) ? res : res.messages || [];
-    if (!latest.length || S.current !== conv.key) return false;
+    if (!latest.length || request !== messageJump || S.current !== conv.key) return false;
     if ((S.clearGen.get(conv.roomId) || 0) !== gen) return false;
     rememberImageGroups(conv.roomId, res.imageGroups || latest);
     // 等的时候真正收到的新消息（比原来最后一条还新）：留着，别被这一页盖掉
@@ -4650,17 +4645,22 @@ window.addEventListener('popstate', (e) => {
   } else exitMobileChat();
 });
 
+let conversationOpen = 0;
+
 async function openConv(key, { keepFocus = false, stayList = false, fromHistory = false, preserveSidebar = false } = {}) {
   releaseLiveHold();
   const manager = key === MANAGER_CHAT_KEY && isLocalHost();
   const c = parseKey(key);
   const room = c && roomById(c.roomId);
   if (!room && !manager) return;
+  const request = ++conversationOpen;
   if (!preserveSidebar) setArchiveView(!!room?.archivedAt);
   if (!stayList) enterMobileChat(key, { fromHistory }); // 手机上点开聊天就切到聊天页；启动时留在列表
   if (c?.dm && !S.openedDms.has(key)) S.openedDms.set(key, Date.now());
   const switching = S.current !== key;
   if (switching) {
+    messageJump++;
+    messageHistory.setConversation(null);
     // 要打开的聊天在收起的收纳组里（比如从搜索里点过来）：先展开收纳组。私聊列表只由自己的箭头控制。
     if (room) expandRoomFolder(room);
     closeFind();
@@ -4688,13 +4688,14 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   renderShell();
   if (manager) return openManagerConversation({ keepFocus, stayList });
   if (!S.messages.has(c.key)) $('#messages').innerHTML = '';
-  if (!(await loadMessages(c)) || S.current !== key) return;
+  if (!(await loadMessages(c)) || S.current !== key || request !== conversationOpen) return;
   restoreImageReplyDraft(currentConv());
   if (c.dm) primeGroupMessages(c.roomId); // 私聊里的「发到群里」要看群里有没有这段，顺手把群里的消息取一份
   if (currentConv()) renderTargets(currentConv().room, currentConv().dm); // 消息读到了，才知道「上一位」是谁
   renderMessages();
   renderLive();
   scrollToBottom();
+  messageHistory.setConversation(currentConv());
   replay($('#scroller'), 'switching');
   if (!keepFocus && !stayList && !isNarrow() && !currentConv()?.room.archivedAt) $('#input').focus(); // 手机上等老板自己点输入框，别一进聊天就弹键盘
 }
@@ -4839,6 +4840,7 @@ function onMessage(roomId, m) {
   }
   if (m.from === 'gpt' || (m.from === 'system' && m.action?.type === 'fresh')) refreshSessionImages(roomId);
   const key = convOf(roomId, m); // 这条属于哪个会话：群、某人跟老板的私聊、或者两位 AI 之间的私聊
+  if (S.current === key && m.from === 'user') messageHistory.refresh();
   const list = S.messages.get(key);
   if (list) {
     if (list.some((x) => x.seq === m.seq)) return;
@@ -4990,6 +4992,8 @@ function handleEvent(ev) {
       for (const k of [...S.unread.keys()]) if (parseKey(k)?.roomId === ev.roomId) S.unread.delete(k);
       for (const k of [...S.openedDms.keys()]) if (parseKey(k)?.roomId === ev.roomId && k !== S.current) S.openedDms.delete(k); // 没消息的私聊别留在侧栏
       if (currentConv()?.roomId === ev.roomId) {
+        messageJump++;
+        messageHistory.setConversation(cur, true);
         closeFind();
         cancelReply(); // 正在回复、正在改的那条已经没了
         S.editMsg = null;
@@ -5093,6 +5097,8 @@ function connect() {
       S.bounds.clear();
       S.early.clear();
       for (const r of S.rooms) S.clearGen.set(r.id, (S.clearGen.get(r.id) || 0) + 1);
+      messageJump++;
+      messageHistory.setConversation(null);
       renderEngines();
       renderConvs();
       // 手机上停在列表页重连时，别自动跳进原来的聊天
@@ -5736,26 +5742,37 @@ function cancelReply() {
   renderVisionHint();
 }
 
+let messageJump = 0;
+
 async function jumpTo(seq) {
+  const conv = currentConv();
+  if (!conv) return;
+  const request = ++messageJump;
+  const gen = S.clearGen.get(conv.roomId) || 0;
+  const acceptsJump = () => request === messageJump && S.current === conv.key && (S.clearGen.get(conv.roomId) || 0) === gen;
   S.pinned = false; // 要跳过去看那条，别被拽回最底下
   let el = document.querySelector(`#messages .msg[data-seq="${seq}"]`);
   // 还没画出来（在更早的那段里）：先把它前面一点接上；本地没有就问服务器要它附近的一段
   if (!el && S.rendered?.from) {
-    const conv = currentConv();
-    const i = conv ? convMessages(conv).findIndex((m) => m.seq === seq) : -1;
+    const i = convMessages(conv).findIndex((m) => m.seq === seq);
     if (i >= 0 && i < S.rendered.from) {
       await loadEarlier(Math.max(0, i - 10));
+      if (!acceptsJump()) return;
       el = document.querySelector(`#messages .msg[data-seq="${seq}"]`);
     }
   }
   if (!el) {
-    await ensureSeqLoaded(seq);
+    await ensureSeqLoaded(conv, seq, acceptsJump);
+    if (!acceptsJump()) return;
     el = document.querySelector(`#messages .msg[data-seq="${seq}"]`);
   }
   if (!el) return toast(tr('原消息不在这个会话里了'));
   // 直接跳过去（平滑滚动会被图片加载等高度变化打断），下一帧再对准一次
   el.scrollIntoView({ block: 'center' });
-  requestAnimationFrame(() => requestAnimationFrame(() => el.scrollIntoView({ block: 'center' })));
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (acceptsJump()) el.scrollIntoView({ block: 'center' });
+  }));
+  updateToBottom();
   el.classList.remove('flash');
   void el.offsetWidth; // 重新触发闪一下的动画
   el.classList.add('flash');
@@ -7670,10 +7687,12 @@ async function submitDialog(e) {
     if (S.editing) {
       const { room } = await api('PATCH', `/api/rooms/${S.editing}`, body);
       S.rooms = S.rooms.map((r) => (r.id === room.id ? room : r));
-      if (!currentConv()) S.current = `g:${room.id}`;
-      renderConvs();
-      renderShell();
-      renderMessages();
+      if (!currentConv()) await openConv(`g:${room.id}`);
+      else {
+        renderConvs();
+        renderShell();
+        renderMessages();
+      }
     } else {
       const { room } = await api('POST', '/api/rooms', body);
       if (!roomById(room.id)) S.rooms.unshift(room);
@@ -7736,10 +7755,12 @@ async function deleteRoom() {
     }
     if (version === roomDialogVersion) closeDialog(dialog);
     const next = conversations()[0];
-    S.current = next?.key || null;
-    renderConvs();
-    if (S.current) openConv(S.current);
-    else renderShell();
+    if (next) await openConv(next.key);
+    else {
+      S.current = null;
+      renderConvs();
+      renderShell();
+    }
   } catch (err) {
     toast(err.message);
   }
@@ -9913,6 +9934,19 @@ function syncJointFields(room) {
   $('#btn-joint-leave').textContent = joint.role === 'host' ? tr('解散联合群') : tr('退出联合群');
   $('#joint-hint').textContent = tr('对方的 AI 看不到你的私聊、别的群和本机文件；停止按钮各管各的。');
 }
+
+const messageHistory = bindMessageHistory({
+  root: $('#message-history'),
+  scroller: $('#scroller'),
+  messages: $('#messages'),
+  loadEntries: async (conv, after) => {
+    const params = new URLSearchParams({ history: '1', conv: convTag(conv) });
+    if (after !== undefined) params.set('after', after);
+    const data = await api('GET', `/api/rooms/${conv.roomId}/messages?${params}`);
+    return data.entries || [];
+  },
+  jump: jumpTo,
+});
 
 async function init() {
   S.drafts = loadDrafts();
