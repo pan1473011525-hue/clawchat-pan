@@ -58,16 +58,18 @@ test('主持升级后原令牌、未使用的邀请、收取任务和传文件�
     assert.ok(res.ok, `${method} ${pathname} ${res.status} ${JSON.stringify(data)}`);
     return data;
   };
-  const peer = (pathname, { login = guest, token, body } = {}) => new Promise((resolve, reject) => {
+  const peer = (pathname, { login = guest, token, body, signal, asResponse } = {}) => new Promise((resolve, reject) => {
     const req = http.request({
-      hostname: '127.0.0.1', port, path: pathname, method: body === undefined ? 'GET' : 'POST',
+      hostname: '127.0.0.1', port, signal, path: pathname, method: body === undefined ? 'GET' : 'POST',
       headers: { host: endpoint, 'tailscale-user-login': login, 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
     }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('error', reject);
       res.on('end', () => {
-        const bytes = Buffer.concat(chunks).toString();
+        const payload = Buffer.concat(chunks);
+        if (asResponse) return resolve(new Response(payload, { status: res.statusCode, headers: res.headers }));
+        const bytes = payload.toString();
         resolve({ status: res.statusCode, data: res.headers['content-type']?.includes('application/json') ? JSON.parse(bytes) : bytes });
       });
     });
@@ -111,7 +113,7 @@ test('主持升级后原令牌、未使用的邀请、收取任务和传文件�
   const roomPath = `/joint/v1/rooms/${pairedRoom}`;
   assert.equal((await peer(`${roomPath}/events`, { token: originalToken })).status, 200);
   assert.equal((await peer(`${roomPath}/jobs`, { token: originalToken })).status, 200);
-  assert.ok(await pair(originalInvite));
+  const secondToken = await pair(originalInvite);
 
   // 按原配对传一份实际附件，从同事协议端读回相同的内容。
   const sample = path.join(workspace, 'fixture.txt');
@@ -136,8 +138,64 @@ test('主持升级后原令牌、未使用的邀请、收取任务和传文件�
   }
   assert.equal((await peer(`${roomPath}/events`, { login: owner, token: originalToken })).status, 403);
   for (const pathname of ['/api/android', '/api/android/apk', '/api/remote']) assert.equal((await fetch(base + pathname)).status, 404, pathname);
+  // 用真实加入方的启动、轮询和房间持久化代码，只将假 Tailscale 域名送回本机测试端口。
+  const guestHome = path.join(workspace, 'guest');
+  const previousHome = process.env.CLAWCHAT_HOME;
+  process.env.CLAWCHAT_HOME = guestHome;
+  const [{ Store }, { Hub }, { JointWorker }, { setupJoint }] = await Promise.all([
+    import('../lib/store.js'), import('../lib/hub.js'), import('../lib/joint-worker.js'), import('../lib/joint-server.js'),
+  ]);
+  if (previousHome === undefined) delete process.env.CLAWCHAT_HOME;
+  else process.env.CLAWCHAT_HOME = previousHome;
+  const store = new Store();
+  const hostUrl = `https://${endpoint}`;
+  const mirror = store.createRoom({ name: '加入方', members: ['gpt'], cwd: guestHome,
+    joint: { role: 'guest', selfNode: colleagueNode, selfName: '同事', hostUrl, hostRoom: waitingRoom, members: [], peerOnline: false } });
+  new JointWorker({ connection: { host: hostUrl, token: secondToken, roomId: waitingRoom, nodeId: colleagueNode, protocol: 1 }, agents: ['gpt'], dataDir: guestHome });
+  let upstream404 = false;
+  let receivedPaused = false;
+  const fakeProxy = async (url, opts) => {
+    const route = new URL(url);
+    assert.equal(route.origin, hostUrl);
+    if (upstream404) return new Response('404 page not found', { status: 404 });
+    if (route.searchParams.has('wait')) route.searchParams.set('wait', '0');
+    const res = await peer(route.pathname + route.search, { token: opts.headers.Authorization.slice(7),
+      body: opts.body && JSON.parse(opts.body), signal: opts.signal, asResponse: true });
+    if (res.status === 503) receivedPaused = true;
+    return res;
+  };
+  const run = () => { throw new Error('此用例无需运行 AI'); };
+  const hub = new Hub(store, { run });
+  let guestApp;
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = fakeProxy; // JointWorker 创建时捕获连接适配器。
+    guestApp = setupJoint({ store, hub, runAgent: run, port: port + 1, appVersion: 'test', publicHost: () => null });
+  } finally { globalThis.fetch = originalFetch; }
+  t.after(() => guestApp.close());
+  const roomState = () => store.getRoom(mirror.id).joint;
+  async function until(predicate, message) {
+    const end = Date.now() + 10000;
+    while (!predicate() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.ok(predicate(), message);
+  }
+  await until(() => roomState().peerOnline, '加入方用旧邀请恢复成功');
+  upstream404 = true;
+  await until(() => !roomState().peerOnline, '上游普通 404 暂时离线');
+  assert.ok(!roomState().left);
+  upstream404 = false;
+  await until(() => roomState().peerOnline, '转发恢复后原凭据继续轮询');
+
   assert.equal((await local('POST', '/api/joint/hosting', { enabled: false })).enabled, false);
-  assert.equal((await peer(`${roomPath}/events`, { token: originalToken })).status, 403);
+  assert.equal((await peer(`${roomPath}/events`, { token: originalToken })).status, 503);
+  assert.equal((await peer(`${roomPath}/events`, { login: owner, token: originalToken })).status, 403);
+  assert.equal((await peer(`${roomPath}/events`, { token: secondToken })).status, 403);
+  await until(() => receivedPaused && !roomState().peerOnline, '暂停期间真实加入方进入退避');
+  assert.ok(!roomState().left);
   await local('POST', '/api/joint/hosting', { enabled: true });
+  await until(() => roomState().peerOnline, '重新主持时加入方以原配对自动恢复');
   assert.equal((await peer(`${roomPath}/events`, { token: originalToken })).status, 200);
+
+  await local('POST', `/api/rooms/${waitingRoom}/joint/leave`, {});
+  await until(() => roomState().left, '真正撤权会永久结束加入方配对');
 });

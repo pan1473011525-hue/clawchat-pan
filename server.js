@@ -13,7 +13,7 @@ import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/pro
 import { appInfo, bundledBuild, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
 import { discardInstaller, launchInstaller, prepareInstaller } from './lib/install-release.js';
 import { tr, setLang, getLang, dictScript } from './lib/i18n.js';
-import { requestAccess, hostingInfo, setHosting, initJointTransport, reconcileHosting, publicHost, decodeLogin } from './lib/joint-transport.js';
+import { requestAccess, pausedPeerLogin, hostingInfo, setHosting, initJointTransport, reconcileHosting, publicHost, decodeLogin } from './lib/joint-transport.js';
 import { squareIcon } from './lib/icon-fix.js';
 import { setupJoint } from './lib/joint-server.js';
 import { getUsage, onUsageChange, seedCodexUsage } from './lib/usage.js';
@@ -1942,6 +1942,15 @@ const server = http.createServer(async (req, res) => {
     // 本机桌面与跨设备的联合群协议使用独立的入口。
     const access = requestAccess(req, PORT);
     const jointPath = url.pathname.startsWith('/joint/v1/');
+    if (jointPath) res.setHeader('x-clawchat-joint', '1');
+    if (!access && jointPath) {
+      const login = pausedPeerLogin(req);
+      const roomId = url.pathname.split('/')[4];
+      const bearer = String(req.headers.authorization || '').match(/^Bearer (.+)$/i)?.[1];
+      if (login && url.pathname.startsWith('/joint/v1/rooms/') && joint.host.authorize(login, roomId, bearer)) {
+        return send(res, 503, { error: 'hosting paused' });
+      }
+    }
     if (!access || (access === 'peer' && !jointPath)) return send(res, 403, { error: 'forbidden' });
     if (releaseHandoff && req.method !== 'GET' && req.method !== 'HEAD') {
       return send(res, 409, { error: tr('ClawChat 正在安装更新，请稍候') });

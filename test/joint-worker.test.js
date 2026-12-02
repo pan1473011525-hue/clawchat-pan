@@ -181,3 +181,13 @@ test('离线退出先停止并删除连接凭据；通知失败也不能继续�
   await assert.rejects(worker.leave(), /假网络故障/);
   assert.ok(closed); assert.ok(!fs.existsSync(path.join(worker.root, 'connection.json')));
 });
+
+test('只有联合群服务确认的 401/403/404 结束配对，兼容旧版固定错误回应', async () => {
+  for (const status of [401, 403, 404]) {
+    const call = (res) => jointRequest(connection.host, '/joint/v1/rooms/room1/events', { fetchImpl: async () => res });
+    await assert.rejects(call(new Response('upstream', { status })), (e) => e.status === status && !e.revoked);
+    await assert.rejects(call(Response.json({ error: 'not found' }, { status, headers: { 'cache-control': 'no-store' } })), (e) => e.revoked);
+    await assert.rejects(call(Response.json({ error: '上游服务' }, { status, headers: { 'cache-control': 'no-store' } })), (e) => !e.revoked);
+    await assert.rejects(call(new Response(null, { status, headers: { 'x-clawchat-joint': '1' } })), (e) => e.revoked);
+  }
+});
