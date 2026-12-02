@@ -140,7 +140,11 @@ export function createILink() {
       const downloadParam = await uploadMedia(uploadUrl(result, filekey), encrypted, signal, canSend);
       if (!downloadParam || !canSend()) return null;
       const media = { encrypt_query_param: downloadParam, aes_key: Buffer.from(aeskey).toString('base64'), encrypt_type: 1 };
-      return sendItem(account, contextToken, mediaItem(source, media, encrypted.length), signal);
+      try { return await sendItem(account, contextToken, mediaItem(source, media, encrypted.length), signal); }
+      catch (err) {
+        source.onUnconfirmed?.();
+        throw err;
+      }
     },
   };
 }

@@ -650,9 +650,7 @@ test('微信总管对未授权群、越界图片和模型臆造的路径不发�
     ['查看导出验收群最近回传的图', /请发/],
     ['导出验收群最新一张图已经发给我了吗？', /请发/],
     ['导出验收群最新生成的图片的链接发给我', /请发/],
-    ['把导出验收群最新图片都发给我', /每条消息/],
-    ['导出验收群最近生成的四张 PNG 发给我', /每条消息/],
-    ['send all the latest photos from 导出验收群 to me', /每条消息/],
+    ['导出验收群最近生成的四张 PNG 发给我', /凑齐/],
     ['发图 ' + path.join(project, '越界', '私有.png'), /没找到/],
     ['发图 ' + path.join(other, '私有.png'), /没找到/],
     ['发图 ' + path.join(project, '假图.png'), /无法读取/],
@@ -1144,10 +1142,249 @@ test('默认群约束模型选中的查单和停止，只有明确编号的快�
 });
 
 test('模型不能把索取现有文件或发给第三方误判为制作后回传', async () => {
-  const { assignedMediaRequest } = await import('../lib/manager-media.js');
+  const { assignedMediaRequest, mediaSendRequested } = await import('../lib/manager-media.js');
   assert.equal(assignedMediaRequest('请把甲群最新公开发过的 PDF 发给我'), null);
   assert.equal(assignedMediaRequest('把现有文件发给我', 'zip'), null);
   assert.equal(assignedMediaRequest('不要让他们再做新的，把现有 ZIP 文件发给我', 'zip'), null);
   assert.equal(assignedMediaRequest('请把已经生成的 ZIP 发给我', 'zip'), null);
   assert.equal(assignedMediaRequest('你让甲群打包成 ZIP，之后向客户回传', 'zip'), null);
+  assert.equal(mediaSendRequested('发横版封面给设计师', '甲群', true), false);
+  assert.equal(mediaSendRequested('发横版封面给我的合伙人', '甲群', true), false);
+  assert.equal(mediaSendRequested('send the latest two covers to the producer', '甲群', true), false);
+  assert.equal(mediaSendRequested('send the latest two covers to Mr. Chen', '甲群', true), false);
+  assert.equal(mediaSendRequested('send the latest two covers to me', '甲群', true), true);
+  assert.equal(mediaSendRequested('把刚才那组封面发到微信', '甲群', true), true);
+});
+
+function coverProject(f, prefix, name) {
+  const projects = path.join(data, 'projects');
+  fs.mkdirSync(projects, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(projects, prefix));
+  f.store.updateRoom(f.first.id, { cwd: dir, name });
+  return dir;
+}
+
+// 桥接测试只需要能读到实际的文件头，真实原图另用原群交付记录回放。
+function imageFixture(width, height, marker) {
+  const bytes = Buffer.alloc(25);
+  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(bytes);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  bytes[24] = marker;
+  return bytes;
+}
+
+function postCover(f, dir, name, bytes) {
+  fs.writeFileSync(path.join(dir, name), bytes);
+  return '[PNG 原图](<' + name + '>)';
+}
+
+async function postGeneratedBatch(f, images, original) {
+  const { imageGroupRun } = await import('../lib/image-groups.js');
+  const messages = f.store.getMessages(f.first.id);
+  const uploads = f.store.uploadsDir(f.first.id);
+  fs.mkdirSync(uploads, { recursive: true });
+  const group = imageGroupRun(messages, original, original ? 'continue' : undefined);
+  const ids = images.map((bytes) => {
+    const id = bytes.subarray(-1).toString('hex').repeat(8) + '.png';
+    group.reserve(id);
+    fs.writeFileSync(path.join(uploads, id), bytes);
+    return id;
+  });
+  // 并行出图的完成顺序反过来，回传应仍沿用图位顺序。
+  for (const id of ids.toReversed()) {
+    f.hub.post(f.first.id, { from: 'gpt', text: '', generatedImage: true,
+      imageGroup: group.result(id, messages.length), images: [{ id, type: 'image/png' }] });
+  }
+  return messages.at(-1);
+}
+
+function imageBridge(t, f, outcome = () => ({})) {
+  const received = [];
+  const bridge = new WeChatBridge({
+    manager: f.manager, hub: f.hub, store: f.store, saveAccount() {},
+    api: {
+      updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
+      send: async (_account, context, text) => { received.push({ context, text }); return {}; },
+      sendMedia: async (account, context, media, _signal, canSend) => {
+        assert.equal(account.userId, 'owner');
+        assert.ok(canSend());
+        const result = outcome(context, media);
+        if (!result.ret) received.push({ context, ...media });
+        return result;
+      },
+    },
+  });
+  t.after(() => bridge.close());
+  bridge.start({ botId: 'fixture', userId: 'owner', token: 'fixture', roomId: MANAGER_TARGET });
+  return {
+    send: (context, text) => bridge.receive(bridge.account, {
+      message_type: 1, message_id: context, from_user_id: 'owner', context_token: context,
+      item_list: [{ type: 1, text_item: { text } }],
+    }),
+    images: (context) => received.filter((item) => item.context === context && item.kind === 'image').map(({ bytes }) => bytes),
+    texts: (context) => received.filter((item) => item.context === context && item.text).map(({ text }) => text),
+  };
+}
+
+test('微信按截图口语发两张公开交付的横竖定稿，不把并行候选和之前的压缩包发出去', async (t) => {
+  const f = fixture(t);
+  const project = coverProject(f, 'covers-', '风车封面验收群');
+  f.manager.configure(config([grant(f.first), grant(f.second)]));
+  const chat = imageBridge(t, f);
+  chat.send('select-room', '接下来用风车封面验收群');
+  await until(() => chat.texts('select-room').some((line) => line.includes('默认')));
+  const horizontal = imageFixture(1448, 1086, 1);
+  const vertical = imageFixture(1086, 1448, 2);
+  const earlier = imageFixture(1448, 1086, 3);
+  const old = postCover(f, project, '旧封面.png', earlier);
+  f.hub.post(f.first.id, { from: 'gpt', text: '上一版封面做好了。' + old });
+  f.hub.post(f.first.id, { from: 'user', text: '重新做这两张封面，横竖都要。' });
+  await postGeneratedBatch(f, [horizontal, vertical, imageFixture(1448, 1086, 4), imageFixture(1086, 1448, 5)]);
+  const landscape = postCover(f, project, '封面_横版4x3.png', horizontal);
+  const portrait = postCover(f, project, '封面_竖版3x4.png', vertical);
+  f.hub.post(f.first.id, { from: 'gpt', text: '两个封面做好了。\n- 横版 4:3 ' + landscape + '\n- 竖版 3:4 ' + portrait });
+  f.hub.post(f.first.id, { from: 'gpt', text: '私下发另一张定稿：' + old, dm: 'gpt' });
+  const scene = postCover(f, project, '另一个场景.png', imageFixture(1448, 1086, 6));
+  f.hub.post(f.first.id, { from: 'gpt', text: '封面还在做。\n横版场景图：' + scene });
+  f.hub.post(f.first.id, { from: 'gpt', text: '参考图：' + old });
+  f.hub.post(f.second.id, { from: 'claude', text: '另一个群的封面成品：' + old });
+
+  chat.send('cover-request', '把这个群聊中刚刚生成的横竖两个封面也发给我');
+  await until(() => f.manager.view().requests[0]?.state === 'done');
+  assert.deepEqual(chat.images('cover-request'), [horizontal, vertical]);
+  assert.deepEqual(chat.texts('cover-request'), ['已收到，正在处理。']);
+  chat.send('follow-up', '那你分成两次回传给我');
+  await until(() => chat.texts('follow-up').some((line) => line.includes('已') && line.includes('逐张')));
+  assert.deepEqual(chat.images('follow-up'), []);
+
+  chat.send('cover-rephrased', '是把这个群聊中刚刚生成的横竖两个封面分两批发给我');
+  await until(() => f.manager.view().requests[0]?.state === 'done' && chat.images('cover-rephrased').length === 2);
+  assert.deepEqual(chat.images('cover-rephrased'), [horizontal, vertical]);
+  chat.send('one-each', '把一张横版、一张竖版的封面发给我');
+  await until(() => chat.images('one-each').length === 2);
+  assert.deepEqual(chat.images('one-each'), [horizontal, vertical]);
+  chat.send('either', '发一张横版或竖版的封面给我');
+  await until(() => f.manager.view().requests[0]?.state === 'done');
+  assert.deepEqual(chat.images('either'), [vertical]);
+  chat.send('all-assets', '把这轮生成的图都发给我');
+  await until(() => chat.images('all-assets').length === 4);
+  assert.deepEqual(chat.images('all-assets'), [horizontal, vertical, imageFixture(1448, 1086, 4), imageFixture(1086, 1448, 5)]);
+  chat.send('just-delivered', '把这轮交付的图片都发给我');
+  await until(() => chat.images('just-delivered').length === 2);
+  assert.deepEqual(chat.images('just-delivered'), [horizontal, vertical]);
+  const latestOnly = '把这轮最新的那张图片发给我';
+  chat.send('single', latestOnly);
+  await until(() => f.manager.view().requests[0]?.state === 'done');
+  assert.equal(chat.images('single').length, 1);
+  assert.equal(f.plannerCalls.length, 0);
+});
+
+test('批量续传会识别文件改动和未确认的微信响应，重复追问不丢失已发进度', async (t) => {
+  const f = fixture(t);
+  const project = coverProject(f, 'cover-retry-', '图片重试验收群');
+  const primary = imageFixture(1448, 1086, 51);
+  const secondary = imageFixture(1086, 1448, 52);
+  const portraitName = '重试封面_b.png';
+  f.hub.post(f.first.id, { from: 'gpt', text: '封面做好了。\n'
+    + postCover(f, project, '重试封面_a.png', primary) + '\n' + postCover(f, project, portraitName, secondary) });
+  f.manager.configure(config([grant(f.first)]));
+  const chat = imageBridge(t, f, (context, media) => {
+    if (context === 'file-changed' && media.bytes.at(-1) === 52) return { ret: -2 };
+    if (context === 'unknown-send' && media.bytes.at(-1) === 53) {
+      media.onUnconfirmed();
+      return { ret: -2 };
+    }
+    return {};
+  });
+  const request = '把图片重试验收群最新生成的横竖封面发给我';
+  chat.send('file-changed', request);
+  await until(() => chat.texts('file-changed').some((line) => line.includes('已回传 1 张')));
+  assert.deepEqual(chat.images('file-changed'), [primary]);
+  const newer = imageFixture(1086, 1448, 53);
+  fs.unlinkSync(path.join(project, portraitName));
+  fs.writeFileSync(path.join(project, portraitName), newer);
+  for (const context of ['changed-retry', 'changed-retry-again']) {
+    chat.send(context, '剩下的继续发');
+    await until(() => chat.texts(context).some((line) => line.includes('这批图片已经变化')));
+    assert.deepEqual(chat.images(context), []);
+  }
+
+  chat.send('unknown-send', request);
+  await until(() => chat.texts('unknown-send').some((line) => line.includes('无法确认这张图片是否送达')));
+  assert.deepEqual(chat.images('unknown-send'), [primary]);
+  for (const context of ['unknown-retry', 'unknown-retry-again']) {
+    chat.send(context, '剩下的继续发');
+    await until(() => chat.texts(context).some((line) => line.includes('最后一张是否送达无法确认')));
+    assert.deepEqual(chat.images(context), []);
+  }
+  chat.send('confirmed-resend', '整批重发给我');
+  await until(() => chat.images('confirmed-resend').length === 2);
+  assert.deepEqual(chat.images('confirmed-resend'), [primary, newer]);
+});
+
+test('微信同轮多图按图位顺序逐张发，部分失败后仍能接着发原批次', async (t) => {
+  const f = fixture(t);
+  const room = f.first;
+  f.store.updateRoom(room.id, { name: '图片续发验收群' });
+  f.manager.configure(config([grant(room)]));
+  const prior = await postGeneratedBatch(f, [imageFixture(10, 10, 10)]);
+  const batch = [11, 12, 13, 14].map((marker) => imageFixture(120, 100, marker));
+  await postGeneratedBatch(f, batch, prior);
+  const chat = imageBridge(t, f, (context, { bytes }) => context === 'batch' && bytes.at(-1) === 12 ? { ret: -2 } : {});
+  chat.send('batch', '图片续发验收群刚才那轮生成的图都发给我');
+  await until(() => chat.texts('batch').some((line) => line.includes('已回传 1 张图片，共 4 张')));
+  assert.deepEqual(chat.images('batch'), batch.slice(0, 1));
+
+  await delay(5);
+  await postGeneratedBatch(f, [imageFixture(10, 10, 15)]);
+  chat.send('continue', '那你分成两次回传给我');
+  await until(() => f.manager.view().requests[0]?.state === 'done');
+  assert.deepEqual(chat.images('continue'), batch.slice(1));
+  chat.send('resend', '整批重发给我');
+  await until(() => f.manager.view().requests[0]?.state === 'done');
+  assert.deepEqual(chat.images('resend'), batch);
+  assert.equal(f.plannerCalls.length, 0);
+  assert.equal(f.manager.view().requests[0].imageBatch, undefined);
+});
+
+test('缩写的图片追问只能沿用同一绑定的上一条请求，群读权限由程序检查', async (t) => {
+  const f = fixture(t, { plan: () => [{ type: 'reply', text: '请说清要发的图。' }] });
+  const project = coverProject(f, 'cover-read-', '封面权限验收群');
+  const horizontal = postCover(f, project, '封面_a.png', imageFixture(1448, 1086, 20));
+  const vertical = postCover(f, project, '封面_b.png', imageFixture(1086, 1448, 21));
+  f.hub.post(f.first.id, { from: 'gpt', text: '封面做好了。\n' + horizontal + '\n' + vertical });
+  f.manager.configure(config([grant(f.first, { read: false }), grant(f.second)]));
+  const chat = imageBridge(t, f);
+  chat.send('without-read', '把封面权限验收群刚刚生成的横竖两个封面发给我');
+  await until(() => chat.texts('without-read').some((line) => line.includes('未授权')));
+  assert.deepEqual(chat.images('without-read'), []);
+  assert.equal(f.plannerCalls.length, 0);
+
+  f.manager.configure(config([grant(f.first), grant(f.second)]));
+  const otherMedia = [];
+  const other = f.manager.submit('那你分成两次回传给我', {
+    binding: 'other', reply: (_text, _allowed, media) => { if (media) otherMedia.push(media); },
+  });
+  await until(() => getRequest(f.manager, other)?.state === 'done');
+  assert.deepEqual(otherMedia, []);
+  chat.send('same-owner', '那你分成两次回传给我');
+  await until(() => chat.images('same-owner').length === 2);
+});
+
+test('派单明确制作两张图片时回传成员本次交付的两张', async (t) => {
+  const results = ['封面_横.png', '封面_竖.png'];
+  const f = fixture(t, {
+    plan: ({ first }) => [{ ...assign(first, 'gpt', '做横竖两个封面'), deliver: 'image' }],
+    worker: () => answer(results.map((name) => '交付文件：' + name).join('\n'), 'worker-session'),
+  });
+  const project = coverProject(f, 'assigned-images-', '派单交付图片验收群');
+  const images = [imageFixture(10, 5, 30), imageFixture(5, 10, 31)];
+  for (const [index, name] of results.entries()) fs.writeFileSync(path.join(project, name), images[index]);
+  f.manager.configure(config([grant(f.first)]));
+  const chat = imageBridge(t, f);
+  chat.send('assigned-photos', '让派单交付图片验收群的 ChatGPT 做横竖两个封面，做好一起发给我');
+  await until(() => f.manager.view().requests[0]?.state === 'done');
+  assert.deepEqual(chat.images('assigned-photos'), images);
+  assert.equal(f.manager.view().requests[0].result, '已按顺序发送 2 张图片。');
 });

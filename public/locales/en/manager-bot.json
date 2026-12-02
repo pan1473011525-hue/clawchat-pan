@@ -85,6 +85,17 @@
   "成员已完成任务，我还没找到可回传的成品文件。": "The member completed the task. No deliverable is available to send yet.",
   "正在回传文件": "Sending file",
   "已停止文件回传。": "File delivery stopped.",
+  "你想要哪个群的图片？告诉我群名就可以。": "Which chat should I get the images from?",
+  "刚才这批 {count} 张图片已经逐张发出。": "The previous batch of {count} images has already been sent, one by one.",
+  "上次图片回传中断，最后一张是否送达无法确认。需要的话可以说「整批重发给我」。": "The previous delivery was interrupted, so I can't confirm whether the last image arrived. You can ask me to resend the whole batch.",
+  "没找到这个群公开交付的这批图片。可以告诉我是哪一轮，或让成员在群里贴出成品。": "I couldn't find this batch in the chat's public messages. Specify the round or have the member share the finished images in the chat.",
+  "这一轮有多个图片版本符合描述。请告诉我想要哪一版，或说「这轮的图都发给我」。": "Several image versions from this round match. Specify the version, or ask me to send all the images from this round.",
+  "找到了相关图片，但这一轮没有凑齐你要的数量或横竖版本。请确认成员已经交付齐全。": "I found related images, but this round doesn't have the requested count or orientation mix. Check that the member has shared all the finished images.",
+  "这批图片已经变化，无法接着上次的顺序发。请重新指定要回传的图片。": "This batch has changed since the last send. Please specify which images to send now.",
+  "已回传 {sent} 张图片，共 {total} 张。{reason}": "Sent {sent} of {total} images. {reason}",
+  "已按顺序发送 {count} 张图片。": "Sent {count} images in order.",
+  "这张图片在发送前发生了变化，请重新指定要回传的图片。": "This image changed before it could be sent. Please specify which image to send now.",
+  "微信没返回发送结果，无法确认这张图片是否送达。": "WeChat did not return a delivery result, so I can't confirm whether this image arrived.",
   "接下来默认处理「{room}」。": "“{room}” is now the default chat.",
   "当前默认是「{room}」，要换群请直接说群名。": "“{room}” is the default chat. Name a different chat to switch."
 }
