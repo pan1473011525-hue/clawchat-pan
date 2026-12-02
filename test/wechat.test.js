@@ -238,7 +238,7 @@ test('iLink 图片使用加密 CDN 上传和同一私聊的原生图片消息', 
     } }]);
     return Response.json({ ret: 0 });
   });
-  const result = await createILink().sendImage(account, 'owner-private-context', image, new AbortController().signal, () => true);
+  const result = await createILink().sendMedia(account, 'owner-private-context', { kind: 'image', bytes: image }, new AbortController().signal, () => true);
   assert.deepEqual(result, { ret: 0 });
   assert.deepEqual(calls, ['/ilink/bot/getuploadurl', '/c2c/upload', '/c2c/upload', '/ilink/bot/sendmessage']);
 });
@@ -261,7 +261,7 @@ test('iLink 旧版上传参数兼容，授权撤销后不发消息，也不访�
     allowed = false;
     return new Response(null, { headers: { 'x-encrypted-param': 'download' } });
   });
-  const send = () => createILink().sendImage(account, 'context', Buffer.from('image bytes'),
+  const send = () => createILink().sendMedia(account, 'context', { kind: 'image', bytes: Buffer.from('image bytes') },
     new AbortController().signal, () => allowed);
   assert.equal(await send(), null);
   assert.deepEqual(destinations, ['/ilink/bot/getuploadurl', '/c2c/upload']);
@@ -270,4 +270,52 @@ test('iLink 旧版上传参数兼容，授权撤销后不发消息，也不访�
   uploadResponse = { upload_full_url: 'https://novac2c.cdn.weixin.qq.com.evil.example/upload' };
   await assert.rejects(send, /媒体上传地址无效/);
   assert.deepEqual(destinations, ['/ilink/bot/getuploadurl']);
+});
+
+test('iLink 发送原生视频，文档和音频按普通附件发送并保留原文件名', async (t) => {
+  let items = [];
+  let encryptedSize;
+  let upload;
+  let raw;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.pathname === '/ilink/bot/getuploadurl') {
+      upload = JSON.parse(options.body);
+      assert.equal(upload.rawsize, raw.length);
+      assert.equal(upload.rawfilemd5, createHash('md5').update(raw).digest('hex'));
+      assert.equal(upload.to_user_id, 'owner');
+      assert.equal(upload.no_need_thumb, true);
+      return Response.json({ upload_param: 'upload-token' });
+    }
+    if (url.pathname === '/c2c/upload') {
+      const decipher = createDecipheriv('aes-128-ecb', Buffer.from(upload.aeskey, 'hex'), null);
+      assert.deepEqual(Buffer.concat([decipher.update(options.body), decipher.final()]), raw);
+      encryptedSize = options.body.length;
+      assert.equal(upload.filesize, encryptedSize);
+      return new Response(null, { headers: { 'x-encrypted-param': 'download-token' } });
+    }
+    assert.equal(url.pathname, '/ilink/bot/sendmessage');
+    const { msg } = JSON.parse(options.body);
+    assert.equal(msg.to_user_id, 'owner');
+    assert.equal(msg.context_token, 'reply-context');
+    items = msg.item_list;
+    return Response.json({ ret: 0 });
+  });
+  const account = { userId: 'owner', token: 'fixture' };
+  const signal = new AbortController().signal;
+  const api = createILink();
+  for (const [kind, name, expectedUploadType] of [
+    ['video', '成片 预览.mp4', 2], ['file', '合同 定稿.pdf', 3],
+    ['file', '交付包.zip', 3], ['file', '旁白 定稿.wav', 3],
+  ]) {
+    raw = Buffer.from('要原样上传的字节 ' + name);
+    assert.deepEqual(await api.sendMedia(account, 'reply-context', { kind, name, bytes: raw }, signal, () => true), { ret: 0 });
+    assert.equal(upload.media_type, expectedUploadType);
+    const media = { encrypt_query_param: 'download-token', aes_key: Buffer.from(upload.aeskey).toString('base64'), encrypt_type: 1 };
+    assert.deepEqual(items, kind === 'video'
+      ? [{ type: 5, video_item: { media, video_size: encryptedSize } }]
+      : [{ type: 4, file_item: { media, file_name: name, len: String(raw.length) } }]);
+  }
+  const calls = globalThis.fetch.mock.callCount();
+  await assert.rejects(api.sendMedia(account, 'reply-context', { kind: 'voice', name: 'voice.silk', bytes: raw }, signal, () => true), /媒体类型无效/);
+  assert.equal(globalThis.fetch.mock.callCount(), calls);
 });

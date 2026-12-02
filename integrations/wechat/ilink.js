@@ -2,6 +2,7 @@ import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto
 
 export const ILINK_BASE = 'https://ilinkai.weixin.qq.com';
 const CDN_UPLOAD = 'https://novac2c.cdn.weixin.qq.com/c2c/upload';
+const UPLOAD_TYPE = { image: 1, video: 2, file: 3 };
 // 与腾讯公开发布的微信 iLink 2.4.10 协议对齐。
 const CHANNEL_VERSION = '2.4.10';
 const CLIENT_VERSION = '132106';
@@ -31,26 +32,35 @@ function uploadUrl({ upload_full_url, upload_param }, filekey) {
   return url;
 }
 
-async function uploadImage(url, bytes, signal, canSend) {
-  // CDN 可重试，避免重试发送图片消息造成重复投递。
+async function uploadMedia(url, bytes, signal, canSend) {
+  // 大文件需要更长的上传时间。只重试 CDN 上传，避免重复投递微信消息。
+  const timeout = Math.max(20000, Math.ceil(bytes.length / (1024 * 1024)) * 1500);
   for (let attempt = 1; attempt <= 3 && canSend(); attempt++) {
     let response;
     try {
       response = await fetch(url, {
         method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/octet-stream' },
-        body: bytes, signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+        body: bytes, signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
       });
     } catch (err) {
       if (attempt === 3 || signal.aborted) throw err;
       continue;
     }
     const downloadParam = response.headers.get('x-encrypted-param')?.trim();
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => {});
     if (response.status === 200 && downloadParam) return downloadParam;
     if (response.status >= 400 && response.status < 500) break;
   }
   if (canSend()) throw new Error('微信媒体上传失败');
   return null;
+}
+
+function mediaItem({ kind, name, bytes }, media, encryptedSize) {
+  switch (kind) {
+    case 'image': return { type: 2, image_item: { media, mid_size: encryptedSize } };
+    case 'video': return { type: 5, video_item: { media, video_size: encryptedSize } };
+    case 'file': return { type: 4, file_item: { media, file_name: name, len: String(bytes.length) } };
+  }
 }
 
 export function createILink() {
@@ -108,8 +118,10 @@ export function createILink() {
     send(account, contextToken, text, signal) {
       return sendItem(account, contextToken, { type: 1, text_item: { text } }, signal);
     },
-    async sendImage(account, contextToken, bytes, signal, canSend) {
+    async sendMedia(account, contextToken, source, signal, canSend) {
       if (!canSend()) return null;
+      const { kind, bytes } = source;
+      if (!Object.hasOwn(UPLOAD_TYPE, kind)) throw new Error('微信媒体类型无效');
       const key = randomBytes(16);
       const aeskey = key.toString('hex');
       const filekey = randomBytes(16).toString('hex');
@@ -118,22 +130,17 @@ export function createILink() {
       const result = await request(account.baseUrl, 'getuploadurl', {
         token: account.token, signal,
         body: {
-          base_info: baseInfo, filekey, media_type: 1, to_user_id: account.userId,
+          base_info: baseInfo, filekey, media_type: UPLOAD_TYPE[kind], to_user_id: account.userId,
           rawsize: bytes.length, rawfilemd5: createHash('md5').update(bytes).digest('hex'),
           filesize: encrypted.length, no_need_thumb: true, aeskey,
         },
       });
       if (result.ret || result.errcode) return result;
       if (!canSend()) return null;
-      const downloadParam = await uploadImage(uploadUrl(result, filekey), encrypted, signal, canSend);
+      const downloadParam = await uploadMedia(uploadUrl(result, filekey), encrypted, signal, canSend);
       if (!downloadParam || !canSend()) return null;
-      return sendItem(account, contextToken, {
-        type: 2,
-        image_item: {
-          media: { encrypt_query_param: downloadParam, aes_key: Buffer.from(aeskey).toString('base64'), encrypt_type: 1 },
-          mid_size: encrypted.length,
-        },
-      }, signal);
+      const media = { encrypt_query_param: downloadParam, aes_key: Buffer.from(aeskey).toString('base64'), encrypt_type: 1 };
+      return sendItem(account, contextToken, mediaItem(source, media, encrypted.length), signal);
     },
   };
 }

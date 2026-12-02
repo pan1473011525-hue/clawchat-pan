@@ -539,7 +539,7 @@ test('归档聊天保留授权可读的历史，并拒绝排队中的派单和�
 });
 
 test('绑定的微信私聊能收项目原图和群里最近公开的生成图，指定路径时无需模型参与', async (t) => {
-  const f = fixture(t, { plan: ({ first }) => [{ type: 'send_image', roomId: first.id }] });
+  const f = fixture(t, { plan: ({ first }) => [{ type: 'send_media', roomId: first.id }] });
   f.manager.configure(config([grant(f.first)]));
   const projects = path.join(data, 'projects');
   fs.mkdirSync(projects, { recursive: true });
@@ -565,7 +565,8 @@ test('绑定的微信私聊能收项目原图和群里最近公开的生成图�
     api: {
       updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
       send: async (_account, context, text) => { sent.push({ context, text }); return {}; },
-      sendImage: async (account, context, bytes, _signal, canSend) => {
+      sendMedia: async (account, context, { kind, bytes }, _signal, canSend) => {
+        assert.equal(kind, 'image');
         assert.equal(account.userId, 'owner');
         assert.ok(canSend());
         sent.push({ context, bytes });
@@ -605,7 +606,7 @@ test('绑定的微信私聊能收项目原图和群里最近公开的生成图�
 
 test('微信总管对未授权群、越界图片和模型臆造的路径不发图，上传失败可见', async (t) => {
   const f = fixture(t, { plan: ({ first, blocked }, input) => [{
-    type: 'send_image',
+    type: 'send_media',
     roomId: input.本轮请求.includes('保密素材群') ? blocked.id : first.id,
     ...(!/(?:最新|最近)/.test(input.本轮请求) && { path: '开场.png' }),
   }] });
@@ -629,8 +630,8 @@ test('微信总管对未授权群、越界图片和模型臆造的路径不发�
   const tried = [];
   const submitted = (text) => f.manager.submit(text, {
     binding: 'owner',
-    reply: async (_text, _canSend, bytes) => {
-      if (!bytes) return;
+    reply: async (_text, _canSend, media) => {
+      if (!media) return;
       tried.push(text);
       return false;
     },
@@ -659,7 +660,7 @@ test('微信总管对未授权群、越界图片和模型臆造的路径不发�
 test('总管按请求点名的群取图，慢速上传期间仍返回文字回执和结果', async (t) => {
   const f = fixture(t, {
     plan: (_, { 本轮请求: text }) => text === '另一个文字请求' ? [{ type: 'reply', text: '文字请求处理完毕' }]
-      : [{ type: 'send_image', path: '剪辑独有.png' }],
+      : [{ type: 'send_media', path: '剪辑独有.png' }],
   });
   const projects = path.join(data, 'projects');
   fs.mkdirSync(projects, { recursive: true });
@@ -673,12 +674,14 @@ test('总管按请求点名的群取图，慢速上传期间仍返回文字回�
   const delivery = Promise.withResolvers();
   const textSends = [];
   const uploads = [];
+  let uploadSignal;
   const bridge = new WeChatBridge({
     manager: f.manager, hub: f.hub, store: f.store, saveAccount() {},
     api: {
       updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
       send: async (_account, context, text) => { textSends.push({ context, text }); return {}; },
-      sendImage: async (_account, context, bytes, _signal, canSend) => {
+      sendMedia: async (_account, context, { bytes }, signal, canSend) => {
+        uploadSignal = signal;
         uploads.push({ context, bytes });
         await delivery.promise;
         return canSend() ? {} : null;
@@ -707,7 +710,104 @@ test('总管按请求点名的群取图，慢速上传期间仍返回文字回�
   assert.equal(f.manager.busy(), true);
 
   f.manager.configure(config([grant(f.first)]));
+  assert.ok(uploadSignal.aborted);
   delivery.resolve();
   await until(() => textSends.some(({ context, text }) => context === 'matching-room' && text.includes('授权已变化')));
   assert.equal(f.manager.view().requests.find(({ text }) => text.includes('把字幕交付群')).state, 'failed');
+});
+
+test('微信总管按请求回传办公文档、压缩包、视频和音频文件', async (t) => {
+  const chatName = '媒体交付验收';
+  const f = fixture(t, { plan: ({ first }, { 本轮请求: text }) => [{
+    type: 'send_media', roomId: first.id, ...(text.includes('群附件.wav') && { path: '群附件.wav' }),
+    ...((text.includes('内容') || text.includes('合同 已公开.pdf')) && { path: '已公开.pdf' }),
+  }] });
+  const projects = path.join(data, 'projects');
+  fs.mkdirSync(projects, { recursive: true });
+  const project = fs.mkdtempSync(path.join(projects, 'deliverables-'));
+  f.store.updateRoom(f.first.id, { cwd: project, name: chatName });
+  f.manager.configure(config([grant(f.first)]));
+  const samples = [
+    ['报告 PDF.pdf', '发文件', 'file'], ['供应合同.doc', '发文件', 'file'], ['供应合同.docx', '发文件', 'file'],
+    ['预算.xls', '发文件', 'file'], ['预算.xlsx', '发文件', 'file'],
+    ['提案.ppt', '发文件', 'file'], ['提案.pptx', '发文件', 'file'], ['资料包.zip', '发文件', 'file'],
+    ['样片 正式.mp4', '发视频', 'video'], ['未压制.mov', '发视频', 'video'],
+    ['音乐.mp3', '发音频', 'file'], ['配音.wav', '发音频', 'file'],
+    ['已公开.pdf', '发文件', 'file'], ['较新私聊.pdf', '发文件', 'file'],
+  ].map(([name, command, kind]) => {
+    const bytes = {
+      '提案.pptx': Buffer.from('PK\x03\x04ppt/presentation.xml'),
+      '样片 正式.mp4': Buffer.from('000000186674797069736f6d0000020069736f6d6d703431', 'hex'),
+      '已公开.pdf': Buffer.from('%PDF-1.7\n%%EOF\n'),
+    }[name] || Buffer.from('文件原始内容 ' + name);
+    return { name, command, kind, bytes };
+  });
+  for (const { name, bytes } of samples) fs.writeFileSync(path.join(project, name), bytes);
+  const oversized = path.join(project, '超限.zip');
+  fs.writeFileSync(oversized, '');
+  fs.truncateSync(oversized, 100 * 1024 * 1024 + 1);
+
+  const sent = [];
+  const bridge = new WeChatBridge({
+    manager: f.manager, hub: f.hub, store: f.store, saveAccount() {},
+    api: {
+      updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
+      send: async (_account, context, text) => { sent.push({ context, text }); return {}; },
+      sendMedia: async (account, context, { kind, name, bytes }, _signal, canSend) => {
+        assert.equal(account.userId, 'owner');
+        assert.ok(canSend());
+        sent.push({ context, kind, name, bytes });
+        return {};
+      },
+    },
+  });
+  t.after(() => bridge.close());
+  bridge.start({ botId: 'bot', userId: 'owner', token: 'fixture', roomId: MANAGER_TARGET });
+  const receive = (context, text) => bridge.receive(bridge.account, {
+    message_type: 1, message_id: context, from_user_id: 'owner', context_token: context,
+    item_list: [{ type: 1, text_item: { text } }],
+  });
+  const expectMedia = async (context, text, { name, kind, bytes }) => {
+    receive(context, text);
+    await until(() => sent.some((item) => item.context === context && item.kind));
+    assert.deepEqual(sent.filter((item) => item.context === context), [
+      { context, text: '已收到，正在处理。' }, { context, kind, name, bytes },
+    ]);
+  };
+
+  for (const [index, sample] of samples.slice(0, 12).entries()) {
+    await expectMedia('path-' + index, sample.command + ' "' + path.join(project, sample.name) + '"', sample);
+  }
+  assert.equal(f.plannerCalls.length, 0);
+
+  f.hub.post(f.first.id, { from: 'gpt', text: '已交付 [定稿](提案.pptx) 与 [报价](已公开.pdf)' });
+  f.hub.post(f.first.id, { from: 'gpt', text: '内部 [更新](较新私聊.pdf)', dm: 'gpt' });
+  f.hub.post(f.first.id, { from: 'gpt', text: '<私聊老板>内部 [更新](较新私聊.pdf)</私聊老板>' });
+  f.hub.post(f.first.id, { from: 'gpt', text: '成片 [样片](<样片 正式.mp4>)' });
+  const audio = Buffer.from('群内分享的音频');
+  const uploaded = await saveAttachment(f.store.uploadsDir(f.first.id), '群附件.wav', 'audio/wav', audio);
+  f.hub.post(f.first.id, { from: 'user', text: '', files: [uploaded] });
+  await expectMedia('recent-pdf', '把' + chatName + '最新公开发过的 PDF 发给我', samples[12]);
+  await expectMedia('recent-ppt', '把' + chatName + '最新的 PPT 发给我', samples[6]);
+  await expectMedia('recent-video', '把' + chatName + '最近的成片发给我', samples[8]);
+  await expectMedia('named-audio', '把' + chatName + '的群附件.wav发给我', { kind: 'file', name: '群附件.wav', bytes: audio });
+
+  for (const [context, request, reason] of [
+    ['summary-only', '把' + chatName + '的「已公开.pdf」的内容发给我', /请发/],
+    ['missing-name', '把' + chatName + '最新的「指定的报价表.pdf」发给我', /指定要回传的文件/],
+    ['different-quoted-name', '把' + chatName + '的「合同 已公开.pdf」发给我', /请发/],
+    ['voice', '把' + chatName + '最新公开发过的语音条发给我', /请发/],
+    ['bad-kind', '发视频 ' + path.join(project, '正式.xlsx'), /扩展名/],
+    ['oversized', '发文件 ' + oversized, /超过 100 MB/],
+  ]) {
+    receive(context, request);
+    await until(() => sent.some(({ context: sentContext, text }) => sentContext === context && reason.test(text || '')));
+    assert.equal(sent.some(({ context: sentContext, kind }) => sentContext === context && kind), false);
+  }
+
+  fs.writeFileSync(path.join(project, '假冒.pdf'), '这只是被改了扩展名的普通文本');
+  f.hub.post(f.first.id, { from: 'gpt', text: '公开 [报价](假冒.pdf)' });
+  receive('invalid-pdf', '把' + chatName + '最新的 PDF 发给我');
+  await until(() => sent.some(({ context, text }) => context === 'invalid-pdf' && /无法读取/.test(text || '')));
+  assert.equal(sent.some(({ context, kind }) => context === 'invalid-pdf' && kind), false);
 });
