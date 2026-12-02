@@ -670,6 +670,7 @@ function effortSelectHtml(agent, modelId, current, attrs = '') {
   const fallback = defaultEffortForModel(agent, modelId);
   const def = fallback ? tr('默认 · {label}', { label: EFFORT_LABEL[fallback] || fallback }) : tr('默认');
   const opts = [{ id: '', name: def, hint: tr('跟随自己的设置') }, ...list.map((id) => ({ id, name: EFFORT_LABEL[id] || id, hint: EFFORT_HINT[id] || '' }))];
+  if (current && !list.includes(current)) opts.push({ id: current, name: tr('{name}（当前不可用）', { name: EFFORT_LABEL[current] || current }), hint: '' });
   return `<select ${attrs} aria-label="${esc(tr('思考'))}">${opts
     .map((o) => `<option value="${esc(o.id)}"${o.id === (current || '') ? ' selected' : ''} title="${esc(o.hint)}">${esc(o.name)}</option>`)
     .join('')}</select>`;
@@ -677,275 +678,6 @@ function effortSelectHtml(agent, modelId, current, attrs = '') {
 
 const CUSTOM_MODEL = '__custom__';
 const allowsCustomModel = (agent) => !['dsh', 'workbuddy'].includes(baseOf(agent));
-
-// ---------------- AI 自己换档 ----------------
-// 群设置里每位能换的模型、思考强度上限。服务端用的是 lib/hub.js 的 EFFORT_ORDER；这里按同样的顺序排
-const TIER_EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-
-// 这位能选的思考强度（模型列表里各模型支持的合在一起）；Claude 的强度在程序级别，不在每个模型里
-function tierEfforts(agent) {
-  const e = S.engines[AGENT_ENGINE[agent]] || {};
-  const set = new Set(e.efforts || []);
-  for (const m of e.models || []) for (const x of m.efforts || []) set.add(x);
-  return TIER_EFFORT_ORDER.filter((x) => set.has(x));
-}
-
-// 这位能换的模型：程序模型列表 + 已经保存过、但这次没读到的（自定义模型）；不含「默认」的 auto
-function tierModels(agent, limit) {
-  const e = S.engines[AGENT_ENGINE[agent]] || {};
-  const known = (e.models || [])
-    .filter((m) => m.id && m.id !== 'auto')
-    .map((m) => ({ id: m.id, name: m.name || m.id, group: m.group || '', description: m.description || '' }));
-  if (!allowsCustomModel(agent)) return known;
-  const have = new Set(known.map((m) => m.id));
-  const extra = (Array.isArray(limit?.models) ? limit.models : [])
-    .filter((id) => !have.has(id))
-    .map((id) => ({ id, name: tr('{name}（自定义）', { name: id }), group: '', description: '' }));
-  return [...known, ...extra];
-}
-
-const tierUnsupported = (agent) => baseOf(agent) === 'grok';
-
-// 「能换的模型」按钮上的字：全部 / 已选几个
-function tierPickLabel(row) {
-  const btn = row.querySelector('[data-tier-pick]');
-  if (!btn) return;
-  const n = row.dataset.models ? row.dataset.models.split('\n').length : 0;
-  btn.textContent = row.dataset.all === '1' ? tr('全部模型') : n ? tr('{n} 个模型', { n }) : tr('只用现在的模型');
-}
-
-// 一行：头像和名字在左边，右边两个下拉框（能换的模型、思考强度最高到），和群设置里别的下拉框一个样子
-function autoTierRowHtml(agent, room) {
-  const name = agentName(agent);
-  const limit = room?.autoSwitch?.limits?.[agent] || null;
-  const head = `<span class="with-icon">${avatarHtml(agent)}<span>${esc(name)}</span></span>`;
-  if (tierUnsupported(agent)) {
-    return `<div class="form-row tier-row unsupported" data-agent="${esc(agent)}" title="${esc(tr('Grok 现在还不能自己换档：免费档多出来的那一轮很费额度。'))}">${head}<span class="tier-none">${tr('暂不支持')}</span></div>`;
-  }
-  const models = tierModels(agent, limit);
-  if (!models.length) {
-    return `<div class="form-row tier-row" data-agent="${esc(agent)}" title="${esc(tr('模型列表还没读到，先保留原来的设置。'))}">${head}<span class="tier-none">${tr('模型列表还没读到')}</span></div>`;
-  }
-  const all = !limit || limit.models == null;
-  const effort = limit?.effort || '';
-  const efforts = tierEfforts(agent);
-  // 已经存下的强度这次模型列表里没有（比如换了模型、程序暂时读不到）：也列出来，别把设置悄悄丢掉
-  if (effort && !efforts.includes(effort)) efforts.push(effort);
-  efforts.sort((x, y) => TIER_EFFORT_ORDER.indexOf(x) - TIER_EFFORT_ORDER.indexOf(y));
-  const effortSel = efforts.length
-    ? `<select data-tier-effort aria-label="${esc(tr('思考强度最高到'))}"><option value="">${tr('思考强度不限')}</option>${efforts
-        .map((id) => `<option value="${esc(id)}"${id === effort ? ' selected' : ''}>${esc(tr('最高到{label}', { label: EFFORT_LABEL[id] || id }))}</option>`)
-        .join('')}</select>`
-    : '';
-  return `<div class="form-row tier-row" data-agent="${esc(agent)}" data-all="${all ? 1 : 0}" data-models="${esc(all ? '' : (limit.models || []).join('\n'))}">${head}
-    <span class="tier-controls"><button type="button" class="tier-pick" data-tier-pick aria-haspopup="menu" aria-label="${esc(tr('能换的模型'))}"></button>${effortSel}</span></div>`;
-}
-
-// 「能换的模型」弹出菜单：和模型菜单一样的样式，打勾多选，点了不收起
-function closeTierMenu() {
-  const menu = $('#tier-menu');
-  if (!menu) return;
-  menu.remove();
-  document.querySelector('[data-tier-pick].open')?.classList.remove('open');
-}
-
-function renderTierMenu(menu, row) {
-  const agent = row.dataset.agent;
-  const room = S.editing ? roomById(S.editing) : null;
-  const models = tierModels(agent, room?.autoSwitch?.limits?.[agent]);
-  const all = row.dataset.all === '1';
-  const chosen = new Set(row.dataset.models ? row.dataset.models.split('\n') : []);
-  const item = (id, label, sub, on) => menuItemHtml(`type="button" data-tier-id="${esc(id)}"`, esc(label), sub, on, 'menuitemcheckbox');
-  const groups = [...new Set(models.map((m) => m.group || ''))];
-  let html = item('*', tr('全部模型'), tr('以后新出的也能换'), all) + '<div class="menu-sep"></div>';
-  for (const g of groups) {
-    if (g && groups.length > 1) html += `<div class="menu-section">${esc(g)}</div>`;
-    for (const m of models.filter((x) => (x.group || '') === g)) html += item(m.id, m.name, descForUi(m.description), all || chosen.has(m.id));
-  }
-  menu.innerHTML = html;
-}
-
-document.addEventListener('pointerdown', (e) => {
-  if ($('#tier-menu') && !e.target.closest?.('#tier-menu, [data-tier-pick]')) closeTierMenu();
-}, true);
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !$('#tier-menu')) return;
-  e.preventDefault(); // 只收起菜单，别把群设置也关了
-  e.stopPropagation();
-  const btn = document.querySelector('[data-tier-pick].open');
-  closeTierMenu();
-  btn?.focus();
-}, true);
-document.addEventListener('scroll', (e) => {
-  if ($('#tier-menu') && !(e.target instanceof Element && e.target.closest('#tier-menu'))) closeTierMenu();
-}, true);
-window.addEventListener('resize', () => closeTierMenu());
-
-function openTierMenu(btn) {
-  const open = btn.classList.contains('open');
-  closeTierMenu();
-  if (open) return;
-  const row = btn.closest('.tier-row');
-  const dlg = $('#dlg-room');
-  const menu = document.createElement('div');
-  menu.id = 'tier-menu';
-  menu.className = 'menu tier-menu';
-  menu.setAttribute('role', 'menu');
-  renderTierMenu(menu, row);
-  dlg.append(menu); // 放在弹窗里面：弹窗在最上层，放到外面会被盖住
-  btn.classList.add('open');
-  // 位置按弹窗的边来限（弹窗会裁掉伸出去的部分），上下左右各留 8px；量的时候先停掉入场动画（缩放会让量出来的位置偏几像素）
-  const box = dlg.getBoundingClientRect();
-  menu.style.animation = 'none';
-  menu.style.maxWidth = `${Math.max(180, box.width - 16)}px`;
-  menu.style.maxHeight = `${Math.max(160, box.height - 16)}px`;
-  const r = btn.getBoundingClientRect();
-  const w = menu.offsetWidth;
-  const h = menu.offsetHeight;
-  const x = Math.max(box.left + 8, Math.min(r.right - w, box.right - w - 8));
-  const below = r.bottom + 4 + h <= box.bottom - 8;
-  const y = below ? r.bottom + 4 : Math.max(box.top + 8, r.top - 4 - h);
-  menu.style.left = `${x}px`;
-  menu.style.top = `${y}px`;
-  // 弹窗带毛玻璃时 fixed 是相对弹窗算的：量一下实际位置，差多少补多少
-  const got = menu.getBoundingClientRect();
-  menu.style.left = `${x - (got.left - x)}px`;
-  menu.style.top = `${y - (got.top - y)}px`;
-  menu.style.animation = '';
-  menu.addEventListener('click', (e) => {
-    const it = e.target.closest('[data-tier-id]');
-    if (!it) return;
-    e.preventDefault();
-    const id = it.dataset.tierId;
-    const ids = [...menu.querySelectorAll('[data-tier-id]')].map((el) => el.dataset.tierId).filter((x) => x !== '*');
-    let chosen = new Set(row.dataset.models ? row.dataset.models.split('\n') : []);
-    if (id === '*') {
-      row.dataset.all = row.dataset.all === '1' ? '0' : '1';
-      chosen = new Set(ids); // 取消「全部」时先保留全部勾着，再一个个去掉
-    } else {
-      if (row.dataset.all === '1') chosen = new Set(ids);
-      row.dataset.all = '0';
-      if (chosen.has(id)) chosen.delete(id);
-      else chosen.add(id);
-      if (ids.every((x) => chosen.has(x))) row.dataset.all = '1'; // 全勾上了就等于「全部模型」
-    }
-    row.dataset.models = row.dataset.all === '1' ? '' : [...chosen].join('\n');
-    renderTierMenu(menu, row);
-    tierPickLabel(row);
-    menu.querySelector(`[data-tier-id="${CSS.escape(id)}"]`)?.focus();
-  });
-}
-
-// 按最新的成员表补行（多开一位时）；已经有的行保留老板刚改的值
-function ensureAutoSwitchRows(room) {
-  const list = $('#auto-tier-list');
-  if (!list || !room) return;
-  const have = new Set();
-  for (const a of AGENT_IDS) {
-    have.add(a);
-    if (![...list.children].some((el) => el.dataset.agent === a)) list.insertAdjacentHTML('beforeend', autoTierRowHtml(a, room));
-  }
-  for (const el of [...list.children]) if (!have.has(el.dataset.agent)) el.remove();
-}
-
-// 只显示这个群里勾上的成员；勾选框还没保存的新成员也先显示
-function syncAutoSwitchRows() {
-  const list = $('#auto-tier-list');
-  if (!list) return;
-  const section = $('#auto-switch-fields');
-  if (!section || section.hidden) return;
-  const members = AGENT_IDS.filter((a) => formField(fieldName('member', a))?.checked);
-  for (const el of list.children) el.hidden = !members.includes(el.dataset.agent);
-}
-
-// 打开群设置时重画整块（只在打开 / 换群时调用，成员勾选变化只切显隐，不重置老板输入）
-function renderAutoSwitch(room) {
-  closeTierMenu();
-  const section = $('#auto-switch-fields');
-  if (!section) return;
-  section.hidden = !room || !!room.joint;
-  if (section.hidden) {
-    section.innerHTML = '';
-    return;
-  }
-  const cfg = room.autoSwitch || {};
-  section.innerHTML = `<h3>${tr('AI 自己换档')} <small>${tr('按活的难易自己选模型和思考强度')}</small></h3>
-    <div class="group-box">
-      <label class="form-row"><span>${tr('AI 自己选模型和思考强度')}<small>${tr('关掉就一直用你在「模型」里设的')}</small></span>
-        <input type="checkbox" id="auto-on" name="autoOn" class="switch"></label>
-      <label class="form-row" id="auto-ask-row"><span>${tr('换之前先问我')}<small>${tr('群里出现「同意 / 不用换」按钮，你点了才换')}</small></span>
-        <input type="checkbox" id="auto-ask" name="autoAsk" class="switch"></label>
-      <label class="form-row"><span>${tr('交代情况时用')}<small>${tr('同事换了新会话，请它重新交代时；模型不变')}</small></span>
-        <select id="auto-brief-effort" name="autoBriefEffort">
-          <option value="">${tr('跟平时一样')}</option>
-          <option value="low">${esc(EFFORT_LABEL.low)}</option>
-          <option value="medium">${esc(EFFORT_LABEL.medium)}</option>
-          <option value="high">${esc(EFFORT_LABEL.high)}</option>
-        </select></label>
-    </div>
-    <p class="hint" id="auto-hint">${tr('每位 AI 按活的难易自己选档：简单的用便宜快的，难的用强的。选好后一直用，直到它再换；你在「模型」里手动改了，就从你选的开始。换档时群里会写明，每位能换到哪一档在下面限制。')}</p>
-    <div class="group-box auto-tier-list" id="auto-tier-list"></div>`;
-  // 开关：开 = AI 自己选（再看要不要先问我），关 = 一直用「模型」里设的；关着时下面的说明和每位的上限收起来
-  $('#auto-on').checked = (cfg.mode || 'auto') !== 'off';
-  $('#auto-ask').checked = cfg.mode === 'ask';
-  const syncAutoOn = () => {
-    const on = $('#auto-on').checked;
-    $('#auto-ask-row').hidden = !on;
-    $('#auto-hint').hidden = !on;
-    $('#auto-tier-list').hidden = !on;
-  };
-  $('#auto-on').onchange = syncAutoOn;
-  $('#auto-brief-effort').value = cfg.briefEffort ?? 'medium';
-  ensureAutoSwitchRows(room);
-  for (const row of $('#auto-tier-list').children) tierPickLabel(row);
-  syncAutoSwitchRows();
-  $('#auto-tier-list').onclick = (e) => {
-    const btn = e.target.closest('[data-tier-pick]');
-    if (btn) openTierMenu(btn);
-  };
-  syncAutoOn();
-}
-
-// 读取一行当前的值：undefined 表示这一行没有模型列表，保存时保持原样；null 表示这位不用记（Grok）
-function tierRowValue(row) {
-  if (row.classList.contains('unsupported')) return null;
-  if (!row.querySelector('[data-tier-pick]')) return undefined;
-  return {
-    models: row.dataset.all === '1' ? null : row.dataset.models ? row.dataset.models.split('\n') : [],
-    effort: row.querySelector('[data-tier-effort]')?.value || '',
-  };
-}
-
-function collectAutoSwitch(members) {
-  const room = S.editing ? roomById(S.editing) : null;
-  const limits = {};
-  for (const a of members) {
-    const row = [...document.querySelectorAll('#auto-tier-list .tier-row')].find((el) => el.dataset.agent === a);
-    if (!row) continue;
-    const value = tierRowValue(row);
-    if (value === null) continue; // Grok：服务端本来就不让它换，别写无用的限制
-    if (value === undefined) {
-      const old = room?.autoSwitch?.limits?.[a];
-      if (old) limits[a] = old;
-      continue;
-    }
-    limits[a] = value.models === null && !value.effort ? null : value; // 全都不限 = 不用记
-  }
-  const mode = !$('#auto-on') ? 'auto' : !$('#auto-on').checked ? 'off' : $('#auto-ask').checked ? 'ask' : 'auto';
-  return { mode, briefEffort: $('#auto-brief-effort')?.value ?? 'medium', limits };
-}
-
-function autoSwitchFormState() {
-  return [...document.querySelectorAll('#auto-tier-list .tier-row')].map((row) => {
-    const value = tierRowValue(row);
-    return {
-      agent: row.dataset.agent,
-      models: value && value !== null ? value.models : null,
-      effort: value && value !== null ? value.effort : '',
-      hidden: row.hidden,
-    };
-  });
-}
 
 // ---------------- GPT 快速模式 ----------------
 // Codex 的 Fast：官方文档（developers.openai.com/codex/speed）写的是按标准速度的 2.5 倍消耗订阅额度，另买的点数按 2 倍。
@@ -1060,7 +792,7 @@ function modelSelectHtml(agent, current, attrs = '', allowCustom = false) {
   const opts = modelOptions(agent);
   // 列表外的（手动填过的新模型）也显示出来
   const canCustomize = allowsCustomModel(agent);
-  const extra = canCustomize && current && !opts.some((o) => o.id === current) ? [{ id: current, name: tr('{name}（自定义）', { name: current }) }] : [];
+  const extra = current && !opts.some((o) => o.id === current) ? [{ id: current, name: canCustomize ? tr('{name}（自定义）', { name: current }) : tr('{name}（当前不可用）', { name: current }) }] : [];
   const custom = canCustomize && allowCustom ? `<option value="${CUSTOM_MODEL}">${tr('自定义模型…')}</option>` : '';
   const optHtml = (o) => `<option value="${esc(o.id)}"${o.id === (current || '') ? ' selected' : ''} title="${esc(o.description || '')}">${esc(o.name)}</option>`;
   const all = [...opts, ...extra];
@@ -2677,6 +2409,47 @@ async function setRoomSidebarMark(id, action, enabled) {
   }
 }
 
+async function openTaskBrief(roomId, source = null) {
+  const room = roomById(roomId);
+  if (!room || room.archivedAt || room.joint) return;
+  const url = '/api/rooms/' + encodeURIComponent(roomId) + '/task-brief';
+  const dlg = $('#dlg-task-brief');
+  try {
+    const { brief } = await api('GET', url);
+    if (dlg.open) return;
+    if (!source && !brief) return toast(tr('在自己发的群消息旁点「设为任务说明」即可创建'));
+    const replacing = source && brief && source.seq !== brief.sourceSeq && source.seq !== brief.latestSeq;
+    if (replacing && !await askConfirm({ title: tr('替换当前任务说明？'), text: tr('这条消息将作为新任务的原话，原任务说明会移除。'), ok: tr('替换') })) return;
+    const current = replacing ? null : brief;
+    const sourceSeq = current?.sourceSeq ?? source.seq;
+    const form = dlg.querySelector('form');
+    const field = (name) => form.elements.namedItem(name);
+    field('source').value = current?.sourceText ?? source.text;
+    const fields = ['correction', 'constraints', 'acceptance', 'progress', 'artifacts'];
+    for (const key of fields) field(key).value = current?.[key] || '';
+    const next = field('nextAgent');
+    next.replaceChildren(new Option(tr('未指定'), ''), ...room.members.map((a) => new Option(agentName(a), a)));
+    next.value = room.members.includes(current?.nextAgent) ? current.nextAgent : '';
+    const clear = dlg.querySelector('[data-brief-clear]');
+    clear.hidden = !brief;
+    const save = async (remove) => {
+      if (form.dataset.saving) return;
+      form.dataset.saving = '1';
+      try {
+        const values = Object.fromEntries(fields.map((key) => [key, field(key).value]));
+        await api('PUT', url, { revision: brief?.revision ?? null, sourceSeq, ...values, nextAgent: next.value, clear: remove });
+        dlg.close();
+        toast(remove ? tr('已移除任务说明') : tr('已保存任务说明'));
+      } catch (err) { toast(err.message); }
+      finally { delete form.dataset.saving; }
+    };
+    form.onsubmit = (e) => { e.preventDefault(); save(false); };
+    clear.onclick = () => save(true);
+    dlg.querySelector('[data-brief-cancel]').onclick = () => dlg.close();
+    dlg.showModal();
+  } catch (err) { toast(err.message); }
+}
+
 function openRoomMenu(roomId, x, y) {
   const room = roomById(roomId);
   if (!room) return;
@@ -2703,6 +2476,7 @@ function openRoomMenu(roomId, x, y) {
       ],
     },
   ];
+  if (!room.joint) items.splice(1, 0, { label: tr('当前任务说明'), act: () => openTaskBrief(roomId) });
   if (room.folder) items.push({ label: tr('移出收纳组'), act: () => setRoomFolder(roomId, null) });
   items.push(
     { label: room.pinnedAt ? tr('取消置顶') : tr('置顶'), icon: uiIcon('pin', 15), act: () => setRoomSidebarMark(roomId, 'pin', !room.pinnedAt) },
@@ -3376,14 +3150,11 @@ function messageHtml(roomId, m, prev, conv) {
       ? `<button class="notice-action" data-fresh="${esc(m.action.agent)}">${esc(tr('给 {name} 换新会话', { name: agentName(m.action.agent) }))}</button>`
       : m.action?.type === 'forward'
         ? `<button class="notice-action" data-forward="${m.action.seq}"${forwarded ? ' disabled' : ''}>${forwarded ? tr('已发到群里') : tr('发到群里')}</button>`
-        : m.action?.type === 'switch'
-          ? switchActionHtml(m, conv)
-          : m.action?.type === 'resume'
-            ? resumeButton(roomId, m)
-            : m.action?.type === 'install'
-              ? installButtonHtml('notice-action')
-              : '';
-    return `${sep}<div class="notice"${m.action?.type === 'switch' ? ` data-switch-ask="${m.seq}"` : ''}><span>${esc(m.text)}</span>${act}</div>`;
+        : m.action?.type === 'resume'
+          ? resumeButton(roomId, m)
+          : m.action?.type === 'retry-handoff' ? `<button class="notice-action" data-retry-handoff="${esc(m.action.id)}">${tr('重试这项交接')}</button>`
+          : m.action?.type === 'install' ? installButtonHtml('notice-action') : '';
+    return `${sep}<div class="notice"><span>${esc(m.text)}</span>${act}</div>`;
   }
   const d = new Date(m.ts);
   const full = `${fmtDate(d, true)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -3414,7 +3185,9 @@ function messageHtml(roomId, m, prev, conv) {
       ? `<button class="quote edit-quote" data-jump="${m.editOf.seq}" title="${tr('跳到原消息')}"><b>${tr('修改了')}</b><span>${esc(String(m.editOf.text || '').replace(/\s+/g, ' '))}</span></button>`
       : '';
     const editBtn = archived || m.managerTaskId ? '' : act(`data-edit="${m.seq}"`, tr('编辑'), EDIT_ICON);
-    const actions = `<div class="msg-actions">${time}${copyBtn}${editBtn}${replyBtn}</div>`;
+    const briefBtn = !archived && !jroom?.joint && !m.dm && !m.pm && !m.managerTaskId && m.text?.trim()
+      ? act(`data-task-brief="${m.seq}"`, tr('设为任务说明'), uiIcon('pin', 14)) : '';
+    const actions = `<div class="msg-actions">${time}${copyBtn}${briefBtn}${editBtn}${replyBtn}</div>`;
     // 联合群里把自己发的标成「你」，和对方老板的消息区分开
     const mineName = m.managerTaskId ? `<div class="msg-name">${esc(tr('{name} · 代你派单', { name: managerName() }))}</div>`
       : jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
@@ -3616,17 +3389,6 @@ function resumeButton(roomId, m) {
   return `<button class="notice-action" data-resume="${esc(m.action.agents.join(','))}"${done ? ' disabled' : ''}>${done ? tr('已经接着做了') : esc(tr('让 {names} 接着做', { names }))}</button>`;
 }
 
-// 「先问我」模式：AI 想换档，群里发一条带「同意 / 不用换」的提示。
-// 后面有一条消息的 switchOf 等于这条的 seq，说明已经处理过（同意、不换、申请作废），按钮灰掉
-function switchActionHtml(m, conv) {
-  const answered = (S.messages.get(conv.key) || []).some((x) => x.switchOf === m.seq);
-  const agent = m.action.agent;
-  return `<div class="notice-actions">
-    <button class="notice-action" data-switch-agent="${esc(agent)}" data-switch-ok="1"${answered ? ' disabled' : ''}>${tr('同意')}</button>
-    <button class="notice-action" data-switch-agent="${esc(agent)}" data-switch-ok="0"${answered ? ' disabled' : ''}>${tr('不用换')}</button>
-  </div>`;
-}
-
 // 上次退出时被打断的活：点一下让它们接着做
 async function resumeAgents(btn) {
   const conv = currentConv();
@@ -3639,22 +3401,6 @@ async function resumeAgents(btn) {
   } catch (err) {
     btn.disabled = false;
     toast(err.message);
-  }
-}
-
-// 「先问我」的换档申请：同意就按新档重开这一轮，不同意就按原来的档。申请过期（409）时按钮也灰掉
-async function answerSwitch(agent, ok, btn) {
-  const conv = currentConv();
-  if (!conv) return;
-  const box = btn.closest('.notice') || btn.parentElement;
-  const buttons = [...(box?.querySelectorAll('[data-switch-agent]') || [])];
-  for (const b of buttons) b.disabled = true;
-  try {
-    const seq = Number(btn.closest('[data-switch-ask]')?.dataset.switchAsk);
-    await api('POST', `/api/rooms/${conv.roomId}/switch`, { agent, ok, ...(Number.isInteger(seq) ? { seq } : {}) });
-  } catch (err) {
-    toast(err.message);
-    if (err.status !== 409) for (const b of buttons) b.disabled = false;
   }
 }
 
@@ -4825,10 +4571,16 @@ function onMessage(roomId, m) {
   const list = S.messages.get(key);
   if (list) {
     if (list.some((x) => x.seq === m.seq)) return;
+    if (list.length && m.seq < list.at(-1).seq) {
+      S.messages.set(key, mergeMessages(key, [m]));
+      if (S.current === key) renderMessages();
+      return;
+    }
     list.push(m);
     touchBounds(key, m);
   } else {
     if (!S.early.has(key)) S.early.set(key, []);
+    if (S.early.get(key).some((x) => x.seq === m.seq)) return;
     S.early.get(key).push(m);
   }
   if (conv && conv.roomId === roomId && !m.dm && !m.pm && conv.room.members.includes(m.from)) renderTargets(conv.room, conv.dm);
@@ -4842,12 +4594,6 @@ function onMessage(roomId, m) {
     $('#messages').appendChild(tpl.content);
     if (near) scrollToBottom();
     updateToBottom();
-  }
-  // 换档申请已经有答复了（同意 / 不用换 / 作废）：把那条提示里的按钮灰掉
-  if (m.switchOf) {
-    document.querySelectorAll(`#messages [data-switch-ask="${m.switchOf}"] [data-switch-agent]`).forEach((b) => {
-      b.disabled = true;
-    });
   }
   if (m.from !== 'user' && m.from !== 'system') {
     const focused = document.hasFocus();
@@ -4867,6 +4613,9 @@ function handleEvent(ev) {
   switch (ev.type) {
     case 'message':
       onMessage(ev.roomId, ev.message);
+      break;
+    case 'handoffs':
+      if ($('#dlg-room').open && ev.roomId === S.editing) renderHandoffs(ev.handoffs);
       break;
     case 'joint-pair':
       // 有人拿邀请码来加入：弹给老板确认（对方在场，不能自动同意）
@@ -6082,38 +5831,7 @@ function dmView(room, agent) {
   return { ...room, models: pick(room.models, o.model), efforts: pick(room.efforts, o.effort), fast: pick(room.fast, o.fast) };
 }
 
-// AI 自己选的档（room.aiTiers）：老板手动改过、模式关掉、或者超出老板设的范围，就不算数
-// ownerRoom 是老板设的档（私聊里是 dmSettings 那份），用来判断 AI 选的型号是不是当前模型
-function aiTierFor(room, agent, ownerRoom = room) {
-  const t = room?.aiTiers?.[agent];
-  if (!t?.model || (room.autoSwitch?.mode || 'auto') === 'off') return null;
-  const lim = room.autoSwitch?.limits?.[agent] || {};
-  const owner = ownerRoom.models?.[agent] || '';
-  const models = (S.engines[AGENT_ENGINE[agent]]?.models || []).filter((m) => m.id && m.id !== 'auto');
-  const m = models.find((x) => x.id === t.model);
-  if (!m) return null;
-  if (Array.isArray(lim.models) && !lim.models.includes(m.id) && m.id !== owner) return null;
-  const cap = TIER_EFFORT_ORDER.indexOf(lim.effort || '');
-  let effort = t.effort || '';
-  if (effort) {
-    const allowed = effortsFor(agent, m.id);
-    if (!allowed.length) effort = ''; // 这个模型没有思考强度，服务端也会按空处理
-    else if (!allowed.includes(effort) || (cap >= 0 && TIER_EFFORT_ORDER.indexOf(effort) > cap)) return null;
-  }
-  return { model: m.id, effort, name: t.name || m.name || m.id };
-}
-
-function withAiTier(room, agent, ownerRoom = room) {
-  const t = aiTierFor(room, agent, ownerRoom);
-  if (!t) return room;
-  return { ...room, models: { ...room.models, [agent]: t.model }, efforts: { ...room.efforts, [agent]: t.effort } };
-}
-
-// 当前会话里这一位实际用的设置：私聊里看私聊的，群里看群的；AI 自己选了档就用它
-const convRoom = (conv, agent) => {
-  const owner = conv.dm ? dmView(conv.room, agent) : conv.room;
-  return withAiTier(owner, agent, owner);
-};
+const convRoom = (conv, agent) => conv.dm ? dmView(conv.room, agent) : conv.room;
 
 // 改设置：在私聊里只改私聊那份（群里不变），在群里改群的
 function settingsPatch(conv, agent, field, value) {
@@ -6142,26 +5860,11 @@ async function resetDmSettings(agent) {
   renderShell();
 }
 
-// 菜单里的「恢复成我设的」：不动模型和思考强度，只叫服务端把 AI 自选档清掉
-async function resetAiTier(agent) {
-  const conv = currentConv();
-  if (!conv) return;
-  try {
-    await patchSettings(conv, { resetAiTier: [agent] });
-    toast(tr('{name} 恢复成你设的档', { name: agentName(agent) }));
-  } catch (err) {
-    toast(err.message);
-  }
-  $('#model-switch')._html = null;
-  renderShell();
-}
-
 async function switchEffort(agent, id) {
   const conv = currentConv();
   if (!conv) return;
   try {
-    // 从顶栏菜单手动选的：即使选的正好是老板原来那档，也要清掉 AI 自选档
-    await patchSettings(conv, { ...settingsPatch(conv, agent, 'effort', id), resetAiTier: [agent] });
+    await patchSettings(conv, settingsPatch(conv, agent, 'effort', id));
     toast(tr('{name} 的思考强度换成了「{level}」，下一轮生效{scope}', { name: agentName(agent), level: id ? EFFORT_LABEL[id] || id : tr('默认'), scope: scopeText(conv) }));
   } catch (err) {
     toast(err.message);
@@ -6205,7 +5908,6 @@ function tierLabelFor(agent, room) {
 }
 
 function modelChipHtml(a, room) {
-  const ai = aiTierFor(room, a, room);
   const model = room.models?.[a] || '';
   const effort = effortShortName(a, model, room.efforts?.[a]);
   const fast = !!room.fast?.[a] && fastSpeed(a, model) !== null;
@@ -6214,11 +5916,9 @@ function modelChipHtml(a, room) {
     ? `<span class="chip-warn${level > 1 ? ' bad' : ''}" title="${esc(tr('会话里存了约 {size}MB 图片，越来越慢，点开换新会话', { size: (sessionImages(room.id, a) / 1048576).toFixed(1) }))}"></span>`
     : '';
   // 提示里写清楚现在用的是哪个模型（窄窗口下按钮只剩头像，靠这个也知道是谁、什么模型）
-  const tip = ai
-    ? tr('{name}：{model}，AI 自选，现在在用', { name: agentName(a), model: tierLabelFor(a, room) })
-    : tr('{name}：{model}，下一轮生效', { name: agentName(a), model: tierLabelFor(a, room) });
+  const tip = tr('{name}：{model}，下一轮生效', { name: agentName(a), model: tierLabelFor(a, room) });
   return `<button class="model-chip" data-menu="${esc(a)}" aria-haspopup="menu" title="${esc(tip)}">${avatarHtml(a)}<span class="chip-model">${esc(modelShortName(a, model))}</span>${
-    effort ? `<span class="chip-effort">${esc(effort)}</span>` : ''}${ai ? `<span class="chip-ai">${tr('AI 自选')}</span>` : ''}${
+    effort ? `<span class="chip-effort">${esc(effort)}</span>` : ''}${
     fast ? `<span class="chip-fast">${BOLT_SVG}${tr('快速')}</span>` : ''}${warn}${CHEVRON_SVG}</button>`;
 }
 
@@ -6245,9 +5945,7 @@ const descForUi = (s) => (I18N.lang === 'zh' ? hasCjk(s) : s && !hasCjk(s)) ? s 
 function openModelMenu(agent, chip) {
   const conv = currentConv();
   if (!conv) return;
-  const owner = conv.dm ? dmView(conv.room, agent) : conv.room;
-  const ai = aiTierFor(conv.room, agent, owner);
-  const room = withAiTier(owner, agent, owner);
+  const room = convRoom(conv, agent);
   const opts = modelOptions(agent);
   let cur = modelChoice(agent, room.models?.[agent]);
   const canCustomize = allowsCustomModel(agent);
@@ -6264,13 +5962,6 @@ function openModelMenu(agent, chip) {
   if (conv.dm) {
     html += `<div class="menu-note">${SCOPE_ICON}${tr('在这里切换只改私聊，群里的设置不变')}</div>`;
     if (conv.room.dmSettings?.[agent]) html += menuItemHtml('data-pick-reset', tr('恢复成和群聊一样'), '', false) + '<div class="menu-sep"></div>';
-  }
-  if (ai) {
-    html += `<div class="menu-note">${SCOPE_ICON}${tr('AI 自选：现在实际用 {tier}（你设的是 {own}）。手动选一个，就恢复成你设的。', {
-      tier: tierLabelFor(agent, room),
-      own: tierLabelFor(agent, owner),
-    })}</div>`;
-    html += menuItemHtml('data-pick-owner', tr('恢复成我设的（{tier}）', { tier: tierLabelFor(agent, owner) }), '', false) + '<div class="menu-sep"></div>';
   }
   html += `<div class="menu-section">${tr('模型')}</div>`;
   // 有分组的（Gemini 订阅里的 Gemini、Claude…）：每组前面加个小标题
@@ -6322,7 +6013,6 @@ function pickFromMenu(item) {
   closeModelMenu();
   if (item.dataset.pickModel !== undefined) switchModel(agent, item.dataset.pickModel);
   else if (item.dataset.pickEffort !== undefined) switchEffort(agent, item.dataset.pickEffort);
-  else if (item.dataset.pickOwner !== undefined) resetAiTier(agent);
   else if (item.dataset.pickReset !== undefined) resetDmSettings(agent);
   else if (item.dataset.pickFresh !== undefined) freshAgent(agent, null);
   else if (item.dataset.pickFast !== undefined) {
@@ -7055,6 +6745,15 @@ function fmtTokens(n) {
 }
 
 // 群设置里的「会话（记忆）」：每位记了多少（上下文用了多少、上限多少，ChatGPT 还有存着的图片）、什么时候该换，随时可以手动换
+function renderHandoffs(queue) {
+  const section = $('#session-handoffs');
+  section.hidden = !queue.length;
+  section.querySelector('ol').innerHTML = queue.map(({ from, to, status }) => {
+    const label = status === 'running' ? tr('正在交接') : status === 'paused' ? tr('等待重试') : tr('等待交接');
+    return `<li>${esc(tr('{from} 交给 {to}', { from: agentName(from), to: agentName(to) }))} · ${esc(label)}</li>`;
+  }).join('');
+}
+
 let sessionListRequest = 0;
 async function loadSessions(room) {
   const box = $('#session-list');
@@ -7062,8 +6761,9 @@ async function loadSessions(room) {
   const request = ++sessionListRequest;
   const current = () => request === sessionListRequest && S.editing === room.id;
   try {
-    const { sessions } = await api('GET', `/api/rooms/${room.id}/sessions`);
+    const { sessions, handoffs = [] } = await api('GET', `/api/rooms/${room.id}/sessions`);
     if (!current()) return;
+    renderHandoffs(handoffs);
     box.innerHTML = room.members
       .map((a) => {
         const s = sessions[a] || {};
@@ -7241,8 +6941,7 @@ async function switchModel(agent, id, custom = false) {
     return;
   }
   try {
-    // 从顶栏菜单手动选的：即使选的正好是老板原来那档，也要清掉 AI 自选档
-    await patchSettings(conv, { ...settingsPatch(conv, agent, 'model', id), custom: custom ? [agent] : [], resetAiTier: [agent] });
+    await patchSettings(conv, { ...settingsPatch(conv, agent, 'model', id), custom: custom ? [agent] : [] });
     const name = modelOptions(agent).find((o) => o.id === id)?.name || id;
     toast(tr('{name} 已切换到 {model}，下一轮生效{scope}', { name: agentName(agent), model: name, scope: scopeText(conv) }));
   } catch (err) {
@@ -7270,11 +6969,6 @@ function syncMemberFields() {
   hint.innerHTML = noConfiguredMember
     ? esc(tr('请先在「设置 → 程序与模型」连接成员。')) : compactRoomMembers() ? '' : memberHintHtml(members);
   hint.hidden = !hint.textContent.trim();
-  // 自己换档那一块：多开了成员就补一行；勾选变化只切显隐，不重置已经填的值
-  if (S.editing && !$('#auto-switch-fields')?.hidden) {
-    ensureAutoSwitchRows(roomById(S.editing));
-    syncAutoSwitchRows();
-  }
   return members;
 }
 
@@ -7611,6 +7305,7 @@ function openDialog(room, preset = null) {
   $('#session-fields').hidden = !room;
   if (room) {
     $('#session-list').innerHTML = `<div class="list-row"><span class="row-text"><small>${tr('读取中…')}</small></span></div>`;
+    renderHandoffs([]);
     loadSessions(room);
   }
   formField('name').value = d.name || '';
@@ -7632,7 +7327,6 @@ function openDialog(room, preset = null) {
   folderSel.value = room?.folder && S.folders.some((f) => f.id === room.folder) ? room.folder : '';
   fillModelOptions(room);
   syncMemberFields();
-  renderAutoSwitch(room);
   renderRoomTabs(room);
   $('#form-error').hidden = true;
   roomFormSnapshot.saved = roomFormSnapshot(); // 记下打开时的样子：换新会话后，没改过别的就顺手把窗口关掉
@@ -7657,7 +7351,7 @@ function blurInDialog(dlg) {
 // 表单里带 name 的控件 FormData 会自动带上；不带 name 的（比如收纳组下拉框）要在这里手动补，以后加控件别漏了
 function roomFormSnapshot() {
   return JSON.stringify([...new FormData($('#room-form')), ['folder', $('#set-folder').value], ['extraDirs', extraWorkspacePaths()],
-    ['autoSwitch', autoSwitchFormState()], ['avatar', roomAvatarDraft]]);
+    ['avatar', roomAvatarDraft]]);
 }
 
 async function submitDialog(e) {
@@ -7694,7 +7388,6 @@ async function submitDialog(e) {
   const before = S.editing ? roomById(S.editing)?.members || [] : [];
   const jointRoom = S.editing ? roomById(S.editing) : null;
   if (!$('#room-avatar-fields').hidden && JSON.stringify(roomAvatarDraft) !== JSON.stringify(jointRoom?.avatar || null)) body.avatar = roomAvatarDraft;
-  if (jointRoom && !jointRoom.joint) body.autoSwitch = collectAutoSwitch(members);
   btn.disabled = true;
   try {
     if (jointRoom?.joint) {
@@ -8473,7 +8166,7 @@ function bind() {
         const room = conv.room;
         openCtxMenu(
           modelAgents(room.members).map((a) => ({
-            label: `${agentLabel(a)} · ${tierLabelFor(a, convRoom(conv, a))}${aiTierFor(room, a, room) ? ` · ${tr('AI 自选')}` : ''}`,
+            label: `${agentLabel(a)} · ${tierLabelFor(a, convRoom(conv, a))}`,
             icon: avatarHtml(a),
             act: () => openModelMenu(a, modelMore),
           })),
@@ -8535,6 +8228,14 @@ function bind() {
     if (reply) startReply(Number(reply.dataset.reply));
     const copy = e.target.closest('[data-copy]');
     if (copy) copyMessage(Number(copy.dataset.copy), copy);
+    const brief = e.target.closest('[data-task-brief]');
+    if (brief && conv) openTaskBrief(conv.roomId, findMessage(Number(brief.dataset.taskBrief)));
+    const handoff = e.target.closest('[data-retry-handoff]');
+    if (handoff && conv) {
+      handoff.disabled = true;
+      api('POST', '/api/rooms/' + conv.roomId + '/retry-handoff', { id: handoff.dataset.retryHandoff })
+        .catch((err) => { toast(err.message); handoff.disabled = err.status === 409; });
+    }
     const edit = e.target.closest('[data-edit]');
     if (edit) startEdit(Number(edit.dataset.edit));
     if (e.target.closest('[data-edit-cancel]')) cancelEdit();
@@ -8548,8 +8249,6 @@ function bind() {
     else if (jump) jumpTo(Number(jump.dataset.jump));
     const resume = e.target.closest('[data-resume]');
     if (resume && !resume.disabled) resumeAgents(resume);
-    const sw = e.target.closest('[data-switch-agent]');
-    if (sw && !sw.disabled) answerSwitch(sw.dataset.switchAgent, sw.dataset.switchOk === '1', sw);
     const fresh = e.target.closest('[data-fresh]');
     if (fresh) freshAgent(fresh.dataset.fresh, fresh, $('#dlg-room').open ? S.editing : currentConv()?.roomId);
   });
@@ -8688,7 +8387,6 @@ function bind() {
     if (e.target.checked) askNotifyPermission();
   };
   $('#dlg-room').addEventListener('close', reportDragRegions);
-  $('#dlg-room').addEventListener('close', closeTierMenu);
   $('#session-list').addEventListener('click', async (e) => {
     const button = e.target.closest('[data-open-codex], [data-release-codex]');
     const roomId = S.editing;
@@ -9939,8 +9637,6 @@ function syncJointFields(room) {
   formField('name').disabled = guest;
   document.querySelectorAll('#dlg-room .members input').forEach((el) => { el.disabled = guest; });
   $('#group-fields').hidden = guest;
-  const auto = $('#auto-switch-fields');
-  if (auto) auto.hidden = !room || !!joint;
   if (!joint) return void ($('#member-sub').textContent = tr('只选一位就是单聊'));
   $('#joint-peer').textContent = joint.peerName || tr('等对方加入…');
   $('#joint-self-name').textContent = joint.selfName || tr('我');

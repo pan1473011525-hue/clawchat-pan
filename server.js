@@ -1,3 +1,4 @@
+import { readTaskBrief, updateTaskBrief } from './lib/task-brief.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, recovered } from './lib/store.js';
-import { Hub, dmRoom, EFFORT_ORDER } from './lib/hub.js';
+import { Hub, dmRoom } from './lib/hub.js';
 import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, setMemberName, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
 import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/providers.js';
 import { appInfo, bundledBuild, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
@@ -52,12 +53,12 @@ const getApprovalMode = () => readConfig().approvalMode === 'auto' ? 'auto' : 'm
 // 联合群里对方的成员（remote）不在本机跑：交给联合群的任务队列，由对方的 ClawChat 来领
 // 联合群里本机的 AI 走 joint.guarded：按老板定的权限档跑，对方叫它动手前先问老板
 const hub = new Hub(store, {
-  tiers: (agent, room) => agentTiers(agent, room),
   approvalMode: getApprovalMode,
   retainCodex: true,
   run: (id, opts) => (AGENTS[id]?.remote ? joint.host.run(id, opts) : opts.room?.joint ? joint.guarded(opts.room.id, id, opts, opts.messages) : runAgent(id, opts)),
 });
 const manager = new ManagerBot({ hub, store });
+hub.on('manager-result-saved', (roomId) => manager.restoreTaskResults(roomId));
 const wechat = new WeChatBridge({ hub, store, manager, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
 const clients = new Set();
 const peerResponses = new Set(); // 关闭主持时断开仍在传文件或等待事件的同事。
@@ -72,14 +73,15 @@ let engines = {}; // 启动后异步检测，检测完之前界面显示「检�
 
 const archiveWarnings = new Map();
 hub.on('event', (ev) => {
-  wechat.onHubEvent(ev);
+  // 微信的发送回执不能跨进程确认，本机补写记录时保留已发送状态。
+  if (!ev.recovered) wechat.onHubEvent(ev);
   if (ev.type === 'status' || ev.type === 'rooms' || (ev.type === 'message' && ev.message.from === 'system')) manager.schedule();
   const data = `data: ${JSON.stringify(ev)}\n\n`;
   for (const res of clients) res.write(data);
   if (ev.type !== 'message' || ev.message.from === 'system' || ev.message.dm || ev.message.pm) return;
   const room = store.getRoom(ev.roomId);
   const sessions = store.getState(ev.roomId).sessions;
-  const errors = archiveGroupMessage(room, ev.message, Object.fromEntries(Object.values(AGENTS).map((agent) => [agent.id, agent.name])), sessions);
+  const errors = archiveGroupMessage(room, ev.message, Object.fromEntries(Object.values(AGENTS).map((agent) => [agent.id, agent.name])), sessions, !!ev.recovered);
   const previous = archiveWarnings.get(ev.roomId);
   if (!errors.length) archiveWarnings.delete(ev.roomId);
   else archiveWarnings.set(ev.roomId, new Set(errors.map(({ cwd }) => cwd)));
@@ -259,15 +261,6 @@ function fastFor(agent, modelId) {
   if (agent !== 'gpt') return '';
   const e = engines.codex || {};
   return e.models?.find((m) => m.id === (modelId || e.defaultModel))?.fast || '';
-}
-
-// AI 自己换档用：这一位能用的模型（程序的模型列表）和各自的思考强度，这一轮本来用的是哪个
-// Grok 先不让换：老板是免费档，申请换档多出来的那一轮光系统提示就约 3.6 万 token
-function agentTiers(agent, room) {
-  if (engineOf(agent) === 'grok') return null;
-  const e = engines[engineOf(agent)] || {};
-  const models = (e.models || []).filter((m) => m.id && m.id !== 'auto').map((m) => ({ id: m.id, name: m.name || m.id, efforts: effortsFor(agent, m.id).filter((effort) => EFFORT_ORDER.includes(effort)) }));
-  return { models, model: room.models?.[agent] || e.defaultModel || '', effort: room.efforts?.[agent] || '' };
 }
 
 function fastName(agent, on, modelId) {
@@ -463,7 +456,7 @@ function normalizeRoom(body, creating, room = null) {
   }
   if (body.models !== undefined) {
     out.models = {};
-    for (const a of Object.keys(AGENTS)) out.models[a] = String(body.models?.[a] || '').trim().slice(0, 80);
+    for (const a of Object.keys(AGENTS)) out.models[a] = String(body.models?.[a] ?? room?.models?.[a] ?? '').trim().slice(0, 80);
     // 列表外的模型只能走「自定义模型」：界面上先试过能用，才会带着 custom 标记提交
     const custom = Array.isArray(body.custom) ? body.custom : [];
     const keep = (agent) => (room?.models?.[agent] || '') === out.models[agent]; // 原来就在用的不重新校验
@@ -478,6 +471,7 @@ function normalizeRoom(body, creating, room = null) {
     const efforts = { ...ROOM_DEFAULTS.efforts, ...room?.efforts };
     for (const a of Object.keys(AGENTS)) {
       if (body.efforts?.[a] !== undefined) efforts[a] = String(body.efforts[a] || '').trim();
+      if (room && (!out.models || (room.models?.[a] || '') === out.models[a]) && (room.efforts?.[a] || '') === efforts[a]) continue;
       if (!validEffort(a, (out.models || room?.models || {})[a], efforts[a])) {
         // 换了模型、新模型不支持原来的强度：退回默认，而不是报错
         if (body.efforts?.[a] !== undefined) throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: AGENTS[a].name, effort: effortLabel(efforts[a]) }));
@@ -490,6 +484,7 @@ function normalizeRoom(body, creating, room = null) {
     const fast = { ...ROOM_DEFAULTS.fast, ...room?.fast };
     for (const a of Object.keys(ROOM_DEFAULTS.fast)) {
       if (body.fast?.[a] !== undefined) fast[a] = !!body.fast[a];
+      if (room && (!out.models || (room.models?.[a] || '') === out.models[a]) && !!room.fast?.[a] === !!fast[a]) continue;
       if (fast[a] && !fastFor(a, (out.models || room?.models || {})[a])) {
         // 换了个没有快速模式的模型：退回标准速度
         if (body.fast?.[a]) throw httpError(400, tr('{name} 现在的模型没有快速模式', { name: AGENTS[a].name }));
@@ -497,33 +492,6 @@ function normalizeRoom(body, creating, room = null) {
       }
     }
     out.fast = fast;
-  }
-  // AI 自己换档：mode 是 auto（自己换）| ask（先问老板）| off（不换）；limits 是每位能换的模型（null = 都行）和思考强度上限（'' = 不限）；
-  // briefEffort 是给换了新会话的同事交代情况时用的思考强度（'' = 跟平时一样）
-  if (body.autoSwitch !== undefined) {
-    const v = body.autoSwitch || {};
-    const cur = { ...ROOM_DEFAULTS.autoSwitch, ...room?.autoSwitch };
-    const next = { ...cur, limits: { ...cur.limits } };
-    if (v.mode !== undefined) {
-      if (!['auto', 'ask', 'off'].includes(v.mode)) throw httpError(400, tr('换档设置不对'));
-      next.mode = v.mode;
-    }
-    if (v.briefEffort !== undefined) {
-      if (!['', 'low', 'medium', 'high'].includes(v.briefEffort)) throw httpError(400, tr('换档设置不对'));
-      next.briefEffort = v.briefEffort;
-    }
-    for (const [a, lim] of Object.entries(v.limits || {})) {
-      if (!AGENTS[a]) continue;
-      if (!lim) {
-        delete next.limits[a];
-        continue;
-      }
-      const models = Array.isArray(lim.models) ? [...new Set(lim.models.map((m) => String(m).trim().slice(0, 80)).filter(Boolean))].slice(0, 100) : null;
-      const effort = String(lim.effort || '').trim();
-      if (effort && !EFFORT_ORDER.includes(effort)) throw httpError(400, tr('换档设置不对'));
-      next.limits[a] = { models, effort };
-    }
-    out.autoSwitch = next;
   }
   // 私聊里单独的设置：{ dmSettings: { gpt: { effort: 'low' } } } 只改这几项，{ gpt: null } 恢复成跟着群里
   if (body.dmSettings !== undefined) {
@@ -562,7 +530,8 @@ function normalizeRoom(body, creating, room = null) {
     // 群强度改动后，使用另一模型的 WorkBuddy 私聊也要重新检查继承的档位。
     const dmSettings = out.dmSettings || room?.dmSettings || {};
     for (const [agent, setting] of Object.entries(dmSettings)) {
-      if (engineOf(agent) !== 'workbuddy') continue;
+      if (engineOf(agent) !== 'workbuddy' || (room && (out.models?.[agent] ?? room.models?.[agent]) === room.models?.[agent]
+        && (out.efforts?.[agent] ?? room.efforts?.[agent]) === room.efforts?.[agent])) continue;
       const model = setting.model ?? (out.models || room?.models)?.[agent];
       const effort = setting.effort ?? (out.efforts || room?.efforts)?.[agent];
       if (validEffort(agent, model, effort)) continue;
@@ -1190,7 +1159,7 @@ async function api(req, res, url, access = 'local') {
           if ((gptModel !== undefined && typeof gptModel !== 'string')
             || (gptEffort !== undefined && typeof gptEffort !== 'string')
             || (model && !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(model))
-            || (effort && !EFFORT_ORDER.includes(effort))) throw httpError(400, tr('总管 Bot 设置无效。'));
+            || (effort && !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort))) throw httpError(400, tr('总管 Bot 设置无效。'));
           if (model !== (previous.gptModel || '') && !validModel('codex', model)) {
             throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: tr('当前的 Codex'), model }));
           }
@@ -1507,6 +1476,16 @@ async function api(req, res, url, access = 'local') {
       if (room.archivedAt) throw httpError(409, tr('请先恢复聊天再发送消息'));
       return body;
     };
+    if (sub === 'task-brief' && parts.length === 3) {
+      if (access !== 'local' || room.joint) return send(res, 403, { error: tr('只能修改当前普通聊天的任务说明') });
+      if (method === 'GET') return send(res, 200, { brief: readTaskBrief(store, room.id) });
+      if (method === 'PUT') return send(res, 200, { brief: updateTaskBrief(store, room, await readBody(req)) });
+    }
+    if (sub === 'retry-handoff' && parts.length === 3 && method === 'POST') {
+      const { id } = await readRoomMessage();
+      if (access !== 'local' || !hub.retryHandoff(room.id, id)) return send(res, 409, { error: tr('这项交接已结束') });
+      return send(res, 200, { ok: true });
+    }
     if (sub === 'avatar' && parts.length === 3 && method === 'GET') {
       const version = url.searchParams.get('v');
       const hit = version && version === room.avatar?.imageV && store.roomAvatarFile(room.id, version);
@@ -1578,23 +1557,8 @@ async function api(req, res, url, access = 'local') {
       // 什么时候生效（「，下一轮开始生效」这样的半句，拼在提示后面）
       const when = (a) => (hub.runs.has(hub.key(room.id, a)) ? tr('，它手上这一轮做完后开始生效') : tr('，下一轮开始生效'));
       for (const a of switched) hub.notice(room.id, tr('{name} 换成了 {model}{when}', { name: AGENTS[a].name, model: modelName(a, patch.models[a]), when: when(a) }));
-      // 老板手动改了谁的模型或思考强度：以老板选的为准，它自己选的档作废
-      // resetAiTier：老板在顶栏菜单里手动选了（哪怕选的就是原来那一档），或点了「恢复成我设的」，也清掉。
-      // 群设置窗口保存时不带这一项：它每次都带上所有人的模型，带了就清的话，改个群名都会把 AI 自选的档冲掉
-      const reset = Array.isArray(body.resetAiTier) ? body.resetAiTier.filter((a) => AGENTS[a]) : [];
-      for (const a of new Set([...switched, ...effortSwitched, ...reset])) hub.clearTier(room.id, a);
-      // 关掉「AI 自己选」：它们自己选的档一起作废，以后（包括重新打开时）都从老板设的档开始
-      if (patch.autoSwitch?.mode === 'off') for (const a of Object.keys(room.aiTiers || {})) hub.clearTier(room.id, a);
       for (const a of effortSwitched) hub.notice(room.id, tr('{name} 的思考强度换成了「{effort}」{when}', { name: AGENTS[a].name, effort: effortName(a, patch.efforts[a], room.models?.[a]), when: when(a) }));
       for (const a of fastSwitched) hub.notice(room.id, tr('{name} 换成了{speed}{when}', { name: AGENTS[a].name, speed: fastName(a, room.fast[a], room.models?.[a]), when: when(a) }));
-      // 私聊里手动改了谁的模型或思考强度：同样以老板选的为准
-      if (patch.dmSettings) {
-        for (const a of room.members) {
-          const was = dmBefore[a];
-          const now = dmRoom(room, a);
-          if (was && ((was.models[a] || '') !== (now.models?.[a] || '') || (was.efforts[a] || '') !== (now.efforts?.[a] || ''))) hub.clearTier(room.id, a);
-        }
-      }
       if (patch.dmSettings && room.members.length > 1) {
         for (const a of room.members) {
           const was = dmBefore[a];
@@ -1774,14 +1738,6 @@ async function api(req, res, url, access = 'local') {
       hub.stop(room.id, AGENTS[agent] ? agent : undefined, ['side', 'main'].includes(only) ? only : null);
       return send(res, 200, { ok: true });
     }
-    // 老板回 AI 的换档申请：ok 为真就按它要的档重开这一轮，否则按原来的档
-    if (sub === 'switch' && method === 'POST') {
-      const { agent, ok, seq } = await readBody(req);
-      if (typeof ok !== 'boolean') return send(res, 400, { error: tr('换档设置不对') }); // 只认真正的 true / false，别把别的值当成同意
-      // 必须带上点的是哪一条申请：旧页面（不带编号）一律当过期，免得答到别的申请头上
-      if (!Number.isInteger(seq) || !hub.answerSwitch(room.id, String(agent || ''), !!ok, seq)) return send(res, 409, { error: tr('这个换档申请已经过期了') });
-      return send(res, 200, { ok: true });
-    }
     // 换新会话：正在干活就把这一轮换个新会话重来；空着就直接换。by 是老板选的谁来交代情况（某位 AI、self 它自己看记录、boss 老板自己来）
     if (sub === 'fresh' && method === 'POST') {
       const { agent, by } = await readBody(req);
@@ -1809,7 +1765,7 @@ async function api(req, res, url, access = 'local') {
           if (hub.codexWriterHeld(room.id, a, id)) sessions[a].codexWriterHeld = true;
         }
       }
-      return send(res, 200, { sessions });
+      return send(res, 200, { sessions, handoffs: hub.handoffQueue(room.id) });
     }
     if (sub === 'open-codex' && method === 'POST') {
       if (process.platform !== 'darwin' || access !== 'local' || room.joint) return send(res, 403, { error: tr('请在 Mac 本机打开 Codex') });
@@ -2042,6 +1998,7 @@ server.listen(PORT, HOST, () => {
     }
   }, 60 * 1000).unref();
   hub.noticeInterrupted();
+  manager.restoreTaskResults();
   pruneExtraMembers(); // 以前在设置里开了、但哪个群都没用上的多开成员
   if (!bundledBuild) ensureIcons(); // 安装包自带头像，运行时保持已签名的资源目录
   refreshEngines().then(() => {

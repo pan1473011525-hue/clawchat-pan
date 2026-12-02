@@ -285,7 +285,7 @@ test('订阅：做完了但没拿到会话编号，不算失败、不重跑，�
   assert.match(res.warning, /会话编号/);
 });
 
-test('订阅：模型列表按 agy models 来；群里选的模型账号用不了时，这一轮退回默认并提示', async () => {
+test('订阅：模型列表按 agy models 来；固定的模型或思考强度不可用时停止，等待手动选择', async () => {
   const { parseAgyModels, antigravityModels, antigravityDefaults } = await import('../lib/antigravity.js');
   const out = 'Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\ngemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\n';
   const listed = parseAgyModels(out);
@@ -303,8 +303,17 @@ test('订阅：模型列表按 agy models 来；群里选的模型账号用不�
     assert.equal(manual[manual.indexOf('--model') + 1], 'gemini-3.8-flash-high');
     assert.ok(!ids.includes('gemini-4-argon-high'), '账号没开通的不出现在列表里');
     const unavailableRoom = { cwd: root, permission: 'project', models: { gemini: 'gemini-4-argon-high' } };
-    const args = antigravityArgs({ room: unavailableRoom });
-    assert.equal(args[args.indexOf('--model') + 1], 'gemini-3.8-flash-medium', '用不了的模型退回默认');
+    for (const selected of [unavailableRoom, { ...room, models: { gemini: 'gemini-3.8-flash' }, efforts: { gemini: 'max' } },
+      { ...room, models: { gemini: 'claude-sonnet-4-6' }, efforts: { gemini: 'high' } }]) {
+      assert.throws(() => antigravityArgs({ room: selected }), /重新选择/);
+      for (const onApproval of [undefined, () => true]) {
+        const rt = runtime();
+        const result = await runAntigravity({ room: { ...selected, permission: 'project' }, prompt: '检查', onApproval }, rt).done;
+        assert.equal(result.ok, false);
+        assert.match(result.error, /重新选择/);
+        assert.deepEqual(rt.captured, {});
+      }
+    }
     const ok = { cwd: root, permission: 'project', models: { gemini: 'claude-sonnet-4-6' } };
     const args2 = antigravityArgs({ room: ok });
     assert.equal(args2[args2.indexOf('--model') + 1], 'claude-sonnet-4-6', '能用的照选');

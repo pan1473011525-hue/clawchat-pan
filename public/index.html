@@ -424,10 +424,10 @@
           </div>
           <p class="hint" id="speed-hint"></p>
         </section>
-        <section class="form-section" id="auto-switch-fields" data-room-page="model" hidden></section>
         <section class="form-section" id="session-fields" data-room-page="memory" hidden>
           <h3>会话（记忆） <small>记了多少、什么时候该换</small></h3>
           <div class="group-box" id="session-list"></div>
+          <div id="session-handoffs" hidden><h3>交接队列</h3><ol class="hint"></ol></div>
           <p class="hint">「记忆」是它这个会话里记着的全部内容，每一轮都要整个带上，所以越多越慢。换新会话时可以选谁来把情况重新交代给它（默认是上一个给它派活的 AI，也可以让它自己看记录，或者你自己来说）；项目文件夹里的文件都还在。ChatGPT 看过的每张图（包括它自己做的图）都会整张存进会话，图片到 8MB 时群里也会提醒你换。</p>
         </section>
       </div>
@@ -933,6 +933,25 @@
           <button type="submit" id="btn-text-ok" class="primary"></button>
         </div>
       </footer>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-task-brief" class="sheet small" aria-labelledby="task-brief-title">
+    <form>
+      <header class="sheet-head"><h2 id="task-brief-title">当前任务说明</h2></header>
+      <div class="sheet-body task-brief-fields">
+        <label class="field"><span>任务原话</span><textarea name="source" rows="3" readonly></textarea></label>
+        <label class="field"><span>最新补充</span><textarea name="correction" rows="2" maxlength="1200"></textarea></label>
+        <label class="field"><span>约束</span><textarea name="constraints" rows="2" maxlength="1200"></textarea></label>
+        <label class="field"><span>验收条件</span><textarea name="acceptance" rows="2" maxlength="1200"></textarea></label>
+        <label class="field"><span>已完成与待办</span><textarea name="progress" rows="2" maxlength="1200"></textarea></label>
+        <label class="field"><span>产物或文件位置</span><textarea name="artifacts" rows="2" maxlength="1200"></textarea></label>
+        <label class="form-row"><span>下一位</span><select name="nextAgent"></select></label>
+      </div>
+      <footer class="sheet-foot"><div class="dlg-actions">
+        <button type="button" class="danger-text" data-brief-clear>移除说明</button><span class="spacer"></span>
+        <button type="button" class="secondary" data-brief-cancel>取消</button><button class="primary" type="submit">保存</button>
+      </div></footer>
     </form>
   </dialog>
 

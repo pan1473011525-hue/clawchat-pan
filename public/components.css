@@ -86,7 +86,7 @@
 :root :is(.danger-text, .live-head .live-stop, .chip.danger):hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 20%, var(--glass));
 }
-:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .round-btn, .send-btn, .tier-pick):disabled {
+:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .round-btn, .send-btn):disabled {
   cursor: default;
   opacity: 0.5;
 }
@@ -144,15 +144,14 @@
 :root .prefs-close { top: 10px; left: 14px; }
 :root .row-icon.folder { width: 32px; height: 32px; padding: 6px; border-radius: var(--ui-radius); background: var(--accent-soft); color: var(--accent); }
 
-:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .act-btn, .reply-cancel, .round-btn, .send-btn, .prefs-close, .target, .tier-pick, .model-chip, .dm-more, .chip, .switch, .disclosure, .avatar-option, .side-action, .conv-open):focus-visible {
+:root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .act-btn, .reply-cancel, .round-btn, .send-btn, .prefs-close, .target, .model-chip, .dm-more, .chip, .switch, .disclosure, .avatar-option, .side-action, .conv-open):focus-visible {
   outline: 1.5px solid var(--ui-focus);
   outline-offset: 2px;
   box-shadow: none;
 }
 
 /* 下拉仍由系统接管操作，入口、边框和箭头统一。 */
-:root :is(.field, .form-row, .group-box, .inline-num, .model-chip) select,
-:root .tier-pick {
+:root :is(.field, .form-row, .group-box, .inline-num, .model-chip) select {
   min-width: 0;
   min-height: var(--ui-control);
   border: 0.5px solid var(--ui-border);
@@ -162,10 +161,7 @@
   box-shadow: none;
   color: var(--text);
 }
-:root :is(.field, .form-row, .group-box, .inline-num, .model-chip) select:hover:not(:disabled),
-:root .tier-pick:hover:not(:disabled) { border-color: var(--muted); }
-:root .tier-pick { min-height: var(--ui-tool); }
-:root .tier-pick.open { border-color: var(--ui-focus); box-shadow: 0 0 0 2px var(--accent-soft); }
+:root :is(.field, .form-row, .group-box, .inline-num, .model-chip) select:hover:not(:disabled) { border-color: var(--muted); }
 :root .target { min-height: var(--ui-tool); max-width: 100%; color: var(--text); }
 :root .target select {
   height: var(--ui-tool);
@@ -297,7 +293,7 @@
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
 }
-:is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range, > .model-pair, > .tier-controls),
+:is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range, > .model-pair),
 #dlg-settings :is(.agent-name-row, .manager-agent-row) {
   display: grid;
   align-items: center;
@@ -309,10 +305,10 @@
 #dlg-settings .manager-agent-row {
   grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-control-width));
 }
-#dlg-room .form-row:has(> .model-pair, > .tier-controls) {
+#dlg-room .form-row:has(> .model-pair) {
   grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-model-width));
 }
-:is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range, > .model-pair, > .tier-controls) > :is(span, label):first-child,
+:is(#dlg-settings, #dlg-room) .form-row:has(> select, > .settings-range, > .model-pair) > :is(span, label):first-child,
 #dlg-settings :is(.agent-name-row > label, .manager-agent-row > span) {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -328,7 +324,7 @@
 #dlg-settings .settings-field-row > .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 #dlg-settings .settings-field-row :is(input, .secondary) { height: var(--settings-control-height); }
 :is(#dlg-settings, #dlg-room) .form-row > select,
-#dlg-room :is(.model-pair, .tier-controls) > :is(select, .tier-pick) {
+#dlg-room .model-pair > select {
   width: 100%;
   max-width: none;
   height: var(--settings-control-height);
@@ -339,8 +335,8 @@
   text-overflow: ellipsis;
   font: inherit;
 }
-:is(#dlg-settings, #dlg-room) .form-row :is(select, .tier-pick):disabled { opacity: 0.55; }
-#dlg-room .form-row > :is(.model-pair, .tier-controls) {
+:is(#dlg-settings, #dlg-room) .form-row select:disabled { opacity: 0.55; }
+#dlg-room .form-row > .model-pair {
   display: grid;
   align-items: center;
   min-width: 0;
@@ -348,8 +344,6 @@
 }
 #dlg-room .form-row > .model-pair { grid-template-columns: minmax(0, 1fr) auto minmax(0, 40%); }
 #dlg-room .model-pair .pair-sep { padding: 0; border: 0; line-height: 1.3; }
-#dlg-room .form-row > .tier-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-#dlg-room .tier-controls > :only-child { grid-column: 2; }
 #dlg-room .tier-none { white-space: normal; text-align: end; }
 
 /* 基本信息的路径输入与按钮对齐，一个目录占一行。 */
@@ -810,7 +804,7 @@
   }
   #dlg-settings .settings-field-row { grid-template-columns: minmax(0, 1fr); }
   :is(#dlg-settings, #dlg-room) .form-row > select,
-  #dlg-room :is(.model-pair, .tier-controls) > :is(select, .tier-pick) { font-size: 16px; }
+  #dlg-room .model-pair > select { font-size: 16px; }
   :is(#dlg-settings, #dlg-room) .form-row > select {
     padding-inline-end: 26px;
     background-position: right 7px center;
@@ -821,7 +815,7 @@
 
 @media (max-width: 480px) {
   #dlg-settings .agent-name-row,
-  #dlg-room .form-row:has(> .model-pair, > .tier-controls) { grid-template-columns: minmax(0, 1fr); }
+  #dlg-room .form-row:has(> .model-pair) { grid-template-columns: minmax(0, 1fr); }
   #dlg-room #basic-fields .form-row:not(.workspace-member) { grid-template-columns: minmax(0, 1fr); }
   #dlg-room #basic-fields #set-folder { width: 100%; }
   #basic-fields .workspace-row > label { min-height: 0; }
