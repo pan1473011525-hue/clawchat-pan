@@ -42,7 +42,7 @@ echo "→ 装入运行时和后端"
 cp -X "$NODE_DIST/bin/node" "$BIN/node"
 cp -X "$NODE_DIST/LICENSE" "$RESOURCES/Node-LICENSE.txt"
 cp -X "$ROOT/server.js" "$ROOT/package.json" "$BACKEND/"
-for directory in android integrations lib public; do
+for directory in integrations lib public; do
   /usr/bin/rsync -r --exclude=.DS_Store --exclude='/fonts/anthropic-*.woff2' --exclude='/icons/' "$ROOT/$directory/" "$BACKEND/$directory/"
 done
 if [[ -n "${CLAWCHAT_LOCAL_FONT_DIR:-}" ]]; then
@@ -66,7 +66,7 @@ if [[ -n "${CLAWCHAT_LOCAL_FONT_DIR:-}" ]]; then
 }
 FONTS
 fi
-cp -X "$ROOT/scripts/build-apk.sh" "$ROOT/scripts/connect-harness-desktop.mjs" "$ROOT/scripts/finish-release.mjs" "$BACKEND/scripts/"
+cp -X "$ROOT/scripts/connect-harness-desktop.mjs" "$ROOT/scripts/finish-release.mjs" "$BACKEND/scripts/"
 cp -X "$WORK/ClawChat.iconset/icon_256x256.png" "$BACKEND/public/app-icon.png"
 VERSION="$("$BIN/node" -p 'require(process.argv[1]).version' "$BACKEND/package.json")"
 BUILD_ID="$(uuidgen)"

@@ -5,7 +5,6 @@
   "{owner} 的 ClawChat 没回应（可能断线了），这一轮先算了": "{owner}'s ClawChat stopped responding (maybe disconnected), so this turn was dropped",
   "{owner} 退出了联合群": "{owner} left the joint chat",
   "你已经退出了这个联合群，聊天记录留在本机": "You left this joint chat. The chat history stays on this computer.",
-  "先在「设置 → 通用」里打开手机访问（Tailscale），同事才连得进来": "Turn on phone access (Tailscale) in Settings → General first so your colleague can connect",
   "加入申请已过期": "The join request has expired",
   "只有自己建的联合群才能邀请": "You can only invite people to joint chats you created",
   "对方": "the other side",
@@ -28,5 +27,6 @@
   "联合群里不能这样操作": "This can't be done in a joint chat",
   "联合群里暂时不能私聊": "Private chats aren't available in joint chats yet",
   "对方已经解散了这个联合群，或者撤销了你的加入。聊天记录留在本机": "The other side closed this joint chat or removed you. The chat history stays on this computer.",
-  "对方的 ClawChat 不让你连进来：请确认对方已经在 Tailscale 里把电脑共享给你": "The other ClawChat won't let you in. Make sure they've shared their computer with you in Tailscale."
+  "对方的 ClawChat 不让你连进来：请确认对方已经在 Tailscale 里把电脑共享给你": "The other ClawChat won't let you in. Make sure they've shared their computer with you in Tailscale.",
+  "请先在「设置 → 通用 → 联合群主持」打开主持，再邀请同事": "Turn on hosting in Settings → General → Joint group hosting before inviting a colleague."
 }

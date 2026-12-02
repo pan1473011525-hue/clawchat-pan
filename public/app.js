@@ -136,10 +136,9 @@ window.__clawchatBiometric = (res) => {
 };
 
 // 界面语言告诉服务端（群里的提示、AI 回复用的语言跟着它）和原生外壳（菜单栏）
-// manual：老板在设置里亲手换的语言；页面打开时自动报的不带它（手机上自动报的服务端不认，免得把电脑的语言改掉）
-function syncLang(lang, manual = false) {
+function syncLang(lang) {
   native({ type: 'lang', value: lang });
-  return api('POST', '/api/lang', { lang, manual });
+  return api('POST', '/api/lang', { lang });
 }
 
 // ---------------- 外观 ----------------
@@ -308,20 +307,18 @@ async function revealFile(file, near = []) {
   }
 }
 
-// ---------------- 手机上看电脑里的文件 ----------------
-// 人不在这台电脑前（手机、平板，或者从别的电脑经 Tailscale 打开）时，点路径「在访达里显示」是在家里那台 Mac 上弹，
-// 这边什么也看不到：图片就地全屏看，PDF、音视频新开一页看。电脑上照旧在访达里显示。
+// 触屏窗口就地预览文件，鼠标窗口在文件管理器中显示文件。
 const VIEW_IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|heif|tiff?|psd|jp2|tga|dng|cr2|nef|arw)$/i;
-// 手机缩略图只走轻量的 /preview；它只认识这几种，别的格式要看就点路径，别在消息列表里拉几十 MB 原图
+// 触屏缩略图只走轻量的 /preview；它只认识这几种，别的格式要看就点路径，别在消息列表里拉几十 MB 原图
 const VIEW_THUMB_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const VIEW_MEDIA_RE = /\.(pdf|mp4|mov|m4v|webm|mp3|m4a|wav)$/i;
-const viewHere = () => !isLocalHost() || !finePointer();
+const viewHere = () => !finePointer();
 
 function viewUrl(roomId, file, near = []) {
   return `/api/rooms/${roomId}/view?path=${encodeURIComponent(file)}${near.map((p) => `&near=${encodeURIComponent(p)}`).join('')}`;
 }
 
-// 缩略图专用：只走轻量预览接口，别把手机流量花在几十 MB 的原图上
+// 缩略图专用：只走轻量预览接口，避免为缩略图读取几十 MB 的原图
 function previewUrl(roomId, file, near = []) {
   return `/api/rooms/${roomId}/preview?path=${encodeURIComponent(file)}${near.map((p) => `&near=${encodeURIComponent(p)}`).join('')}`;
 }
@@ -364,20 +361,6 @@ function openFileRef(ref) {
       });
     return;
   }
-  // 安卓安装包：确认能下载后直接下载，不开新页
-  if (/\.apk$/i.test(file)) {
-    viewError(url).then((err) => {
-      if (err) return toast(err, 5000);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      toast(tr('开始下载 {name}，下载完点开就能安装', { name }), 5000);
-    });
-    return;
-  }
   if (VIEW_MEDIA_RE.test(file)) {
     // 新页要在点的这一下就开（晚了会被浏览器当成弹窗拦掉），先确认能打开再跳过去，打不开就关掉、说原因
     const w = window.open('', '_blank');
@@ -392,7 +375,7 @@ function openFileRef(ref) {
     });
     return;
   }
-  toast(tr('这个文件在电脑上，手机上只能看图片、网页、PDF、音视频和下载安卓安装包'), 5000);
+  toast(tr('仅支持预览图片、网页、PDF、音频和视频'), 5000);
 }
 
 // 缩略图加载失败过：30 秒内别反复重试（并发预览失败、文件暂时读不到时，不要每 120ms 撞一次）
@@ -1509,10 +1492,7 @@ const claudeMissing = () => !!S.engines.claude && !S.engines.claude.path;
 const INSTALL_NAMES = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI', workbuddy: 'WorkBuddy Code CLI' };
 const LOGIN_NAMES = { codex: 'ChatGPT', grok: 'Grok', cursor: 'Cursor', workbuddy: 'WorkBuddy' };
 const CAN_INSTALL = ['claude', 'codex', 'grok', 'cursor', 'workbuddy'];
-// 登录是在电脑上打开浏览器：手机上点了没用，所以只在电脑上显示登录按钮。
-// 判断的是「页面是不是在这台电脑上打开的」（127.0.0.1 / localhost），不按窗口宽度：
-// 手机横过来比 600 宽，但它是经 Tailscale 连进来的，地址不是本机，照样不显示。
-
+// 登录在本机浏览器完成。
 function installButtonHtml(cls, engine = 'claude') {
   const name = INSTALL_NAMES[engine] || engine;
   const busy = !!S.installing[engine];
@@ -6540,17 +6520,50 @@ async function changeWeChat(action, fields = {}) {
   }
 }
 
+let hostingBusy = false;
+let hostingEnabled = false;
+async function updateJointHosting(enabled) {
+  if (hostingBusy) return;
+  hostingBusy = true;
+  const toggle = $('#joint-hosting-enabled');
+  const status = $('#joint-hosting-status');
+  const activate = $('#joint-hosting-activate');
+  toggle.disabled = true;
+  activate.hidden = true;
+  status.textContent = enabled === undefined ? tr('检查中…') : tr('正在配置联合群主持…');
+  try {
+    const info = enabled === undefined
+      ? await api('GET', '/api/joint/hosting')
+      : await api('POST', '/api/joint/hosting', { enabled });
+    hostingEnabled = info.enabled;
+    const pending = info.cleanupPending ? tr('转发规则待清理，ClawChat 将自动重试。') : '';
+    status.textContent = [info.error, pending].filter(Boolean).join(' ') || (info.enabled
+      ? tr('主持地址为 {url}。请在群内生成邀请码。', { url: info.url })
+      : tr('邀请同事连接这台电脑时开启。加入同事的群无需开启。'));
+    if (info.activationUrl?.startsWith('https://login.tailscale.com/')) {
+      activate.href = info.activationUrl;
+      activate.hidden = false;
+    }
+  } catch (err) {
+    status.textContent = err.message;
+  } finally {
+    toggle.checked = hostingEnabled;
+    toggle.disabled = false;
+    hostingBusy = false;
+  }
+}
+
 async function openSettings(tab = 'general') {
   if (tab === 'manager' && !isLocalHost()) tab = 'general';
   const dlg = $('#dlg-settings');
   $('#quit-section').hidden = hasNative(); // Mac 应用按 ⌘Q 退出；Windows 和浏览器里在这里退出
   if (!dlg.open) {
-    $('#android-connection').hidden = !/ClawChatAndroid/i.test(navigator.userAgent);
     dlg.showModal();
     refreshWeChatSettings();
   }
   reportDragRegions();
   showSettingsTab(tab);
+  if (tab === 'general') updateJointHosting();
   renderUserProfile();
   if (tab === 'manager') refreshManagerBot();
   renderEngines();
@@ -8363,7 +8376,7 @@ function bind() {
   }, { passive: false });
   list.addEventListener('touchend', () => endTouchDrag(true));
   list.addEventListener('touchcancel', () => endTouchDrag(false));
-  // 长按拖动时别弹菜单（安卓长按会触发右键菜单）：在捕获阶段拦下，群的右键菜单也不出来
+  // 长按拖动时别弹菜单（长按会触发右键菜单）：在捕获阶段拦下，群的右键菜单也不出来
   list.addEventListener('contextmenu', (e) => {
     if (!touch?.on) return;
     e.preventDefault();
@@ -8649,12 +8662,11 @@ function bind() {
   langSel.onchange = async () => {
     I18N.setPref(langSel.value);
     const next = langSel.value === 'system' ? I18N.systemLang() : langSel.value;
-    // 亲手选的就要告诉服务端：手机上界面语言和电脑上的语言可能不一样（手机按自己的系统语言显示），
-    // 所以哪怕界面上已经是这门语言，也要把「AI 回复用什么语言」改过来
-    await syncLang(next, true).catch(() => {});
+    await syncLang(next).catch(() => {});
     if (next === I18N.lang) return;
     location.reload(); // 整个界面按新语言重画
   };
+  $('#joint-hosting-enabled').onchange = (event) => updateJointHosting(event.target.checked);
   const approvalMode = $('#approval-mode');
   approvalMode.onchange = async () => {
     const updates = S.approvalModeUpdates;

@@ -4,7 +4,7 @@ import Cocoa
 //      swift make-icon.swift --windows              重新生成 public/favicon.png 和 windows/ClawChat.ico
 // 图标原图是同目录的 icon-art.png，这里按各平台的图标规格裁切并缩放：
 // Mac 按系统图标的规格四周留边、圆角、带一点投影；Windows 和网页图标留边少一些，缩得很小时也饱满。
-// 换图标时替换 icon-art.png（1024×1024，直角画布），再运行一次 --windows，更新网页、安卓和 Windows 使用的图标。
+// 换图标时替换 icon-art.png（1024×1024，直角画布），再运行一次 --windows，更新网页和 Windows 使用的图标。
 
 let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let root = here.deletingLastPathComponent()

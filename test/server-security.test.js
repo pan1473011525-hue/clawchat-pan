@@ -41,7 +41,7 @@ test('读的接口：别的网站借浏览器发来的请求一律 403（含 sam
   assert.equal((await get('same-site')).status, 403);
 });
 
-test('读的接口：自己页面发的、地址栏直接打开的、没有这个头的（安卓 App、命令行）照常放行', async () => {
+test('读的接口：自己页面发的、地址栏直接打开的、没有这个头的本机命令行照常放行', async () => {
   assert.equal((await get('same-origin')).status, 200);
   assert.equal((await get('none')).status, 200);
   assert.equal((await get()).status, 200);

@@ -598,14 +598,17 @@
             </div>
             <p class="hint">绑定后，你和微信机器人的私聊文字会进入选中的聊天，并收到对应的公开回复。</p>
           </section>
-          <section class="form-section" id="android-connection" hidden>
-            <h3>连接与通知</h3>
+          <section class="form-section" id="joint-hosting">
+            <h3>联合群主持</h3>
             <div class="group-box">
-              <div class="form-row">
-                <span class="row-text"><small>换地址、开关通知</small></span>
-                <a class="secondary android-link" href="clawchat://settings">App 设置</a>
-              </div>
+              <label class="form-row">
+                <span>通过 Tailscale 主持联合群</span>
+                <input id="joint-hosting-enabled" type="checkbox" class="switch" role="switch" disabled>
+              </label>
             </div>
+            <p class="hint" role="status"><span id="joint-hosting-status"></span>
+              <a id="joint-hosting-activate" target="_blank" rel="noopener noreferrer" hidden>开通 Tailscale HTTPS</a>
+            </p>
           </section>
           <section class="form-section">
             <h3>存储</h3>

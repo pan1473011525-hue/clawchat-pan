@@ -194,7 +194,7 @@ html.native .side-head { padding-left: 80px; }
 html.native .logo { visibility: hidden; }
 .logo { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; display: inline-flex; align-items: center; gap: 7px; }
 .archive-title { font-size: 15px; font-weight: 600; }
-/* 顶栏的 ClawChat 图标（液态玻璃气泡，和 App 图标同一张）：手机、安卓 APK、桌面浏览器的顶栏都显示；Mac 外壳里整行隐藏 */
+/* 顶栏的 ClawChat 图标（液态玻璃气泡，和 App 图标同一张）：浏览器的顶栏显示；Mac 外壳里整行隐藏 */
 .logo-mark { width: 22px; height: 22px; flex: none; background: url(/favicon.png) center / contain no-repeat; }
 .icon-btn {
   border: 0; background: transparent; width: 30px; height: 28px; border-radius: 6px;
@@ -979,8 +979,6 @@ img.manager-avatar { object-fit: cover; }
   #manager-scroller { padding-inline: 12px; }
   #manager-composer { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
 }
-/* 安卓客户端的连接与通知设置 */
-.android-link { flex: none; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--text); }
 
 /* ---------- 欢迎页 ---------- */
 .welcome { height: 100%; display: grid; place-items: center; padding: 24px; position: relative; }
@@ -1822,9 +1820,6 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .disclosure { width: 26px; height: 44px; margin-right: -4px; }
   .to-bottom { right: 12px; bottom: calc(var(--composer-h, 96px) + 12px); width: 44px; height: 44px; }
 
-  /* 手机上选文件夹只会在电脑上弹窗、把电脑卡住：藏起来，直接填路径 */
-  #btn-pick { display: none; }
-
   /* 弹窗别贴边，按钮留出手指大小 */
   dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 24px); }
   /* 里面的表单不能比弹窗本身高：手机浏览器的 100vh 比看得见的区域高（把地址栏、工具栏算进去了），
@@ -1859,7 +1854,6 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .edit-hint { flex: 1 1 100%; margin-right: 0; }
   .edit-actions button { height: 44px; padding: 0 16px; border-radius: 22px; font-size: 15px; white-space: nowrap; flex: none; }
 
-  .android-link { height: 44px; padding: 0 14px; }
   /* iOS 上输入框字号小于 16px 时，一聚焦会整个页面放大：手机上都用 16px */
   .form-row input:not([type="checkbox"]):not([type="radio"]), #spot-input, #find-input, .edit-input, .edit-mirror, #text-input, #avatar-text {
     font-size: 16px;

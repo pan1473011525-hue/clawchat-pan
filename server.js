@@ -13,7 +13,7 @@ import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/pro
 import { appInfo, bundledBuild, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
 import { discardInstaller, launchInstaller, prepareInstaller } from './lib/install-release.js';
 import { tr, setLang, getLang, dictScript } from './lib/i18n.js';
-import { requestAccess, remoteInfo, setRemote, initRemote, repairRemote, publicHost, decodeLogin } from './lib/remote.js';
+import { requestAccess, hostingInfo, setHosting, initJointTransport, reconcileHosting, publicHost, decodeLogin } from './lib/joint-transport.js';
 import { squareIcon } from './lib/icon-fix.js';
 import { setupJoint } from './lib/joint-server.js';
 import { getUsage, onUsageChange, seedCodexUsage } from './lib/usage.js';
@@ -60,7 +60,7 @@ const hub = new Hub(store, {
 const manager = new ManagerBot({ hub, store });
 const wechat = new WeChatBridge({ hub, store, manager, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
 const clients = new Set();
-const remoteClients = new Set(); // 其中从手机（经 Tailscale）连进来的：关掉手机访问时马上断开
+const peerResponses = new Set(); // 关闭主持时断开仍在传文件或等待事件的同事。
 const joint = setupJoint({ store, hub, runAgent, port: PORT, appVersion: JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version, publicHost });
 // 联合群用不着项目文件夹（第一期只能讨论）：给一个空的专用目录
 function jointCwd() {
@@ -807,16 +807,13 @@ async function findInProject(root, rel) {
 // 鼠标移到文件名上时显示的缩略图：只给这几种浏览器能直接显示的图片
 const PREVIEW_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' };
 
-// ---- 在手机上看电脑里的文件（消息里提到的图片、PDF、音视频）----
+// ---- 桌面文件预览（消息里提到的图片、PDF、音视频）----
 // 只给看这几类：图片看不出密钥，文本、配置这类可能带账号密码的一律不给。
-// 手机浏览器显示不了的图片格式（HEIC、TIFF、PSD…）用 macOS 自带的 sips 转成 JPEG 再给。
+// 浏览器显示不了的图片格式（HEIC、TIFF、PSD…）用 macOS 自带的 sips 转成 JPEG 再给。
 const VIEW_WEB = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
   '.bmp': 'image/bmp', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
   '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
-  // 安卓安装包：AI 打好的 APK，老板在外面用手机点一下就下载安装（下载，不在页面里打开）
-  '.apk': 'application/vnd.android.package-archive' };
-const VIEW_DOWNLOAD = new Set(['application/vnd.android.package-archive']);
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.ogg': 'audio/ogg' };
 const VIEW_CONVERT = new Set(['.heic', '.heif', '.tif', '.tiff', '.psd', '.jp2', '.tga', '.dng', '.cr2', '.nef', '.arw']);
 const VIEW_MAX = 1024 * 1024 * 1024; // 音视频最大 1 GB；图片、PDF 另外限 100 MB
 let viewCache;
@@ -855,7 +852,7 @@ function inspectViewPath(file, roomId) {
   const data = fs.realpathSync(DATA_DIR);
   const denied = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config', '.claude', '.codex', '.grok', '.cursor', '.gemini', '.codebuddy', '.workbuddy', 'Library/Keychains', 'Library/Cookies']
     .map((p) => path.join(os.homedir(), p)).concat(['/Library/Keychains', '/private/etc', '/private/var/db']);
-  const blocked = () => httpError(403, tr('这个位置的文件不能在手机上打开'));
+  const blocked = () => httpError(403, tr('这个位置的文件无法预览'));
   for (const dir of denied) {
     if (underProtectedRoot(file, dir)) throw blocked();
     let base;
@@ -914,7 +911,7 @@ async function viewableFile(file, roomId) {
   if (!type && (!VIEW_CONVERT.has(ext) || IS_WIN)) return null;
   if (!v.size) return { empty: true };
   if (type) {
-    const media = /^(video|audio)\//.test(type) || VIEW_DOWNLOAD.has(type);
+    const media = /^(video|audio)\//.test(type);
     if (v.size > (media ? VIEW_MAX : 100 * 1024 * 1024)) return { tooBig: true };
     return { ...v, type };
   }
@@ -935,7 +932,7 @@ async function cachedViewImage(v, pixels) {
   const stat = fs.lstatSync(out);
   return { file: out, type: 'image/jpeg', stat, size: stat.size };
 }
-// ---- 在手机上看 AI 做的网页（.html）----
+// ---- 预览 AI 做的网页（.html）----
 // 网页里常有脚本，还会引用同目录的 css、js、图片。做法：点开时发一张临时通行证，只认这个网页所在的文件夹，
 // 网页和它引用的文件都从 /site/<通行证>/相对路径 读。所有内容都放进浏览器沙盒（不给 allow-same-origin）：
 // 脚本能跑，但被当成「别的网站」，读不到、也调不动 ClawChat 的接口（/api 会按跨站请求拒绝）。
@@ -1005,7 +1002,7 @@ function sendViewable(req, res, v, name, extra = null) {
     'content-security-policy': v.type === 'application/pdf'
       ? "default-src 'none'; script-src 'none'; object-src 'none'; connect-src 'none'; form-action 'none'"
       : "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
-    'content-disposition': `${VIEW_DOWNLOAD.has(v.type) ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(name)}`,
+    'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(name)}`,
   };
   let range;
   const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
@@ -1034,7 +1031,7 @@ function sendViewable(req, res, v, name, extra = null) {
 
 const enginesUpdating = new Map(); // 程序 -> 正在进行的那次更新
 
-function events(req, res, access = 'local') {
+function events(req, res) {
   res.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-store',
@@ -1043,12 +1040,10 @@ function events(req, res, access = 'local') {
   res.write('retry: 2000\n\n');
   res.write(`data: ${JSON.stringify({ type: 'status', runs: hub.status(), queued: hub.queued(), approvalMode: getApprovalMode() })}\n\n`);
   clients.add(res);
-  if (access === 'remote') remoteClients.add(res);
   const ping = setInterval(() => res.write(': ping\n\n'), 25000);
   req.on('close', () => {
     clearInterval(ping);
     clients.delete(res);
-    remoteClients.delete(res);
   });
 }
 
@@ -1100,7 +1095,7 @@ async function api(req, res, url, access = 'local') {
     });
     return send(res, 200, { hits, total: found.length, more: found.length > hits.length, facets });
   }
-  if (method === 'GET' && parts[0] === 'events') return events(req, res, access);
+  if (method === 'GET' && parts[0] === 'events') return events(req, res);
   if (method === 'GET' && parts[0] === 'state') {
     return send(res, 200, {
       rooms: store.listRooms().map(joint.roomView),
@@ -1139,45 +1134,21 @@ async function api(req, res, url, access = 'local') {
     // 前端告诉服务端现在界面是什么语言：群里的提示、AI 的回复语言都跟着它
     const body = await readBody(req);
     const was = getLang();
-    // 手机（经 Tailscale 连进来的）打开页面时按手机自己的系统语言报上来，不能顺手把电脑上的语言改掉：
-    // 以前英文系统的安卓手机一连上，群里所有 AI 都被要求改说英文。手机上只有在设置里亲手换语言才算数
-    if (access === 'remote' && !body.manual) return send(res, 200, { lang: was });
     const lang = setLang(body.lang);
     if (readConfig().uiLang !== lang) saveConfig({ uiLang: lang });
     // 程序状态里的出错提示、模型说明是检测时按当时的语言写的，换了语言就重新检测一遍（有变化会推给界面）
     if (lang !== was) refreshEngines(true);
     return send(res, 200, { lang });
   }
-  // 选文件夹会在电脑上弹系统对话框：手机上点了只会把电脑那边卡住
+  // 在本机打开系统对话框。
   if (method === 'POST' && parts[0] === 'pick-folder') {
-    if (access !== 'local') return send(res, 400, { error: tr('手机上选不了文件夹，请直接填路径，或者回到电脑上操作') });
     const multiple = url.searchParams.get('multiple') === '1';
     const selection = await pickFolder(multiple);
     return send(res, 200, multiple ? { paths: selection } : { path: selection });
   }
   // 选要发给对方的文件：同样只在电脑上弹系统对话框
   if (method === 'POST' && parts[0] === 'pick-file') {
-    if (access !== 'local') return send(res, 400, { error: tr('手机上选不了文件，请回到电脑上操作') });
     return send(res, 200, { path: await pickFile() });
-  }
-  // 安卓 App：GET /api/android 看能不能打包、打好的是哪个版本；GET /api/android/apk 下载（没打过或版本旧了就先现打一个）
-  if (parts[0] === 'android' && method === 'GET' && !parts[2]) {
-    if (!parts[1]) return send(res, 200, androidInfo());
-    if (parts[1] === 'apk') {
-      try {
-        const file = await ensureApk();
-        res.writeHead(200, {
-          'content-type': 'application/vnd.android.package-archive',
-          'content-disposition': 'attachment; filename="ClawChat.apk"',
-          'content-length': fs.statSync(file).size,
-          'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff',
-        });
-        return fs.createReadStream(file).pipe(res);
-      } catch (err) {
-        return send(res, 500, { error: tr('安卓 App 打包失败：{error}', { error: String(err.message || err).slice(-300) }) });
-      }
-    }
   }
   // 订阅额度还剩多少（Claude、ChatGPT、Gemini、Grok）：最近一次跑的时候或打开设置时官方工具带回来的数
   // ?refresh=1（打开设置时）：顺便现读一次 ChatGPT、Gemini、Grok 的余量（只查询，不开聊天、不花额度），最多等 8 秒；Claude 的只能等它下次干活带回来
@@ -1189,27 +1160,6 @@ async function api(req, res, url, access = 'local') {
       ]).catch(() => {});
     }
     return send(res, 200, getUsage());
-  }
-  // 手机远程访问（Tailscale）：看状态、开关。打开只能在电脑上点（手机这时还连不进来）
-  if (parts[0] === 'remote' && !parts[1]) {
-    if (method === 'GET') {
-      if (access === 'local') repairRemote(PORT); // 老板在电脑上打开设置：发现转发丢了就顺手在后台挂回去（不等它，Tailscale 慢时界面不转圈）
-      return send(res, 200, await remoteInfo());
-    }
-    if (method === 'POST') {
-      const { enabled } = await readBody(req);
-      if (enabled && access !== 'local') return send(res, 403, { error: 'forbidden' });
-      const info = await setRemote(!!enabled, PORT);
-      // 关掉了：已经连着的手机马上断开，不再收到新消息和进度
-      if (!info.enabled) {
-        for (const c of remoteClients) {
-          clients.delete(c);
-          c.destroy();
-        }
-        remoteClients.clear();
-      }
-      return send(res, 200, info);
-    }
   }
   if (parts[0] === 'manager-bot') {
     if (access !== 'local') return send(res, 403, { error: 'forbidden' });
@@ -1350,7 +1300,7 @@ async function api(req, res, url, access = 'local') {
     hub.emit('event', { type: 'installing', engine, on: false });
     await refreshEngines(true);
     // 刚装好、还没登录：顺手自动打开一次登录页（只这一次；之后只有用户自己点「登录」才会打开）。
-    // 只在电脑本机上点的安装才这么做：手机上点的，浏览器会在电脑上打开，手机这边看不到
+    // 登录流程在本机打开浏览器。
     let login = null;
     if (result.ok && LOGINS[engine] && engines[engine]?.loggedIn === false && access === 'local') {
       login = await loginEngine(engine, engineLoginOptions(engine));
@@ -1511,6 +1461,20 @@ async function api(req, res, url, access = 'local') {
       store.deleteFolder(folder.id);
       emitFolders();
       return send(res, 200, { ok: true });
+    }
+  }
+  if (parts[0] === 'joint' && parts[1] === 'hosting' && parts.length === 2) {
+    if (method === 'GET') {
+      await reconcileHosting(PORT);
+      return send(res, 200, await hostingInfo(PORT));
+    }
+    if (method === 'POST') {
+      const { enabled } = await readBody(req);
+      if (typeof enabled !== 'boolean') return send(res, 400, { error: tr('主持开关需要布尔值') });
+      const info = await setHosting(enabled, PORT, () => {
+        for (const response of peerResponses) response.destroy();
+      });
+      return send(res, 200, info);
     }
   }
   if (parts[0] === 'joint') return joint.api(req, res, parts, method, { send, readBody, defaultCwd: jointCwd });
@@ -1907,14 +1871,14 @@ async function api(req, res, url, access = 'local') {
       else revealPath(file);
       return send(res, 200, { ok: true });
     }
-    // 手机上看 AI 做的网页：发一张只认这个网页所在文件夹的临时通行证
+    // 预览 AI 做的网页：发一张只认这个网页所在文件夹的临时通行证
     if (sub === 'site' && method === 'POST') {
       const body = await readBody(req);
       const file = await roomFile(room, body.path, Array.isArray(body.near) ? body.near : []);
       if (!file) return send(res, 404, { error: tr('找不到这个文件，可能已经被移走或删掉了') });
       const { file: real } = inspectViewPath(file, room.id);
       if (!/\.html?$/i.test(real) || !/\.html?$/i.test(file)) return send(res, 415, { error: tr('只有 .html 网页可以这样打开') });
-      if (hiddenFromHome(real)) return send(res, 403, { error: tr('这个位置的网页不能在手机上打开（它所在的文件夹太大，或者放着登录凭据）') });
+      if (hiddenFromHome(real)) return send(res, 403, { error: tr('无法预览此位置的网页（所在目录范围过大或存有登录凭据）') });
       // 同目录的 css、js、图片只在网页就放在这个群的项目文件夹里时一起开放；别处（桌面、临时目录…）只开放网页本身
       let cwd = '';
       try { cwd = fs.realpathSync(room.cwd); } catch {}
@@ -1924,12 +1888,12 @@ async function api(req, res, url, access = 'local') {
       const inProject = cwdOk && real.startsWith(cwd + path.sep) && !real.startsWith(path.join(home, 'Library') + path.sep);
       return send(res, 200, { url: siteGrant(real, !inProject || siteRootTooBroad(real)) });
     }
-    // 在手机上看消息里提到的文件：图片（各种格式）、PDF、音视频。别的类型、敏感目录一律不给
+    // 预览消息里提到的文件：图片（各种格式）、PDF、音视频。别的类型、敏感目录一律不给
     if (sub === 'view' && (method === 'GET' || method === 'HEAD')) {
       const file = await roomFile(room, url.searchParams.get('path'), url.searchParams.getAll('near'));
       if (!file) return send(res, 404, { error: tr('找不到这个文件，可能已经被移走或删掉了') });
       const v = await viewableFile(file, room.id);
-      if (!v) return send(res, 415, { error: tr('手机上只能看图片、PDF、音视频和下载安卓安装包，这个文件请到电脑上打开') });
+      if (!v) return send(res, 415, { error: tr('仅支持预览图片、PDF、音频和视频') });
       if (v.empty) {
         res.setHeader('x-clawchat-error', 'empty_file');
         return send(res, 422, { error: tr('文件是空的'), code: 'empty_file' });
@@ -1959,39 +1923,6 @@ async function api(req, res, url, access = 'local') {
   return send(res, 404, { error: tr('没有这个接口') });
 }
 
-// ---------------- 安卓 App ----------------
-// 打包只用 Android SDK 自带的工具（scripts/build-apk.sh），APK 放在 ~/.clawchat/android/，签名证书在 ~/.clawchat/signing/，都不进仓库
-const APK_DIR = path.join(DATA_DIR, 'android');
-const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version; // APK 跟着 ClawChat 的版本号走
-function androidSdk() {
-  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(os.homedir(), 'Library', 'Android', 'sdk');
-  return fs.existsSync(path.join(sdk, 'build-tools')) && fs.existsSync(path.join(sdk, 'platforms')) ? sdk : null;
-}
-function apkVersion() {
-  try {
-    return fs.readFileSync(path.join(APK_DIR, 'version.txt'), 'utf8').trim();
-  } catch {
-    return null;
-  }
-}
-function androidInfo() {
-  const built = apkVersion();
-  return { canBuild: !IS_WIN && !!androidSdk(), built, current: built === APP_VERSION };
-}
-let apkBuilding = null;
-function ensureApk() {
-  const file = path.join(APK_DIR, 'ClawChat.apk');
-  if (apkVersion() === APP_VERSION && fs.existsSync(file)) return Promise.resolve(file);
-  if (IS_WIN || !androidSdk()) return Promise.reject(new Error(tr('这台电脑没装 Android SDK，打不了安卓 App')));
-  // 几台手机同时点下载：只打一次
-  apkBuilding ||= new Promise((resolve, reject) => {
-    execFile('bash', [path.join(ROOT, 'scripts', 'build-apk.sh')], { timeout: 5 * 60 * 1000, env: { ...process.env, CLAWCHAT_HOME: DATA_DIR } }, (err, stdout, stderr) =>
-      err ? reject(new Error(String(stderr || err.message).trim())) : resolve(file),
-    );
-  }).finally(() => (apkBuilding = null));
-  return apkBuilding;
-}
-
 function serveStatic(res, pathname) {
   let file = path.normalize(path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname));
   if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, { error: 'forbidden' });
@@ -2008,19 +1939,22 @@ const server = http.createServer(async (req, res) => {
   let url = null;
   try {
     url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`); // 放在 try 里：地址写坏的请求不能把整个服务弄崩
-    // 只接受本机地址访问，防止别的网页借浏览器调用这个服务；打开了手机访问的话，老板自己 Tailscale 账号的设备也能进来
+    // 本机桌面与跨设备的联合群协议使用独立的入口。
     const access = requestAccess(req, PORT);
-    if (!access) return send(res, 403, { error: 'forbidden' });
+    const jointPath = url.pathname.startsWith('/joint/v1/');
+    if (!access || (access === 'peer' && !jointPath)) return send(res, 403, { error: 'forbidden' });
     if (releaseHandoff && req.method !== 'GET' && req.method !== 'HEAD') {
       return send(res, 409, { error: tr('ClawChat 正在安装更新，请稍候') });
     }
-    // 联合群：对方的 ClawChat 只能走 /joint/v1/；别的一律不给（老板本人的手机、本机照旧）
-    if (url.pathname.startsWith('/joint/v1/')) {
+    if (jointPath) {
       const login = joint.peerLogin(req, access, decodeLogin);
       if (!login) return send(res, 403, { error: 'forbidden' });
+      if (access === 'peer') {
+        peerResponses.add(res);
+        res.once('close', () => peerResponses.delete(res));
+      }
       return await joint.peer(req, res, url, login, { send, readBody });
     }
-    if (access === 'peer') return send(res, 403, { error: 'forbidden' });
     // AI 做的网页（沙盒里跑，见 serveSite）：页面里引用的 css、js 是跨站请求，所以不走 /api 的同站检查
     if (url.pathname.startsWith('/site/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' });
@@ -2029,8 +1963,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) {
       const viewHead = req.method === 'HEAD' && /^\/api\/rooms\/[^/]+\/view$/.test(url.pathname);
       if (req.method !== 'GET' && !viewHead && req.headers['x-clawchat'] !== '1') return send(res, 403, { error: 'forbidden' });
-      // 读的接口也不让别的网站借浏览器来调（比如触发重新打包、刷新用量）：浏览器会标出跨站请求。
-      // 没有这个头的（安卓 App 的后台连接、命令行工具）照常放行。
+      // 读的接口也不让别的网站借浏览器来调（比如刷新用量）：浏览器会标出跨站请求。
+      // 没有这个头的（本机命令行工具）照常放行。
       // same-site 也要拦：端口不算在「站点」里，本机别的端口上的网页（随便哪个开发服务器）对我们来说就是 same-site
       const site = req.headers['sec-fetch-site'];
       if (site && !['same-origin', 'none'].includes(site)) return send(res, 403, { error: 'forbidden' });
@@ -2084,7 +2018,7 @@ setupPath();
 ensureApiBridge().catch((err) => console.error('[clawchat] API 转接器没能启动', err.message));
 server.listen(PORT, HOST, () => {
   console.log(`[clawchat] 已启动：http://${HOST}:${PORT}  数据目录：${DATA_DIR}`);
-  initRemote(PORT);
+  initJointTransport(PORT, joint.host.hasHostedPeersOrInvites());
   wechat.start(readConfig().wechat);
   // 用量一变就推给网页；启动时先从最近的 Codex 会话里读一次 ChatGPT 的余量
   onUsageChange((usage) => hub.emit('event', { type: 'usage', usage }));

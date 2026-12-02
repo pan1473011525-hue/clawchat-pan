@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 假的 tailscale：给假 AI 实例测「手机访问」用，不碰真的 Tailscale。
+// 假的 tailscale：给假 AI 实例测「联合群主持」用，不碰真的 Tailscale。
 // 状态写在 $CLAWCHAT_HOME/fake-tailscale 里（随时改，不用重启）：running（默认）| stopped | needslogin | missing | serve-error
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +11,7 @@ try {
 const args = process.argv.slice(2);
 if (mode === 'missing') process.exit(127);
 if (args[0] === 'status') {
-  const running = ['running', 'serve-error', 'status-fail', 'status-broken', 'status-empty'].includes(mode);
+  const running = ['running', 'serve-error', 'off-error', 'status-fail', 'status-broken', 'status-empty'].includes(mode);
   const out = {
     BackendState: mode === 'needslogin' ? 'NeedsLogin' : running ? 'Running' : 'Stopped',
     Self: running ? { DNSName: 'fake-mac.tail-fake.ts.net.', UserID: 1, HostName: 'fake-mac', Online: true } : { DNSName: '', UserID: 0 },
@@ -47,6 +47,7 @@ if (args[0] === 'serve' && args[1] === 'status') {
 if (args[0] === 'serve') {
   const mount = (args.find((a) => a.startsWith('--set-path=')) || '--set-path=/').slice(11);
   const h = handlers();
+  if (args.at(-1) === 'off' && mode === 'off-error') process.exit(1);
   if (args.at(-1) === 'off') delete h[mount];
   else if (mode !== 'serve-error') h[mount] = args.at(-1);
   fs.writeFileSync(serveFile, JSON.stringify(h));

@@ -17,15 +17,17 @@
 - **加入方（guest）**：用邀请码加入的那台。它的 AI 在它自己电脑上跑，记忆、额度、Key 都不出本机。
 - **节点（node）**：一台 ClawChat。`nodeId` 随机生成，存在 `~/.clawchat/joint/node.json`。
 - **远程成员**：在主持方眼里，加入方的 AI。成员 key 写成 `<nodeId>_<agentId>`（Windows 文件名不能有冒号）。联合群里**两边所有 AI 的名字都带主人**：「Claude·Lenka」「Claude·小王」，两边老板和 AI 看到的是同一套名字；@ 时写全名。
-- 只有主持方需要开 `tailscale serve`。加入方**主动**来主持方领任务、拉消息（加入方零暴露）。所以 Windows 当加入方不需要 Tailscale serve，只需要能连上主持方。
+- 主持方在「设置 → 通用 → 联合群主持」开启 Tailscale Serve。加入方**主动**来主持方领任务、拉消息（加入方零暴露）。所以 Windows 当加入方不需要 Tailscale serve，只需要能连上主持方。
 
 ## 认证（三道，缺一不可）
 
-1. **Tailscale 身份**：请求必须经 `tailscale serve` 进来，`Tailscale-User-Login` 等于配对时记下的登录名（`lib/remote.js` 的 `requestAccess` 新增返回值 `'peer'`）。
+1. **Tailscale 身份**：请求必须经 `tailscale serve` 进来，`Tailscale-User-Login` 等于配对时记下的登录名（`lib/joint-transport.js` 的 `requestAccess` 返回 `'peer'`）。
 2. **设备令牌**：配对成功时主持方发给加入方一个 256 位随机令牌，请求头 `Authorization: Bearer <令牌>`。主持方只存哈希。撤销 = 删掉记录。
 3. **群范围**：令牌只绑定一个联合群；访问别的群一律 404。
 
 `'peer'` 只能访问 `/joint/v1/` 下列出的接口，其余（`/api/` 全部、静态上传、预览、打开文件等）一律 403。peer 接口不用 `X-ClawChat` 头（它不是浏览器），但必须有上面三道。
+
+桌面网页、桌面 SSE 和所有管理接口只接收本机直连。主持方原 Tailscale 账号从其他设备访问也会被拒绝。升级保留仍有已配对同事或有效邀请码的主持地址、原协议及令牌。其余旧入口关闭，清理操作只撤掉指向本实例的原账号与主机的根代理，遇到离线或命令失败会重试。
 
 ## 配对
 
@@ -88,7 +90,7 @@
 | `POST :transferId/chunks` / `POST :transferId/finish` | 主持方老板自己发送时推进待取区 |
 | `GET inbox` / `POST inbox/reveal` `{ transferId }` | 收件箱 / 在访达里显示 |
 
-**第一期私钥类文件只能在电脑上确认，还要再输一遍文件名**（老板 2026-11-02 定）：请求必须来自本机电脑窗口（`host` 是 `127.0.0.1` / `localhost`、不带任何 `x-forwarded-*` 头），`confirmName` 和快照的文件名一致；手机上碰到私钥类提示「请到电脑上确认」。这一步防误点、发错文件；电脑上有完全权限的 AI 本来就能直接读文件，拦不住它（普通群一直就有的风险）。原生 Touch ID / Windows Hello 放第二期；WebAuthn 代码留在库里、不接路由。授权在内存里：主持方重启就失效，要重新走确认框。
+**第一期私钥类文件只能在电脑上确认，还要再输一遍文件名**（老板 2026-11-02 定）：请求必须来自本机电脑窗口（`host` 是 `127.0.0.1` / `localhost`、不带任何 `x-forwarded-*` 头），`confirmName` 和快照的文件名一致。这一步防误点、发错文件；电脑上有完全权限的 AI 本来就能直接读文件，拦不住它（普通群一直就有的风险）。原生 Touch ID / Windows Hello 放第二期；WebAuthn 代码留在库里、不接路由。授权在内存里：主持方重启就失效，要重新走确认框。
 
 ## 版本
 
