@@ -3,6 +3,7 @@ const ChatCompanions = (() => {
   const root = document.documentElement;
   const stage = document.getElementById('chat-companions');
   const board = stage.firstElementChild;
+  const chatRoof = stage.parentElement;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const actors = new Map();
   const layouts = new Map();
@@ -13,7 +14,8 @@ const ChatCompanions = (() => {
   stage.style.setProperty('--companion-size', `${floorHeight}px`);
   const maxLayers = 5;
   const phrases = {
-    idle: tr('待命'),
+    resting: tr('休息中'),
+    thinking: tr('思考中'),
     working: tr('工作中'),
     waiting: tr('等待确认'),
   };
@@ -78,7 +80,8 @@ const ChatCompanions = (() => {
       if (actor.el.style.transform !== transform) actor.el.style.transform = transform;
       actor.el.style.zIndex = String(spot.moving ? maxLayers + 1 + spot.depth : spot.depth + 1);
       actor.el.toggleAttribute('data-dragging', spot.moving);
-      highest = Math.max(highest, spot.moving ? position(actor, false).y : spot.y);
+      const settledY = spot.moving ? position(actor, false).y : spot.y;
+      highest = Math.max(highest, spot.y, settledY);
     }
     if (drag?.moved && overflowing) highest = Math.max(highest, step * (maxLayers - 1));
     board.style.height = floorHeight + highest + 'px';
@@ -105,12 +108,12 @@ const ChatCompanions = (() => {
     timer = 0;
     if (!canPaint()) return release();
     const motion = !reducedMotion.matches;
-    const beat = motion ? Math.floor(performance.now() / 125) % 4 : 0;
+    const beat = motion ? Math.floor(performance.now() / 225) % 4 : 0;
     let active = false;
     for (const actor of actors.values()) {
-      const working = actor.pose === 'working';
-      active ||= working;
-      const phase = working ? beat : 0;
+      const moving = actor.pose === 'working' || actor.pose === 'thinking';
+      active ||= moving;
+      const phase = moving ? beat : 0;
       const key = actor.kind + '/' + actor.pose + '/' + phase;
       if (key === actor.lastPaint) continue;
       if (!actor.canvas) {
@@ -118,10 +121,9 @@ const ChatCompanions = (() => {
         actor.canvas.setAttribute('aria-hidden', 'true');
         actor.el.appendChild(actor.canvas);
       }
-      actor.lastPaint = key;
-      CompanionSprites.paint(actor.canvas, actor.kind, actor.pose, phase);
+      if (CompanionSprites.paint(actor.canvas, actor.kind, actor.pose, phase)) actor.lastPaint = key;
     }
-    if (active && motion) timer = setTimeout(render, 125);
+    if (active && motion) timer = setTimeout(render, 225);
   }
 
   function cancelDrag() {
@@ -289,12 +291,14 @@ const ChatCompanions = (() => {
   window.addEventListener('pagehide', () => { pageParked = true; sync(); });
   window.addEventListener('pageshow', () => { pageParked = false; sync(); });
   reducedMotion.addEventListener('change', sync);
+  CompanionSprites.ready.then(sync);
 
   return {
-    update(key, roster) {
-      let changed = key !== scene;
+    update(key, roster, roof = chatRoof) {
+      let changed = key !== scene || stage.parentElement !== roof;
       if (changed) {
         cancelDrag();
+        if (stage.parentElement !== roof) roof.append(stage);
         release();
         actors.clear();
         board.replaceChildren();
@@ -328,6 +332,7 @@ const ChatCompanions = (() => {
           actor.pose = info.pose;
           actor.kind = info.kind;
           actor.el.dataset.pose = info.pose;
+          actor.el.dataset.kind = info.kind;
           changed = true;
         }
       }

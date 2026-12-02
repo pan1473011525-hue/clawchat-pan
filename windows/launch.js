@@ -128,13 +128,19 @@ function showError(reason = '') {
       };
   fs.writeFileSync(
     file,
-    `<!doctype html><meta charset="utf-8"><title>${t.title}</title>
-<body style="font:15px/1.7 'Microsoft YaHei UI','Segoe UI',sans-serif;max-width:760px;margin:40px auto;padding:0 20px">
-<h2>${t.title}</h2>
+    `<!doctype html><html lang="${zh ? 'zh-CN' : 'en'}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${t.title}</title>
+<style>
+:root { color-scheme: light dark; --bg:#f4f7fb; --surface:rgba(250,252,255,.82); --text:#1d2738; --muted:#51627a; --fill:rgba(52,90,151,.08); --line:rgba(83,108,151,.25); }
+@media (prefers-color-scheme: dark) { :root { --bg:#0e0e11; --surface:rgba(24,24,34,.86); --text:#eeeef6; --muted:#adadbd; --fill:rgba(173,180,255,.09); --line:rgba(192,197,249,.22); } }
+body { box-sizing:border-box; display:grid; justify-items:center; align-items:start; margin:0; min-height:100vh; padding:clamp(16px, 6vw, 48px) 16px; background:var(--bg); color:var(--muted); font:13px/1.6 'Microsoft YaHei UI','Segoe UI',sans-serif; }
+main { box-sizing:border-box; width:min(100%, 640px); padding:16px 20px; border:.5px solid var(--line); border-radius:12px; background:var(--surface); overflow-wrap:anywhere; }
+h1 { margin:0 0 8px; font-size:17px; font-weight:600; color:var(--text); }
+pre { margin:0; padding:10px; border-radius:8px; background:var(--fill); color:var(--text); white-space:pre-wrap; font:12px/1.5 Consolas,monospace; }
+</style><body><main><h1>${t.title}</h1>
 ${reason ? `<p>${esc(reason)}</p>` : ''}
-<p>${t.retry}</p>
-<p>${t.help}</p>
-<pre style="background:#f4f4f5;padding:12px;border-radius:8px;white-space:pre-wrap;font:12px/1.5 Consolas,monospace">${esc(tail || t.noLog)}</pre>`,
+<p>${t.retry}</p><p>${t.help}</p>
+<pre>${esc(tail || t.noLog)}</pre></main></body></html>`,
   );
   const browser = findBrowser();
   const child = spawn(browser || 'explorer.exe', [file], { detached: true, stdio: 'ignore' });

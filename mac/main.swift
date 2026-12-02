@@ -338,12 +338,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func splashPage() -> String {
         guard let root = rootURL,
               let data = FileManager.default.contents(atPath: root.appendingPathComponent("public/favicon.png").path) else {
-            return statusPage(L("正在启动…", "Starting…"))
+            return statusPage(L("正在启动…", "Starting…"), starting: true)
         }
         let css = """
         html, body { margin: 0; height: 100%; background: transparent; }
         body { display: grid; place-items: center; }
-        .hint { position: absolute; left: 0; right: 0; top: calc(50% + 54px); text-align: center; font: 13px -apple-system, 'PingFang SC', sans-serif; color: rgba(128, 128, 128, 0.85); opacity: 0; animation: hint-in 0.4s ease 4s forwards; }
+        .hint { position: absolute; left: 0; right: 0; top: calc(50% + 54px); text-align: center; font: 13px -apple-system, 'PingFang SC', sans-serif; color: #51627a; opacity: 0; animation: hint-in 0.4s ease 4s forwards; }
+        @media (prefers-color-scheme: dark) { .hint { color: #adadbd; } }
         @keyframes hint-in { to { opacity: 1; } }
         .boot-icon { width: 72px; height: 72px; border-radius: 17px; background: center / cover no-repeat; position: relative; overflow: hidden; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22); animation: boot-breathe 2s ease-in-out infinite; }
         .boot-icon::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 38%, rgba(255, 255, 255, 0.5) 50%, transparent 62%) 0 0 / 300% 100%; animation: boot-sheen 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
@@ -357,10 +358,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         return "<html><head><style>\(css)</style></head><body><div class=\"boot-icon\" style=\"background-image:url(data:image/png;base64,\(data.base64EncodedString()))\"></div><div class=\"hint\">\(hint)</div></body></html>"
     }
 
-    func statusPage(_ text: String) -> String {
+    func statusPage(_ text: String, starting: Bool = false) -> String {
         let safe = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        let title = L("ClawChat 没能启动", "ClawChat couldn’t start")
+        let heading = starting ? "" : "<h1>\(title)</h1>"
         return """
-        <html><body style="margin:0;height:100vh;display:grid;place-items:center;font:14px -apple-system,'PingFang SC',sans-serif;color:#8a8a8a;background:transparent">\(safe)</body></html>
+        <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <style>
+        :root { color-scheme: light dark; --text:#1d2738; --muted:#51627a; --surface:rgba(244,247,251,.82); --line:rgba(83,108,151,.25); }
+        @media (prefers-color-scheme: dark) { :root { --text:#eeeef6; --muted:#adadbd; --surface:rgba(24,24,34,.86); --line:rgba(192,197,249,.22); } }
+        body { box-sizing:border-box; margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; font:13px/1.55 -apple-system,'PingFang SC',sans-serif; color:var(--muted); background:transparent; }
+        main { box-sizing:border-box; width:min(100%, 394px); padding:16px 20px; border:.5px solid var(--line); border-radius:12px; background:var(--surface); overflow-wrap:anywhere; }
+        h1 { margin:0 0 8px; font-size:17px; font-weight:600; color:var(--text); }
+        p { margin:0; }
+        </style><main>\(heading)<p>\(safe)</p></main>
         """
     }
 

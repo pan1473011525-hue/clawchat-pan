@@ -5,6 +5,7 @@
   "称呼格式不对": "Invalid chat name",
   "称呼请用单行文字，最多 32 个字符": "Enter a name on one line, up to 32 characters",
   "我的资料": "My Profile",
+  "Agent 称呼": "Agent Display Names",
   "我的头像": "My Avatar",
   "仅在自己的聊天界面显示": "Visible only in your chat interface",
   "Agent 对我的称呼": "What agents call me",

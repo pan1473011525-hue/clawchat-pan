@@ -2,7 +2,8 @@
 
 const MANAGER_CHAT_KEY = 'm:manager-bot';
 const MANAGER_API = '/api/manager-bot';
-const managerUI = { saving: false, sending: false, working: false, version: 0, enabled: null, name: '', avatarV: '', last: null, chat: null, attachments: [] };
+const MANAGER_COMPANION_KEY = 'clawchat.managerCompanionStyle';
+const managerUI = { saving: false, switchingAgent: false, sending: false, working: false, version: 0, enabled: null, agent: 'gpt', name: '', avatarV: '', last: null, chat: null, attachments: [] };
 
 function managerChatActive() {
   return isLocalHost() && S.current === MANAGER_CHAT_KEY;
@@ -24,10 +25,30 @@ function managerAvatarUrl(version) {
   return version ? `/api/manager-bot/avatar?v=${encodeURIComponent(version)}` : '';
 }
 
-function managerAvatar(size, kind = 'avatar', src = managerAvatarUrl(managerUI.avatarV)) {
+function managerCompanionKind() {
+  const selected = storeGet(MANAGER_COMPANION_KEY);
+  if (CompanionSprites.isManager(selected)) return selected;
+  return managerUI.agent === 'claude' ? 'manager-claude' : 'manager-gpt';
+}
+
+function managerCompanion(inOwnChat) {
+  if (!isLocalHost() || managerUI.enabled !== true) return null;
+  let pose = 'resting';
+  if (inOwnChat) {
+    const requests = managerUI.chat?.requests || [];
+    const active = requests.filter(request => request.state === 'working')
+      .flatMap(request => request.tasks).filter(task => task.state === 'running');
+    if (managerUI.sending || requests.some(request => request.state === 'planning')) pose = 'thinking';
+    else if (active.length && active.every(waitingForPermission)) pose = 'waiting';
+    else if (active.length || managerUI.working) pose = 'working';
+  }
+  return { id: MANAGER_CHAT_KEY, kind: managerCompanionKind(), name: managerName(), pose };
+}
+
+function managerAvatar(kind = 'avatar', src = managerAvatarUrl(managerUI.avatarV)) {
   return src
     ? `<img class="${kind} manager-avatar" src="${esc(src)}" alt="" decoding="async">`
-    : `<span class="${kind} manager-avatar" aria-hidden="true">${uiIcon('manager', size)}</span>`;
+    : `<span class="${kind} manager-avatar">${CompanionSprites.portrait(managerCompanionKind())}</span>`;
 }
 
 function managerPreview() {
@@ -39,9 +60,9 @@ function managerSidebarRow() {
   const active = managerChatActive();
   return `<li class="conv-item${active ? ' active' : ''}" data-key="${MANAGER_CHAT_KEY}">
     <button type="button" class="conv-open"${active ? ' aria-current="true"' : ''}>
-      <span class="conv-avatar">${managerAvatar(22, 'room-avatar-mark')}</span>
+      <span class="conv-avatar">${managerAvatar('room-avatar-mark')}</span>
       <span class="conv-meta">
-        <span class="conv-line"><span class="name">${esc(managerName())}</span><span class="time">${managerUI.last ? fmtShort(managerUI.last.at) : ''}</span></span>
+        <span class="conv-line"><span class="name">${esc(managerName())}</span>${conversationPinHtml()}<span class="time">${managerUI.last ? fmtShort(managerUI.last.at) : ''}</span></span>
         <span class="conv-line"><span class="conv-preview">${esc(managerPreview())}</span></span>
       </span>
     </button>
@@ -52,7 +73,7 @@ function updateManagerSidebar() {
   const row = $('#conv-list').querySelector(`[data-key="${MANAGER_CHAT_KEY}"]`);
   if (!row) return;
   row.querySelector('.name').textContent = managerName();
-  setHtml(row.querySelector('.conv-avatar'), managerAvatar(22, 'room-avatar-mark'));
+  setHtml(row.querySelector('.conv-avatar'), managerAvatar('room-avatar-mark'));
   row.querySelector('.conv-preview').textContent = managerPreview();
   row.querySelector('.time').textContent = managerUI.last ? fmtShort(managerUI.last.at) : '';
 }
@@ -65,14 +86,28 @@ function managerGrantDraft() {
 }
 
 function renderManagerEditor() {
-  const { avatarDraft, avatarV, nameDirty, routingDirty, saving, uploading } = managerUI;
+  const { avatarDraft, avatarV, nameDirty, routingDirty, saving, uploading, switchingAgent } = managerUI;
   const src = avatarDraft === undefined ? managerAvatarUrl(avatarV) : avatarDraft;
-  setHtml($('#manager-avatar-preview'), managerAvatar(20, 'avatar', src));
-  $('#manager-avatar-upload').disabled = !!uploading;
-  $('#manager-avatar-remove').hidden = !src;
-  $('#manager-avatar-remove').disabled = !!uploading;
-  $('#manager-fields').disabled = saving;
-  $('#manager-save').disabled = saving || !!uploading || !(routingDirty || nameDirty || avatarDraft !== undefined);
+  const avatar = $('#manager-avatar-upload');
+  setHtml($('#manager-avatar-preview'), managerAvatar('avatar', src));
+  avatar.title = src ? tr('更换头像（右键可恢复默认）') : tr('更换头像…');
+  if (src) avatar.setAttribute('aria-keyshortcuts', 'Shift+F10');
+  else avatar.removeAttribute('aria-keyshortcuts');
+  fillCompanionPicker($('#manager-companion-style'), CompanionSprites.managerStyles, managerCompanionKind(), (kind) => {
+    storeSet(MANAGER_COMPANION_KEY, kind);
+    renderManagerIdentity(true);
+    renderManagerEditor();
+    if (managerChatActive() && managerUI.chat) renderManagerConversation(managerUI.chat);
+    syncChatEffects();
+  }, true);
+  const busy = saving || switchingAgent || managerUI.enabled === null;
+  avatar.disabled = !!uploading;
+  for (const button of $('#manager-agent').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.managerAgent === managerUI.agent));
+    button.disabled = !!uploading;
+  }
+  $('#manager-fields').disabled = busy;
+  $('#manager-save').disabled = busy || !!uploading || !(routingDirty || nameDirty || avatarDraft !== undefined);
 }
 
 function renderManagerSettings(view) {
@@ -81,7 +116,6 @@ function renderManagerSettings(view) {
     for (const grant of managerGrantDraft()) grants.set(grant.roomId, grant);
   } else {
     $('#manager-enabled').checked = view.settings.enabled;
-    $('#manager-agent').value = view.settings.agent;
   }
   if (!managerUI.nameDirty) $('#manager-name').value = view.settings.name;
   setHtml($('#manager-grants'), view.rooms.map(({ id, name, archived }) => {
@@ -94,6 +128,43 @@ function renderManagerSettings(view) {
   $('#manager-grants-table').hidden = !view.rooms.length;
   $('#manager-no-rooms').hidden = !!view.rooms.length;
   renderManagerEditor();
+}
+
+async function switchManagerAgent(button) {
+  const { agent: from, enabled, routingVersion } = managerUI;
+  const agent = button.dataset.managerAgent;
+  if (agent === from || enabled === null || managerUI.saving || managerUI.switchingAgent || managerUI.uploading) return;
+  const control = $('#manager-agent');
+  const current = control.querySelector('[aria-pressed="true"]');
+  const status = $('#manager-status');
+  managerUI.switchingAgent = true;
+  renderManagerEditor();
+  try {
+    if (enabled) {
+      const confirmed = askConfirm({
+        title: tr('切换总管 Agent？'),
+        text: tr('将总管使用的 Agent 从 {from} 切换为 {to}。', { from: current.textContent, to: button.textContent }),
+        ok: tr('确认切换'),
+      });
+      $('#btn-confirm-cancel').focus({ preventScroll: true });
+      if (await confirmed !== true) return;
+    }
+    const view = await api('POST', MANAGER_API, { action: 'switch-agent', from, enabled, agent, routingVersion });
+    managerUI.version++;
+    applyManagerSummary(view);
+    if (managerPanelOpen()) {
+      renderManagerSettings(view);
+      status.textContent = tr('总管已切换为 {name}。', { name: button.textContent });
+    }
+    refreshManagerBot();
+  } catch (err) {
+    if (err.status === 409) await refreshManagerBot();
+    status.textContent = err.message;
+  } finally {
+    managerUI.switchingAgent = false;
+    renderManagerEditor();
+    if (managerPanelOpen()) control.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+  }
 }
 
 function managerTaskList(request, open) {
@@ -123,7 +194,7 @@ function renderManagerConversation(view, toEnd = false) {
   timeline.sort((a, b) => a.at - b.at);
   const html = timeline.map((message, index) => {
     const time = !index || message.at - timeline[index - 1].at > 5 * 60 * 1000 ? `<div class="time-sep">${esc(fmtTime(message.at))}</div>` : '';
-    const avatar = message.user ? userAvatarHtml() : managerAvatar(16);
+    const avatar = message.user ? userAvatarHtml() : managerAvatar();
     const caption = message.user
       ? (message.viaWeChat ? `<span class="manager-chat-caption">${esc(tr('微信'))}</span>` : '')
       : `<div class="msg-name">${esc(managerName())}</div>`;
@@ -146,19 +217,25 @@ function updateManagerComposer() {
   $('#manager-submit').disabled = input.disabled || managerUI.sending || attachments.some((file) => file.status !== 'done')
     || (!input.value.trim() && !attachments.length);
   $('#manager-chat-disabled').hidden = managerUI.enabled !== false;
-  if (managerChatActive()) ChatBackground.setWorking(managerIsWorking());
+  if (managerChatActive()) syncChatEffects();
+}
+
+function renderManagerIdentity(profileChanged) {
+  updateManagerSidebar();
+  $('#manager-title').textContent = managerName();
+  setHtml($('#manager-icon'), managerAvatar('room-avatar-mark'));
+  const conv = currentConv();
+  if (profileChanged && conv && convMessages(conv).some((message) => message.managerTaskId)) keepBottom(renderMessages);
 }
 
 function applyManagerSummary(view) {
-  const { enabled, name, avatarV } = view.settings;
-  const profileChanged = name !== managerUI.name || avatarV !== managerUI.avatarV;
-  Object.assign(managerUI, { enabled, name, avatarV, last: view.last, working: !!view.working });
-  updateManagerSidebar();
+  const { enabled, agent, name, avatarV } = view.settings;
+  const rosterChanged = enabled !== managerUI.enabled || name !== managerUI.name || agent !== managerUI.agent;
+  const profileChanged = name !== managerUI.name || avatarV !== managerUI.avatarV || agent !== managerUI.agent;
+  Object.assign(managerUI, { enabled, agent, name, avatarV, routingVersion: view.routingVersion, last: view.last, working: !!view.working });
+  renderManagerIdentity(profileChanged);
   updateManagerComposer();
-  $('#manager-title').textContent = managerName();
-  setHtml($('#manager-icon'), managerAvatar(20, 'room-avatar-mark'));
-  const conv = currentConv();
-  if (profileChanged && conv && convMessages(conv).some((message) => message.managerTaskId)) keepBottom(renderMessages);
+  if (rosterChanged && !managerChatActive()) syncChatEffects();
 }
 
 async function refreshManagerBot({ toEnd = false } = {}) {
@@ -168,12 +245,10 @@ async function refreshManagerBot({ toEnd = false } = {}) {
   try {
     const view = await api('GET', MANAGER_API + '?view=' + mode);
     if (version !== managerUI.version) return;
+    if (mode === 'chat') managerUI.chat = view;
     applyManagerSummary(view);
     if (managerPanelOpen() && view.rooms) renderManagerSettings(view);
-    if (mode === 'chat') {
-      managerUI.chat = view;
-      if (managerChatActive()) renderManagerConversation(view, toEnd);
-    }
+    if (mode === 'chat' && managerChatActive()) renderManagerConversation(view, toEnd);
   } catch (err) {
     if (version !== managerUI.version) return;
     if (managerPanelOpen()) $('#manager-status').textContent = err.message;
@@ -265,24 +340,39 @@ function initManagerBot() {
   const settings = $('#manager-settings');
   const name = $('#manager-name');
   const fileInput = $('#manager-avatar-file');
+  const avatar = $('#manager-avatar-upload');
   name.addEventListener('input', () => {
     managerUI.nameDirty = true;
     renderManagerEditor();
   });
   settings.addEventListener('change', (event) => {
-    if (event.target === fileInput || event.target === name) return;
+    if (!event.target.matches('#manager-enabled, #manager-grants [data-grant]')) return;
     managerUI.routingDirty = true;
     renderManagerEditor();
   });
-  $('#manager-avatar-upload').onclick = () => fileInput.click();
-  $('#manager-avatar-remove').onclick = () => {
-    managerUI.avatarDraft = null;
+  avatar.onclick = () => fileInput.click();
+  const restoreAvatar = async (event) => {
+    const uploaded = managerUI.avatarDraft === undefined ? managerUI.avatarV : managerUI.avatarDraft;
+    if (!uploaded || avatar.matches(':disabled')) return;
+    event.preventDefault();
+    const confirmed = await askConfirm({
+      title: tr('恢复默认头像？'),
+      text: tr('保存设置后，总管将使用所选的像素头像。'),
+      ok: tr('恢复默认头像'),
+    });
+    if (confirmed !== true) return;
+    managerUI.avatarDraft = managerUI.avatarV ? null : undefined;
     renderManagerEditor();
   };
+  avatar.addEventListener('contextmenu', restoreAvatar);
+  avatar.addEventListener('keydown', (event) => {
+    if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) restoreAvatar(event);
+  });
+  for (const button of $('#manager-agent').querySelectorAll('button')) button.onclick = () => switchManagerAgent(button);
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files[0];
     fileInput.value = '';
-    if (!file || managerUI.saving || managerUI.uploading) return;
+    if (!file || avatar.matches(':disabled')) return;
     managerUI.uploading = true;
     renderManagerEditor();
     try {
@@ -301,7 +391,7 @@ function initManagerBot() {
     const patch = { action: 'settings', avatar: managerUI.avatarDraft };
     if (managerUI.nameDirty) patch.name = name.value;
     if (managerUI.routingDirty) {
-      Object.assign(patch, { enabled: $('#manager-enabled').checked, agent: $('#manager-agent').value, grants: managerGrantDraft() });
+      Object.assign(patch, { enabled: $('#manager-enabled').checked, grants: managerGrantDraft() });
     }
     managerUI.saving = true;
     renderManagerEditor();

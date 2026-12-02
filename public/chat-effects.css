@@ -36,8 +36,9 @@
   to { transform: translate3d(-11%, 7%, 0) scale(0.96, 0.94); opacity: 1; }
 }
 
-#composer > .composer-roof { display: flex; align-items: flex-end; gap: 12px; pointer-events: none; }
-.composer-roof > .stop-controls { flex: none; max-width: min(48%, 248px); margin-block-end: 5px; pointer-events: auto; }
+:is(#composer, #manager-composer) > .composer-roof { display: flex; align-items: flex-end; pointer-events: none; }
+/* 空间不足时先收缩伙伴活动区，给停止和输入留出位置。 */
+#composer > .composer-roof { flex: 0 1 auto; min-height: 0; overflow: clip; overflow-clip-margin: 6px; isolation: isolate; }
 .composer-roof > .chat-companions {
   position: relative;
   flex: 1 1 0;

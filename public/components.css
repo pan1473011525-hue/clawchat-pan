@@ -1,6 +1,7 @@
 /* 同一套控件尺寸与状态，颜色和玻璃材质跟随当前主题。 */
 :root {
   --ui-control: 32px;
+  --ui-field-height: 34px;
   --ui-tool: 28px;
   --ui-composer-key: 34px;
   --ui-composer-text: 46px;
@@ -16,6 +17,7 @@
   --ui-hover: color-mix(in srgb, var(--glass) 64%, var(--fill-hover));
   --ui-pressed: color-mix(in srgb, var(--glass) 42%, var(--fill-hover));
   --ui-focus: var(--accent);
+  --ui-placeholder: color-mix(in srgb, var(--muted) 76%, var(--text));
   --ui-primary: color-mix(in srgb, var(--accent) 78%, #0a1228);
   --ui-primary-hover: color-mix(in srgb, var(--ui-primary) 84%, #080a13);
   --ui-primary-ink: #fff;
@@ -193,6 +195,9 @@
 :root #room-head :is(.model-chip, .dm-more, .icon-btn):hover:not(:disabled) { background: var(--ui-hover); }
 :root .spot-chip.pick:focus-within { outline: 1.5px solid var(--ui-focus); outline-offset: 1px; }
 :root .menu { border-radius: calc(var(--ui-radius) + 3px); }
+:root :is(.mention-menu, .at-panel, .file-preview) { border-radius: calc(var(--ui-radius) + 3px); }
+:root .file-preview { max-width: min(340px, calc(100vw - 24px)); }
+:root .file-preview img { max-width: 100%; }
 /* 模型名先占足宽度，窄窗口里按内容换行。 */
 :is(#ctx-menu[data-for="model"], #model-menu) {
   max-width: min(34rem, calc(100vw - 16px));
@@ -219,13 +224,13 @@
 #dlg-settings .prefs-toolbar { grid-template-columns: minmax(0, 1fr); }
 #dlg-settings .prefs-tabs {
   display: grid;
-  width: min(100%, 318px);
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: min(100%, 398px);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
 }
 #dlg-settings .prefs-tabs:has([data-tab="manager"]:not([hidden])) {
-  width: min(100%, 398px);
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  width: min(100%, 478px);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 #dlg-settings .prefs-tabs button {
   min-width: 0;
@@ -236,7 +241,10 @@
   text-align: center;
   line-height: 1.15;
 }
-#dlg-settings .prefs-tabs button span { text-wrap: balance; }
+#dlg-settings .prefs-tabs button span { text-wrap: balance; overflow-wrap: anywhere; }
+@media (max-width: 460px) {
+  #dlg-settings #settings-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 
 /* 表单、搜索框与编辑框使用同一种输入状态。 */
 :root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea),
@@ -248,8 +256,12 @@
   box-shadow: none;
 }
 :root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea) { padding-inline: 10px; }
+:root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"]) {
+  min-width: 0;
+  min-height: var(--ui-field-height);
+}
 :root :is(.search input, .spot-box input, .find-bar input)::placeholder,
-:root dialog :is(input, textarea)::placeholder { color: var(--muted); }
+:root dialog :is(input, textarea)::placeholder { color: var(--ui-placeholder); opacity: 1; }
 :root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea):focus,
 :root :is(.field, .form-row, .group-box, .inline-num, .target) select:focus-visible,
 :root :is(.spot-box, .find, .edit-box):focus-within,
@@ -262,9 +274,22 @@
 :root :is(.edit-input, .edit-mirror) { font-size: var(--chat-font-size); line-height: 1.45; }
 :root .edit-actions :is(.primary, .secondary) { border-radius: var(--ui-radius); }
 
+/* 设置分组和弹窗底栏共用淡出分隔线。 */
+:root .sheet-foot,
+:is(#dlg-settings, #dlg-room) .group-box > :is(.form-row, .list-row) { position: relative; }
+:root .sheet-foot::before,
+:is(#dlg-settings, #dlg-room) .group-box > :is(.form-row, .list-row):not([hidden]) ~ :is(.form-row, .list-row):not([hidden])::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0.5px;
+  background: linear-gradient(90deg, transparent, var(--ui-hairline) 10% 90%, transparent);
+  pointer-events: none;
+}
+
 /* 应用与群设置共用名称列和控件列。原生下拉只负责选择，不随当前值调整外宽。 */
 :is(#dlg-settings, #dlg-room) {
-  --settings-control-height: 34px;
+  --settings-control-height: var(--ui-field-height);
   --settings-control-width: 10.5rem;
   --settings-model-width: 19rem;
 }
@@ -291,6 +316,16 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* 程序与模型中的凭证输入和保存操作同高，窄屏将控件排到标签下方。 */
+#dlg-settings .settings-field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(340px, 62%));
+  gap: 8px 12px;
+}
+#dlg-settings .settings-field-row > :is(input, .row) { width: 100%; max-width: none; min-width: 0; }
+#dlg-settings .settings-field-row > .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+#dlg-settings .settings-field-row :is(input, .secondary) { height: var(--settings-control-height); }
 :is(#dlg-settings, #dlg-room) .form-row > select,
 #dlg-room :is(.model-pair, .tier-controls) > :is(select, .tier-pick) {
   width: 100%;
@@ -430,6 +465,62 @@
 }
 .user-profile-status:empty { display: none; }
 
+/* 设置 · 总管资料与 Agent 切换。 */
+#dlg-settings .manager-profile-row {
+  display: grid;
+  grid-template-columns: var(--manager-avatar-size) minmax(0, 208px) minmax(38px, 1fr);
+  align-items: center;
+  gap: 10px;
+  --manager-avatar-size: 48px;
+}
+#manager-enabled { justify-self: end; margin: 0; }
+#manager-avatar-upload {
+  width: var(--manager-avatar-size);
+  height: var(--manager-avatar-size);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  cursor: pointer;
+}
+#manager-avatar-preview { display: block; }
+#manager-avatar-preview .avatar { width: 100%; height: var(--manager-avatar-size); }
+#manager-avatar-upload:hover:not(:disabled) { box-shadow: 0 0 0 2px var(--ui-border); }
+#manager-avatar-upload:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+#manager-avatar-upload:disabled { opacity: 0.55; cursor: default; }
+#dlg-settings .manager-profile-row #manager-name {
+  min-width: 0;
+  max-width: none;
+  height: var(--settings-control-height);
+  color: var(--text);
+}
+#dlg-settings .manager-agent-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+}
+.manager-agent-row > span { overflow-wrap: anywhere; }
+#manager-agent { width: 168px; }
+
+/* 双选项分段控件，滑块跟随已选状态。 */
+.segmented-slider { position: relative; isolation: isolate; min-height: 28px; }
+.segmented-slider::before {
+  content: "";
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: calc((100% - 6px) / 2);
+  border-radius: 6px;
+  background: var(--seg-selected);
+  box-shadow: var(--control-shadow);
+  transition: transform 160ms ease-out;
+}
+.segmented-slider:has(> :last-child[aria-pressed="true"])::before { transform: translateX(calc(100% + 2px)); }
+.segmented-slider > button { position: relative; min-width: 0; }
+.segmented-slider > button[aria-pressed="true"] { background: transparent; box-shadow: none; }
+:is(.segmented, .joint-level) > button:focus-visible { outline: 1.5px solid var(--ui-focus); outline-offset: -1px; }
+.segmented-slider > button:disabled { opacity: 0.65; cursor: default; }
+
 /* 群头像的预览、上传和预设选择。 */
 #dlg-room .room-avatar-row {
   display: grid;
@@ -465,6 +556,36 @@
 .avatar-option > span { font-size: 18px; line-height: 1; }
 .avatar-option > small { color: var(--muted); font-size: 11px; line-height: 1.15; text-align: center; text-wrap: balance; }
 .avatar-option[aria-pressed="true"] > small { color: var(--text); font-weight: 600; }
+
+#room-avatar-options .avatar-option { grid-template-rows: 34px minmax(18px, auto); gap: 4px; min-height: 65px; }
+#room-avatar-options .room-avatar-mark { width: 34px; height: 34px; }
+
+#dlg-settings .form-row.pixel-choice-row {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block: 8px 11px;
+}
+.pixel-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.pixel-choice { position: relative; display: grid; min-width: 0; cursor: pointer; }
+.pixel-choice > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.pixel-choice-preview {
+  position: relative; display: grid; align-content: start; justify-items: center;
+  gap: 4px; min-width: 0; padding: 5px 4px 7px; border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius); background: var(--fill); text-align: center;
+}
+#manager-companion-style { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pixel-choice-specimen { display: flex; gap: 6px; align-items: center; }
+.pixel-choice-specimen > .companion-portrait { width: 28px; height: 28px; border-radius: 50%; background: var(--glass); }
+.pixel-choice-figure { position: relative; width: 48px; height: 48px; }
+.pixel-choice-figure > img { display: block; image-rendering: pixelated; }
+.pixel-choice-figure > .companion-work-badge { left: 28px; top: 27px; width: 7px; height: 9px; }
+.pixel-choice-preview > small { color: var(--text); font-size: 11px; line-height: 1.2; text-wrap: balance; }
+.pixel-choice-check { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; color: var(--accent); visibility: hidden; }
+.pixel-choice:hover .pixel-choice-preview { background: var(--ui-hover); }
+.pixel-choice > input:checked + .pixel-choice-preview { border-color: var(--ui-focus); background: var(--accent-soft); }
+.pixel-choice > input:checked + .pixel-choice-preview .pixel-choice-check { visibility: visible; }
+.pixel-choice > input:focus-visible + .pixel-choice-preview { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+@media (max-width: 480px) {
+  .pixel-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* 开关由拇指位置和颜色同时表达状态。 */
 :root .switch {
@@ -522,6 +643,7 @@
 :root .composer-target select { field-sizing: content; }
 :root .composer-target .reply-target-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 :root .composer-row {
+  --composer-text-inset: 12px;
   flex-direction: column;
   align-items: stretch;
   gap: 0;
@@ -535,11 +657,24 @@
   position: relative;
 }
 :root .composer-row:focus-within { border-color: var(--ui-focus); box-shadow: 0 0 0 2px var(--accent-soft); }
+/* Penpot「聊天 · 附件与停止任务」。附件与输入文字共用左边距。 */
+.composer-row > .attachments {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px var(--composer-text-inset) 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.composer-row > .attachments .att { flex: none; }
 :root .composer-row > .input-wrap {
   --input-fs: var(--chat-font-size);
   --input-lh: calc(var(--input-fs) * 1.4);
   --input-py: 11px;
-  --input-px: 12px;
+  --input-px: var(--composer-text-inset);
   flex: 0 0 auto;
   min-height: var(--ui-composer-text);
   background: transparent;
@@ -549,7 +684,12 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-:root #input { min-height: var(--ui-composer-text); max-height: var(--ui-composer-max); border-radius: 0; }
+:root #input {
+  min-height: var(--ui-composer-text);
+  max-height: min(var(--ui-composer-max), var(--composer-input-space, var(--ui-composer-max)));
+  overflow-y: auto;
+  border-radius: 0;
+}
 :root .composer-actions {
   min-width: 0;
   display: flex;
@@ -572,11 +712,9 @@
 }
 :root .composer-row :is(.round-btn, .send-btn)::before { content: none; }
 :root .composer-row .round-btn:hover:not(:disabled) { background: var(--ui-hover); color: var(--text); }
-:root .composer-row .send-btn:not(:disabled, .stopping) { background: var(--ui-send); color: var(--ui-primary-ink); }
-:root .composer-row .send-btn:hover:not(:disabled, .stopping) { background: var(--ui-primary-hover); }
+:root .composer-row .send-btn:not(:disabled) { background: var(--ui-send); color: var(--ui-primary-ink); }
+:root .composer-row .send-btn:hover:not(:disabled) { background: var(--ui-primary-hover); }
 :root .composer-row .send-btn:disabled { background: var(--fill); color: var(--muted); opacity: 0.58; }
-:root .composer-row .send-btn.stopping { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); background: var(--ui-danger); }
-:root .composer-row .send-btn.stopping .send-stop { width: 20px; height: 20px; filter: none; }
 
 /* 输入区与设置窗口使用窄高光轮廓；侧栏、按钮与菜单项用局部底色。 */
 .composer-row::after {
@@ -664,18 +802,20 @@
 }
 
 @media (max-width: 600px) {
-  :root { --ui-composer-key: 44px; --ui-composer-text: 52px; --ui-composer-max: clamp(80px, calc(var(--vvh, 100dvh) * 0.34), 132px); }
+  :root { --ui-field-height: 44px; --ui-composer-key: 44px; --ui-composer-text: 52px; --ui-composer-max: clamp(80px, calc(var(--vvh, 100dvh) * 0.34), 132px); }
   :root :is(.primary, .secondary, .danger-text) { min-height: 44px; }
   :root .prefs-close { left: auto; right: 10px; top: 7px; width: auto; height: 32px; color: var(--accent); }
-  :root .composer-row > .input-wrap { --input-fs: max(16px, var(--chat-font-size)); --input-px: 10px; }
+  :root .composer-row { --composer-text-inset: 10px; }
+  :root .composer-row > .input-wrap { --input-fs: max(16px, var(--chat-font-size)); }
   :root :is(.edit-input, .edit-mirror) { font-size: max(16px, var(--chat-font-size)); }
   :root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea) { font-size: 16px; }
   :root .target select { height: 42px; }
   :is(#dlg-settings, #dlg-room) {
-    --settings-control-height: 44px;
     --settings-control-width: clamp(9.75rem, 60%, 10.5rem);
     --settings-model-width: 16rem;
   }
+  #manager-agent { min-height: var(--settings-control-height); }
+  #dlg-settings .settings-field-row { grid-template-columns: minmax(0, 1fr); }
   :is(#dlg-settings, #dlg-room) .form-row > select,
   #dlg-room :is(.model-pair, .tier-controls) > :is(select, .tier-pick) { font-size: 16px; }
   :is(#dlg-settings, #dlg-room) .form-row > select {
@@ -711,6 +851,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   :is(dialog.prefs, #dlg-room)[open] { animation: none; }
-  :root .switch::after, .disclosure svg { transition: none; }
+  :root .switch::after, .disclosure svg, .segmented-slider::before { transition: none; }
   :root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .round-btn, .send-btn):active:not(:disabled) { transform: none; }
 }

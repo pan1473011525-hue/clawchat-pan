@@ -240,7 +240,9 @@ function effortsFor(agent, modelId) {
 }
 
 function selectedModel(agent, id) {
-  const e = engines[engineOf(agent)] || {};
+  const engine = engineOf(agent);
+  const e = engines[engine] || {};
+  if (engine === 'gemini' && e.authMode === 'subscription' && id === 'auto') id = '';
   return e.models?.find((model) => model.id === (id || e.defaultModel));
 }
 
@@ -277,7 +279,9 @@ function fastName(agent, on, modelId) {
 function effortName(agent, id, modelId) {
   if (id) return effortLabel(id);
   const engine = engineOf(agent);
-  const def = engine === 'workbuddy' ? selectedModel(agent, modelId)?.defaultEffort : engines[engine]?.defaultEffort;
+  const info = engines[engine];
+  const customGeminiModel = engine === 'gemini' && modelId && modelId !== 'auto';
+  const def = engine === 'workbuddy' || customGeminiModel ? selectedModel(agent, modelId)?.defaultEffort : info?.defaultEffort;
   return def ? tr('默认（{label}）', { label: effortLabel(def) }) : tr('默认');
 }
 
@@ -1231,6 +1235,10 @@ async function api(req, res, url, access = 'local') {
         const { name, avatar } = body;
         manager.configure({ ...body, name: normalizeProfileName(name), avatar: avatar == null ? avatar : validateAvatarImage(avatar) });
         return send(res, 200, manager.view());
+      }
+      if (body.action === 'switch-agent') {
+        manager.switchAgent(body);
+        return send(res, 200, manager.view('settings'));
       }
       if (body.action === 'message') return send(res, 202, { id: manager.submit(body.text ?? '', managerMessageAttachments(body)) });
       if (body.action === 'stop') return send(res, 200, { reply: manager.stop('', body.id) });

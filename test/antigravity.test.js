@@ -141,6 +141,7 @@ test('订阅和 API 不自动互相回退；切换入口时报会话找不到，
   saveConfig({ geminiKey: 'dummy-api-key' });
   const api = await detectGemini({ which(name) { checked = name; return null; } });
   assert.equal(checked, 'gemini'); assert.equal(api.authMode, 'api');
+  assert.equal(api.defaultModel, 'auto'); assert.equal(api.defaultEffort, '');
   const switched = await runGemini({ room, session: 'agy:native-id', prompt: '测试' }, runtime()).done;
   assert.equal(switched.ok, false); assert.match(switched.error, /session not found/);
   saveConfig({ geminiKey: '' });
@@ -285,7 +286,7 @@ test('订阅：做完了但没拿到会话编号，不算失败、不重跑，�
 });
 
 test('订阅：模型列表按 agy models 来；群里选的模型账号用不了时，这一轮退回默认并提示', async () => {
-  const { parseAgyModels, antigravityModels } = await import('../lib/antigravity.js');
+  const { parseAgyModels, antigravityModels, antigravityDefaults } = await import('../lib/antigravity.js');
   const out = 'Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\ngemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\n';
   const listed = parseAgyModels(out);
   assert.deepEqual(listed.map((m) => m.id), ['gemini-3.8-flash-high', 'gemini-3.8-flash-medium', 'claude-sonnet-4-6']);
@@ -294,10 +295,15 @@ test('订阅：模型列表按 agy models 来；群里选的模型账号用不�
   agyState.models = listed;
   try {
     const ids = antigravityModels().map((m) => m.id);
-    assert.deepEqual(ids, ['gemini-3.8-flash', 'claude-sonnet-4-6'], '同一模型的几档合成一项；「默认」就是 Gemini 3.8 Flash，不再单列 auto');
+    assert.deepEqual(ids, ['gemini-3.8-flash', 'claude-sonnet-4-6'], '同一模型的几档合成一项，不再单列 auto');
+    const info = antigravityDefaults(antigravityModels());
+    assert.equal(info.defaultModel, 'gemini-3.8-flash');
+    assert.equal(info.defaultEffort, 'medium');
+    const manual = antigravityArgs({ room: { ...room, models: { gemini: 'gemini-3.8-flash' } } });
+    assert.equal(manual[manual.indexOf('--model') + 1], 'gemini-3.8-flash-high');
     assert.ok(!ids.includes('gemini-4-argon-high'), '账号没开通的不出现在列表里');
-    const room = { cwd: root, permission: 'project', models: { gemini: 'gemini-4-argon-high' } };
-    const args = antigravityArgs({ room });
+    const unavailableRoom = { cwd: root, permission: 'project', models: { gemini: 'gemini-4-argon-high' } };
+    const args = antigravityArgs({ room: unavailableRoom });
     assert.equal(args[args.indexOf('--model') + 1], 'gemini-3.8-flash-medium', '用不了的模型退回默认');
     const ok = { cwd: root, permission: 'project', models: { gemini: 'claude-sonnet-4-6' } };
     const args2 = antigravityArgs({ room: ok });
@@ -371,11 +377,37 @@ test('订阅：同一模型的几档思考强度合成一项、按家族分组�
   }
 });
 
-test('订阅：拿不到模型列表时也不把不带档位的型号交给 agy；「默认」选了思考强度就用 Gemini 3.8 Flash 那一档', async () => {
+test('订阅：默认界面和实际运行都使用 Gemini 4 Neon 的高思考档', async () => {
+  const before = { ...agyState };
+  try {
+    agyState.models = [
+      { id: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)' },
+      { id: 'gemini-3.8-flash-medium', name: 'Gemini 3.8 Flash (Medium)' },
+      { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+    ];
+    const info = await detectGemini({ which: () => null });
+    assert.equal(info.defaultModel, 'gemini-4-neon');
+    assert.equal(info.defaultLabel, 'Gemini 4 Neon');
+    assert.equal(info.defaultEffort, 'high');
+    const modelArg = (selectedRoom) => {
+      const args = antigravityArgs({ room: selectedRoom });
+      return args[args.indexOf('--model') + 1];
+    };
+    assert.equal(modelArg(room), 'gemini-4-neon-high');
+    assert.equal(modelArg({ ...room, models: { gemini: 'auto' }, efforts: { gemini: 'medium' } }), 'gemini-4-neon-medium');
+    assert.equal(modelArg({ ...room, models: { gemini: 'gemini-3.8-flash-medium' } }), 'gemini-3.8-flash-medium');
+  } finally {
+    Object.assign(agyState, before);
+  }
+});
+
+test('订阅：拿不到模型列表时仍选择正确的完整型号', async () => {
   const { agyModelId } = await import('../lib/antigravity.js');
   const before = agyState.models;
   try {
     agyState.models = null;
+    assert.equal(agyModelId({}), 'gemini-4-neon-high');
+    assert.equal(agyModelId({ efforts: { gemini: 'medium' } }), 'gemini-4-neon-medium');
     assert.equal(agyModelId({ models: { gemini: 'gemini-4-hydrogen' }, efforts: { gemini: 'xhigh' } }), 'gemini-4-hydrogen-xhigh');
     assert.equal(agyModelId({ models: { gemini: 'gemini-4-hydrogen' }, efforts: {} }), 'gemini-4-hydrogen-high');
     assert.equal(agyModelId({ models: { gemini: 'gemini-4-hydrogen-low' }, efforts: {} }), 'gemini-4-hydrogen-low', '老的完整型号原样');

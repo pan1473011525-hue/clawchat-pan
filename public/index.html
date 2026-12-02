@@ -153,13 +153,13 @@
               <svg class="ui-icon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#close"/></svg>
             </button>
           </div>
-          <div id="attachments" class="attachments" hidden></div>
           <div id="vision-hint" class="vision-hint" hidden></div>
+          <div id="stop-controls" class="stop-controls" hidden></div>
           <div class="composer-roof">
-            <span id="stop-controls" class="stop-controls" hidden></span>
             <div id="chat-companions" class="chat-companions" role="group" aria-label="像素伙伴" hidden><div class="companion-board"></div></div>
           </div>
           <div class="composer-row">
+            <div id="attachments" class="attachments" role="group" aria-label="待发送附件" hidden></div>
             <div class="input-wrap">
               <div id="input-mirror" class="input-mirror" aria-hidden="true" hidden></div>
               <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
@@ -192,8 +192,7 @@
               </span>
               <span class="spacer"></span>
               <button type="button" id="btn-send" class="send-btn" disabled title="发送（Enter）" aria-label="发送">
-                <svg class="ui-icon send-arrow" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#send"/></svg>
-                <svg class="ui-icon send-stop" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#stop"/></svg>
+                <svg class="ui-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#send"/></svg>
               </button>
             </div>
           </div>
@@ -222,8 +221,9 @@
         </div>
         <footer id="manager-composer">
           <p id="manager-chat-disabled" class="hint" hidden>总管 Bot 当前未启用。</p>
-          <div id="manager-attachments" class="attachments" hidden></div>
+          <div id="manager-companion-roof" class="composer-roof"></div>
           <form id="manager-message" class="composer-row">
+            <div id="manager-attachments" class="attachments" role="group" aria-label="待发送附件" hidden></div>
             <div class="input-wrap">
               <textarea id="manager-input" rows="2" maxlength="8000" aria-label="给总管发消息" placeholder="给总管发消息…" disabled></textarea>
             </div>
@@ -260,7 +260,7 @@
       </div>
     </dialog>
 
-    <dialog id="dlg-room" class="sheet">
+    <dialog id="dlg-room" class="sheet" aria-labelledby="dlg-title">
     <form id="room-form" method="dialog">
       <header class="sheet-head"><h2 id="dlg-title">新建聊天</h2><nav id="room-tabs" class="segmented room-tabs" role="tablist"></nav></header>
       <div class="sheet-body">
@@ -445,6 +445,10 @@
             <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#manager"/></svg>
             <span>总管 Bot</span>
           </button>
+          <button data-tab="personalization" role="tab" data-title="个性化">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#edit"/></svg>
+            <span>个性化</span>
+          </button>
           <button data-tab="update" role="tab" data-title="软件更新">
             <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#download"/></svg>
             <span>软件更新</span><i class="update-dot" hidden></i>
@@ -457,31 +461,6 @@
       </header>
       <div class="prefs-body">
         <section class="tab-panel" data-panel="general">
-          <section class="form-section" id="user-profile">
-            <h3>我的资料</h3>
-            <div class="group-box">
-              <div class="form-row user-avatar-row">
-                <div class="with-icon">
-                  <span id="user-avatar-preview"></span>
-                  <span class="row-text"><b>我的头像</b><small>仅在自己的聊天界面显示</small></span>
-                </div>
-                <div class="user-avatar-actions">
-                  <input id="user-avatar-file" type="file" accept="image/*" hidden>
-                  <button id="btn-user-avatar-upload" type="button" class="secondary">更换头像…</button>
-                  <button id="btn-user-avatar-remove" type="button" class="secondary" hidden>移除</button>
-                </div>
-              </div>
-              <form class="form-row agent-name-row" id="user-address-form">
-                <label for="user-address">Agent 对我的称呼</label>
-                <span class="row">
-                  <input id="user-address" type="text" placeholder="默认" maxlength="64" autocomplete="off" spellcheck="false">
-                  <button id="btn-user-address-save" type="submit" class="secondary">保存</button>
-                </span>
-              </form>
-            </div>
-            <p class="hint">留空恢复默认称呼「老板」。</p>
-            <p class="hint user-profile-status" id="user-profile-status" role="status"></p>
-          </section>
           <section class="form-section">
             <h3>外观</h3>
             <div class="group-box appearance-box">
@@ -539,7 +518,6 @@
               <label class="form-row"><span>矩阵字符波</span><input type="checkbox" class="switch" role="switch" data-background-effect="ripples"></label>
               <label class="form-row"><span>流动渐变</span><input type="checkbox" class="switch" role="switch" data-background-effect="gradient"></label>
               <label class="form-row"><span>像素伙伴</span><input type="checkbox" class="switch" role="switch" data-background-effect="companions"></label>
-              <label class="form-row"><span>API 伙伴造型</span><select id="api-companion-style"></select></label>
             </div>
           </section>
           <section class="form-section">
@@ -641,17 +619,23 @@
               <section class="form-section">
                 <h3>总管资料</h3>
                 <div class="group-box">
-                  <label class="form-row"><span>启用总管 Bot</span><input type="checkbox" id="manager-enabled" class="switch" role="switch"></label>
-                  <label class="form-row"><span>显示名称</span><input id="manager-name" type="text" placeholder="总管 Bot" maxlength="64" autocomplete="off" spellcheck="false"></label>
-                  <div class="form-row user-avatar-row">
-                    <span class="with-icon"><span id="manager-avatar-preview" aria-hidden="true"></span><span>头像</span></span>
-                    <div class="user-avatar-actions">
-                      <input id="manager-avatar-file" type="file" accept="image/*" hidden>
-                      <button type="button" class="secondary" id="manager-avatar-upload">更换头像…</button>
-                      <button type="button" class="secondary" id="manager-avatar-remove" hidden>移除</button>
+                  <div class="form-row manager-profile-row">
+                    <button type="button" id="manager-avatar-upload" aria-label="更换头像…" title="更换头像…"><span id="manager-avatar-preview" aria-hidden="true"></span></button>
+                    <input id="manager-name" type="text" aria-label="显示名称" placeholder="总管 Bot" maxlength="64" autocomplete="off" spellcheck="false">
+                    <input type="checkbox" id="manager-enabled" class="switch" role="switch" aria-label="启用总管 Bot" title="启用总管 Bot">
+                    <input id="manager-avatar-file" type="file" accept="image/*" hidden>
+                  </div>
+                  <div class="form-row manager-agent-row">
+                    <span id="manager-agent-label">总管使用的 Agent</span>
+                    <div class="segmented segmented-slider" id="manager-agent" role="group" aria-labelledby="manager-agent-label">
+                      <button type="button" data-manager-agent="gpt" aria-pressed="true">ChatGPT</button>
+                      <button type="button" data-manager-agent="claude" aria-pressed="false">Claude Code</button>
                     </div>
                   </div>
-                  <label class="form-row"><span>总管使用的 Agent</span><select id="manager-agent"><option value="gpt">ChatGPT</option><option value="claude">Claude Code</option></select></label>
+                  <div class="form-row pixel-choice-row">
+                    <span id="manager-companion-label">总管像素形象</span>
+                    <div class="pixel-choices" id="manager-companion-style" role="radiogroup" aria-labelledby="manager-companion-label"></div>
+                  </div>
                 </div>
               </section>
               <section class="form-section">
@@ -688,17 +672,12 @@
           <section class="form-section" id="subscription-usage" hidden>
             <header class="usage-heading">
               <h3>订阅用量</h3>
-              <div class="segmented" id="usage-mode" role="group" aria-label="用量显示">
+              <div class="segmented segmented-slider" id="usage-mode" role="group" aria-label="用量显示">
                 <button type="button" data-usage-mode="remaining" aria-pressed="true">剩余</button>
                 <button type="button" data-usage-mode="used" aria-pressed="false">已用</button>
               </div>
             </header>
             <div class="group-box" id="usage-list"></div>
-          </section>
-          <section class="form-section" id="agent-names" hidden>
-            <h3>聊天称呼</h3>
-            <div class="group-box" id="agent-name-list"></div>
-            <p class="hint">群聊和微信里都可以用 @称呼 点名。留空恢复原名。</p>
           </section>
           <section class="form-section">
             <h3>程序</h3>
@@ -709,8 +688,8 @@
           <section class="form-section">
             <h3>DeepSeek</h3>
             <div class="group-box">
-              <div class="form-row">
-                <span>API Key</span>
+              <div class="form-row settings-field-row">
+                <label for="deepseek-key">API Key</label>
                 <span class="row"><input id="deepseek-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"><button id="btn-deepseek-save" class="secondary">保存</button></span>
               </div>
             </div>
@@ -720,8 +699,8 @@
           <section class="form-section">
             <h3>GLM</h3>
             <div class="group-box">
-              <div class="form-row">
-                <span>API Key</span>
+              <div class="form-row settings-field-row">
+                <label for="glm-key">API Key</label>
                 <span class="row"><input id="glm-key" type="password" placeholder="智谱的 API Key" autocomplete="off" spellcheck="false"><button id="btn-glm-save" class="secondary">保存</button></span>
               </div>
             </div>
@@ -731,8 +710,8 @@
           <section class="form-section">
             <h3>Gemini</h3>
             <div class="group-box">
-              <div class="form-row">
-                <span>API Key</span>
+              <div class="form-row settings-field-row">
+                <label for="gemini-key">API Key</label>
                 <span class="row"><input id="gemini-key" type="password" placeholder="留空就用 Google 订阅" autocomplete="off" spellcheck="false"><button id="btn-gemini-save" class="secondary">保存</button></span>
               </div>
             </div>
@@ -743,9 +722,9 @@
           <section class="form-section">
             <h3>API</h3>
             <div class="group-box">
-              <label class="form-row"><span>接口地址</span><input id="api-base" placeholder="https://…/v1" autocomplete="off" spellcheck="false"></label>
-              <div class="form-row">
-                <span>API Key</span>
+              <label class="form-row settings-field-row"><span>接口地址</span><input id="api-base" placeholder="https://…/v1" autocomplete="off" spellcheck="false"></label>
+              <div class="form-row settings-field-row">
+                <label for="api-key">API Key</label>
                 <span class="row"><input id="api-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"><button id="btn-api-save" class="secondary">保存</button></span>
               </div>
             </div>
@@ -756,6 +735,48 @@
           <section class="form-section">
             <h3>现在能用的模型</h3>
             <div class="group-box" id="set-models"></div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-panel="personalization" hidden>
+          <section class="form-section" id="user-profile">
+            <h3>我的资料</h3>
+            <div class="group-box">
+              <div class="form-row user-avatar-row">
+                <div class="with-icon">
+                  <span id="user-avatar-preview"></span>
+                  <span class="row-text"><b>我的头像</b><small>仅在自己的聊天界面显示</small></span>
+                </div>
+                <div class="user-avatar-actions">
+                  <input id="user-avatar-file" type="file" accept="image/*" hidden>
+                  <button id="btn-user-avatar-upload" type="button" class="secondary">更换头像…</button>
+                  <button id="btn-user-avatar-remove" type="button" class="secondary" hidden>移除</button>
+                </div>
+              </div>
+              <form class="form-row agent-name-row" id="user-address-form">
+                <label for="user-address">Agent 对我的称呼</label>
+                <span class="row">
+                  <input id="user-address" type="text" placeholder="默认" maxlength="64" autocomplete="off" spellcheck="false">
+                  <button id="btn-user-address-save" type="submit" class="secondary">保存</button>
+                </span>
+              </form>
+            </div>
+            <p class="hint">留空恢复默认称呼「老板」。</p>
+            <p class="hint user-profile-status" id="user-profile-status" role="status"></p>
+          </section>
+          <section class="form-section">
+            <h3 id="agent-companion-label">像素形象</h3>
+            <div class="group-box">
+              <label class="form-row"><span>Agent</span><select id="agent-companion-owner"></select></label>
+              <div class="form-row pixel-choice-row">
+                <div class="pixel-choices" id="agent-companion-style" role="radiogroup" aria-labelledby="agent-companion-label"></div>
+              </div>
+            </div>
+          </section>
+          <section class="form-section" id="agent-names" hidden>
+            <h3>Agent 称呼</h3>
+            <div class="group-box" id="agent-name-list"></div>
+            <p class="hint">群聊和微信里都可以用 @称呼 点名。留空恢复原名。</p>
           </section>
         </section>
 
@@ -800,7 +821,7 @@
     </div>
   </dialog>
 
-  <dialog id="dlg-model" class="sheet small">
+  <dialog id="dlg-model" class="sheet small" aria-labelledby="custom-model-title">
     <form id="custom-model-form" method="dialog">
       <header class="sheet-head"><h2 id="custom-model-title">自定义模型</h2></header>
       <div class="sheet-body">
@@ -842,9 +863,9 @@
   </dialog>
 
   <!-- 收纳组头像：可选内置图标、换颜色、改字或上传图片。 -->
-  <dialog id="dlg-avatar" class="sheet small">
+  <dialog id="dlg-avatar" class="sheet small" aria-labelledby="avatar-dialog-title">
     <form method="dialog">
-      <header class="sheet-head"><h2>收纳组头像</h2></header>
+      <header class="sheet-head"><h2 id="avatar-dialog-title">收纳组头像</h2></header>
       <div class="sheet-body avatar-editor">
         <div id="avatar-preview" class="avatar-preview"></div>
         <section class="form-section" aria-labelledby="folder-avatar-title">
@@ -868,7 +889,7 @@
   </dialog>
 
   <!-- 新建 / 重命名收纳组：只有一个输入框 -->
-  <dialog id="dlg-text" class="sheet small">
+  <dialog id="dlg-text" class="sheet small" aria-labelledby="text-title">
     <form method="dialog">
       <header class="sheet-head"><h2 id="text-title"></h2></header>
       <div class="sheet-body">
@@ -885,7 +906,7 @@
   </dialog>
 
   <!-- 换新会话：选谁来给它交代情况 -->
-  <dialog id="dlg-fresh" class="sheet small">
+  <dialog id="dlg-fresh" class="sheet small" aria-labelledby="fresh-title">
     <form method="dialog">
       <header class="sheet-head"><h2 id="fresh-title"></h2></header>
       <div class="sheet-body">
@@ -903,9 +924,9 @@
   </dialog>
 
   <!-- 联合群：新建 -->
-  <dialog id="dlg-joint-create" class="sheet small">
+  <dialog id="dlg-joint-create" class="sheet small" aria-labelledby="joint-create-title">
     <form method="dialog">
-      <header class="sheet-head"><h2>新建联合群</h2></header>
+      <header class="sheet-head"><h2 id="joint-create-title">新建联合群</h2></header>
       <div class="sheet-body">
         <label class="form-row"><span>名字</span><input id="joint-create-name" maxlength="40" placeholder="比如：和小王一起对证书" autocomplete="off"></label>
         <label class="form-row"><span>你的称呼</span><input id="joint-create-owner" maxlength="20" placeholder="同事怎么称呼你，比如：小李" autocomplete="off"></label>
@@ -922,9 +943,9 @@
   </dialog>
 
   <!-- 联合群：邀请同事 -->
-  <dialog id="dlg-joint-invite" class="sheet small">
+  <dialog id="dlg-joint-invite" class="sheet small" aria-labelledby="joint-invite-title">
     <form method="dialog">
-      <header class="sheet-head"><h2>邀请同事加入联合群</h2></header>
+      <header class="sheet-head"><h2 id="joint-invite-title">邀请同事加入联合群</h2></header>
       <div class="sheet-body">
         <p class="hint">把邀请码通过微信等发给同事。它只显示在这台电脑上，不会进群消息，也不会发给任何 AI。</p>
         <div id="joint-invite-code" class="joint-code" tabindex="0">—</div>
@@ -941,9 +962,9 @@
   </dialog>
 
   <!-- 联合群：加入 -->
-  <dialog id="dlg-joint-join" class="sheet small">
+  <dialog id="dlg-joint-join" class="sheet small" aria-labelledby="joint-join-title">
     <form method="dialog">
-      <header class="sheet-head"><h2>加入联合群</h2></header>
+      <header class="sheet-head"><h2 id="joint-join-title">加入联合群</h2></header>
       <div class="sheet-body">
         <label class="form-row"><span>你在对方那里的称呼</span><input id="joint-join-owner" maxlength="20" placeholder="比如：小王" autocomplete="off"></label>
         <label class="form-row block"><span>邀请码</span><textarea id="joint-join-code" rows="3" placeholder="粘贴同事发来的邀请码（clawchat-join:…）" spellcheck="false"></textarea></label>
@@ -966,9 +987,9 @@
   </dialog>
 
   <!-- 联合群：主持方向对方要文件 -->
-  <dialog id="dlg-joint-want-file" class="sheet small">
+  <dialog id="dlg-joint-want-file" class="sheet small" aria-labelledby="joint-want-title">
     <form method="dialog">
-      <header class="sheet-head"><h2>向对方要一个文件</h2></header>
+      <header class="sheet-head"><h2 id="joint-want-title">向对方要一个文件</h2></header>
       <div class="sheet-body">
         <p class="hint">对方收到后会先问它那边老板，同意后才把文件发过来。文件内容不经过任何 AI。</p>
         <label class="form-row block"><span>用途（对方会看到）</span><textarea id="joint-want-purpose" rows="3" placeholder="比如：部署到测试服务器，麻烦发我一份" spellcheck="false"></textarea></label>
@@ -980,7 +1001,7 @@
   </dialog>
 
   <!-- 联合群：对方请我这边 AI 动手，等老板点头 -->
-  <dialog id="dlg-joint-action" class="sheet small">
+  <dialog id="dlg-joint-action" class="sheet small" aria-labelledby="joint-action-title">
     <form method="dialog">
       <header class="sheet-head"><h2 id="joint-action-title">对方想动手</h2></header>
       <div class="sheet-body" id="joint-action-body"></div>
@@ -991,9 +1012,9 @@
   </dialog>
 
   <!-- 联合群：主持方确认谁加入 -->
-  <dialog id="dlg-joint-approve" class="sheet small">
+  <dialog id="dlg-joint-approve" class="sheet small" aria-labelledby="joint-approve-title">
     <form method="dialog">
-      <header class="sheet-head"><h2>有人想加入联合群</h2></header>
+      <header class="sheet-head"><h2 id="joint-approve-title">有人想加入联合群</h2></header>
       <div class="sheet-body" id="joint-approve-body"></div>
       <footer class="sheet-foot">
         <div class="dlg-actions"><span class="spacer"></span><button type="button" id="btn-joint-approve-no" class="secondary">拒绝</button><button type="button" id="btn-joint-approve-yes" class="primary">同意</button></div>
@@ -1002,9 +1023,9 @@
   </dialog>
 
   <!-- 联合群：对方要文件，老板确认 -->
-  <dialog id="dlg-joint-file" class="sheet small">
+  <dialog id="dlg-joint-file" class="sheet small" aria-labelledby="joint-file-title">
     <form method="dialog">
-      <header class="sheet-head"><h2>对方想取一个文件</h2></header>
+      <header class="sheet-head"><h2 id="joint-file-title">对方想取一个文件</h2></header>
       <div class="sheet-body" id="joint-file-body"></div>
       <footer class="sheet-foot">
         <div class="dlg-actions"><span class="spacer"></span><button type="button" id="btn-joint-file-no" class="secondary">取消</button><button type="button" id="btn-joint-file-yes" class="primary">确认发送</button></div>
@@ -1013,9 +1034,9 @@
   </dialog>
 
   <!-- 联合群：收件箱 -->
-  <dialog id="dlg-joint-inbox" class="sheet">
+  <dialog id="dlg-joint-inbox" class="sheet" aria-labelledby="joint-inbox-title">
     <form method="dialog">
-      <header class="sheet-head"><h2>联合群收件箱</h2></header>
+      <header class="sheet-head"><h2 id="joint-inbox-title">联合群收件箱</h2></header>
       <div class="sheet-body" id="joint-inbox-body"></div>
       <footer class="sheet-foot">
         <div class="dlg-actions"><span class="spacer"></span><button type="button" class="secondary" id="btn-joint-inbox-close">完成</button></div>
@@ -1029,6 +1050,7 @@
   <script src="/i18n.js"></script>
   <script src="/matrix-glyphs.js"></script>
   <script src="/background-effects.js"></script>
+  <script src="/room-avatar-art.js"></script>
   <script src="/companion-sprites.js"></script>
   <script src="/chat-companions.js"></script>
   <script src="/manager-bot.js"></script>

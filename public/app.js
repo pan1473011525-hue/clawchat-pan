@@ -90,8 +90,15 @@ function storeSet(k, v) {
 }
 
 const API_COMPANION_KEY = 'clawchat.apiCompanionStyle';
+const AGENT_COMPANION_PREFIX = 'clawchat.agentCompanion.';
 const savedApiCompanion = storeGet(API_COMPANION_KEY);
-let apiCompanionStyle = CompanionSprites.apiStyles.find(({ kind }) => kind === savedApiCompanion)?.kind || 'api';
+let apiCompanionStyle = CompanionSprites.isApi(savedApiCompanion) ? savedApiCompanion : 'api';
+
+function agentCompanionOverride(id) {
+  const kind = storeGet(AGENT_COMPANION_PREFIX + id);
+  if (CompanionSprites.isShared(kind) || baseOf(id) === 'api' && CompanionSprites.isApi(kind)) return kind;
+  return null;
+}
 
 async function api(method, url, body) {
   const res = await fetch(url, {
@@ -177,15 +184,27 @@ function detectIcons(bust = '') {
 // 所以消息列表上下要留出它们的高度；输入框变高时，原来在最底下的话继续贴着最底下
 function trackChrome() {
   const chat = $('#chat');
+  const head = $('#room-head');
+  const composer = $('#composer');
+  const roof = composer.querySelector('.composer-roof');
+  const input = $('#input');
   const sync = () => {
     const stay = nearBottom() && !liveAnchor(); // 正在看展开的过程时不拽到最底下
-    chat.style.setProperty('--head-h', `${$('#room-head').offsetHeight}px`);
-    chat.style.setProperty('--composer-h', `${$('#composer').offsetHeight}px`);
+    chat.style.setProperty('--head-h', `${head.offsetHeight}px`);
+    // 键盘弹出时，先压缩伙伴区。按固定行占用的高度为多行草稿留出滚动区。
+    const fixed = composer.scrollHeight - roof.offsetHeight - input.offsetHeight;
+    const available = `${Math.max(0, chat.clientHeight - head.offsetHeight - fixed)}px`;
+    if (composer.style.getPropertyValue('--composer-input-space') !== available) {
+      composer.style.setProperty('--composer-input-space', available);
+      if (input.parentElement.classList.contains('mirrored')) renderInputMirror();
+    }
+    chat.style.setProperty('--composer-h', `${composer.offsetHeight}px`);
     if (stay) scrollToBottom();
   };
   const ro = new ResizeObserver(sync);
-  ro.observe($('#room-head'));
-  ro.observe($('#composer'));
+  ro.observe(chat);
+  ro.observe(head);
+  ro.observe(composer);
 }
 
 // ---------------- 文件路径：悬停看缩略图，点击在访达中显示 ----------------
@@ -640,19 +659,30 @@ const EFFORT_HINT = {
   ultra: tr('最深，还会自动把任务拆给帮手'),
 };
 
+function modelChoice(agent, id) {
+  if (AGENT_ENGINE[agent] === 'gemini' && S.engines.gemini?.authMode === 'subscription' && id === 'auto') return '';
+  return id || '';
+}
+
 function effortsFor(agent, modelId) {
   const e = S.engines[AGENT_ENGINE[agent]] || {};
   if (baseOf(agent) === 'claude') return e.efforts || [];
   if (baseOf(agent) === 'dsh') modelId = e.defaultModel;
-  return e.models?.find((m) => m.id === (modelId || e.defaultModel))?.efforts || [];
+  return e.models?.find((m) => m.id === (modelChoice(agent, modelId) || e.defaultModel))?.efforts || [];
+}
+
+function defaultEffortForModel(agent, modelId) {
+  const engine = AGENT_ENGINE[agent];
+  const e = S.engines[engine] || {};
+  const choice = modelChoice(agent, modelId);
+  const selected = choice || e.defaultModel;
+  const useEngineDefault = engine === 'gemini' ? !choice : selected === e.defaultModel;
+  return (useEngineDefault && e.defaultEffort) || e.models?.find((m) => m.id === selected)?.defaultEffort || '';
 }
 
 function effortSelectHtml(agent, modelId, current, attrs = '') {
-  const e = S.engines[AGENT_ENGINE[agent]] || {};
   const list = effortsFor(agent, modelId);
-  // 没在设置里指定时，用的是模型自己的默认强度（Codex、DeepSeek 的模型目录里带着）
-  const selected = modelId || e.defaultModel;
-  const fallback = (selected === e.defaultModel && e.defaultEffort) || e.models?.find((m) => m.id === selected)?.defaultEffort || '';
+  const fallback = defaultEffortForModel(agent, modelId);
   const def = fallback ? tr('默认 · {label}', { label: EFFORT_LABEL[fallback] || fallback }) : tr('默认');
   const opts = [{ id: '', name: def, hint: tr('跟随自己的设置') }, ...list.map((id) => ({ id, name: EFFORT_LABEL[id] || id, hint: EFFORT_HINT[id] || '' }))];
   return `<select ${attrs} aria-label="${esc(tr('思考'))}">${opts
@@ -1041,6 +1071,7 @@ function askText({ title, label, value = '', ok }) {
 }
 
 function modelSelectHtml(agent, current, attrs = '', allowCustom = false) {
+  current = modelChoice(agent, current);
   const opts = modelOptions(agent);
   // 列表外的（手动填过的新模型）也显示出来
   const canCustomize = allowsCustomModel(agent);
@@ -1058,16 +1089,19 @@ function modelSelectHtml(agent, current, attrs = '', allowCustom = false) {
 
 function avatarHtml(who, extra = '') {
   if (who === 'user') return `<span class="avatar av-user">${tr('我')}</span>`;
-  const j = S.jointMembers?.[who]; // 联合群成员：对方成员右下角标对方老板
-  if (j) {
-    // 协议里给的是 agentId / engine，base 是旧字段；Codex 的 engine 叫 codex，头像用 gpt
-    const base = j.agentId || j.base || (j.engine === 'codex' ? 'gpt' : j.engine) || 'claude';
-    return j.mine
-      ? `<span class="avatar av-${esc(baseOf(base))}" ${extra}></span>`
-      : `<span class="avatar av-${esc(baseOf(base))} joint" data-owner="${esc(String(j.owner || '?').slice(0, 1))}" ${extra}></span>`;
+  const joint = S.jointMembers?.[who];
+  // 协议里给的是 agentId / engine，base 是旧字段；Codex 的 engine 叫 codex，头像用 gpt。
+  const agent = joint ? joint.agentId || joint.base || (joint.engine === 'codex' ? 'gpt' : joint.engine) || 'claude' : who;
+  const skin = (!joint || joint.mine) && agentCompanionOverride(agent);
+  const css = skin ? 'av-companion' : 'av-' + esc(baseOf(agent));
+  if (joint && !joint.mine) {
+    return `<span class="avatar ${css} joint" data-owner="${esc(String(joint.owner || '?').slice(0, 1))}" ${extra}></span>`;
   }
-  const n = cloneInfo(who)?.n; // 多开的：用本体的头像，右下角标上几号
-  return n ? `<span class="avatar av-${esc(baseOf(who))} clone" data-n="${n}" ${extra}></span>` : `<span class="avatar av-${esc(who)}" ${extra}></span>`;
+  const portrait = skin ? CompanionSprites.portrait(skin) : '';
+  const n = !joint && cloneInfo(who)?.n;
+  return n
+    ? `<span class="avatar ${css} clone" data-n="${n}" ${extra}>${portrait}</span>`
+    : `<span class="avatar ${css}" ${extra}>${portrait}</span>`;
 }
 
 function userAvatarHtml() {
@@ -1865,6 +1899,7 @@ function applyAgents(agents) {
   renderShell();
   keepBottom(renderMessages);
   renderEngines();
+  if ($('#dlg-settings[open] [data-panel="personalization"]:not([hidden])')) renderAgentCompanionSettings();
 }
 
 async function submitMemberName(event) {
@@ -2022,7 +2057,13 @@ async function refreshUsage() {
 function convAvatar(c) {
   if (c.dm) return `<span class="conv-avatar">${avatarHtml(c.dm)}</span>`;
   if (!c.room.joint && c.room.members.length === 1) return `<span class="conv-avatar">${avatarHtml(c.room.members[0])}</span>`;
-  return `<span class="conv-avatar">${roomAvatarMark(c.room)}</span>`;
+  const group = esc(tr('群聊'));
+  return `<span class="conv-avatar">${roomAvatarMark(c.room)}<span class="conv-group-mark" role="img" aria-label="${group}" title="${group}">${uiIcon('group-chat', 13)}</span></span>`;
+}
+
+function conversationPinHtml() {
+  const label = esc(tr('已置顶'));
+  return `<span class="conv-pin" title="${label}" role="img" aria-label="${label}">${uiIcon('pin', 14)}</span>`;
 }
 
 function sidebarDisclosure(open, target, id, label, title = label) {
@@ -2045,7 +2086,7 @@ function convItemHtml(c, extra = {}) {
     : '';
   const name = c.dm ? `${esc(agentLabel(c.dm))}<span class="dm-tag">${tr('私聊')}</span>` : esc(convTitle(c));
   const pin = !c.dm && c.room.pinnedAt && !c.room.archivedAt
-    ? `<span class="conv-pin" title="${esc(tr('已置顶'))}" role="img" aria-label="${esc(tr('已置顶'))}">${uiIcon('pin', 14)}</span>` : '';
+    ? conversationPinHtml() : '';
   const drag = extra.drag ? ` draggable="true" data-drag-scope="${esc(extra.drag.scope)}" data-drag-key="${esc(extra.drag.key)}"` : '';
   const contents = `${convAvatar(c)}
     <span class="conv-meta">
@@ -2218,8 +2259,10 @@ function roomAvatarMark(room) {
   if (image) return `<img class="room-avatar-mark" alt="" src="${esc(image)}">`;
   const preset = S.roomAvatarPresets?.find(([id]) => id === avatar?.preset);
   const [color] = AVATAR_COLORS[preset?.[3] ?? avatarColor({ id: room.id || room.name })];
+  const art = preset && RoomAvatarArt.image(preset[0]);
   const mark = preset?.[1] || graphemes(room.name?.trim() || '')[0]?.toUpperCase() || '字';
-  return `<span class="room-avatar-mark" aria-hidden="true" style="--room-avatar-color:${color}">${esc(mark)}</span>`;
+  const content = art ? `<img class="room-avatar-art" src="${art}" alt="">` : esc(mark);
+  return `<span class="room-avatar-mark" aria-hidden="true" style="--room-avatar-color:${color}">${content}</span>`;
 }
 
 // 自定义过的（右键「更换头像…」）优先：图片 > 内置图标 > 自己写的字 > 组名的第一个字
@@ -2989,6 +3032,53 @@ function setHtml(el, html) {
   el.innerHTML = html;
 }
 
+function fillCompanionPicker(group, choices, selected, choose, showPortraits = false) {
+  const name = esc(group.id);
+  setHtml(group, choices.map(({ kind, name: label }) => {
+    const portrait = showPortraits ? CompanionSprites.portrait(kind) : '';
+    const badge = CompanionSprites.isManager(kind) ? '<span class="companion-work-badge" aria-hidden="true"></span>' : '';
+    return `<label class="pixel-choice">
+      <input type="radio" name="${name}" value="${esc(kind)}">
+      <span class="pixel-choice-preview">
+        <span class="pixel-choice-specimen">${portrait}<span class="pixel-choice-figure">
+          <img src="${CompanionSprites.image(kind)}" alt="" width="48" height="48">${badge}
+        </span></span>
+        <small>${esc(label)}</small>
+        <span class="pixel-choice-check" aria-hidden="true">${uiIcon('check', 14)}</span>
+      </span>
+    </label>`;
+  }).join(''));
+  for (const radio of group.querySelectorAll('input[type="radio"]')) radio.checked = radio.value === selected;
+  group.onchange = (event) => {
+    const radio = event.target;
+    if (!(radio instanceof HTMLInputElement) || radio.type !== 'radio' || !radio.checked) return;
+    event.stopPropagation();
+    choose(radio.value);
+  };
+}
+
+function renderAgentCompanionSettings() {
+  const owner = $('#agent-companion-owner');
+  const ids = modelAgents(AGENT_IDS.filter(id => !S.agents[id]?.remote));
+  const id = ids.includes(owner.value) ? owner.value : 'api';
+  setHtml(owner, ids.map(agent => `<option value="${esc(agent)}">${esc(agentLabel(agent))}</option>`).join(''));
+  owner.value = id;
+  const base = baseOf(id);
+  const defaults = base === 'api' ? CompanionSprites.apiStyles : [{ kind: base, name: tr('默认造型') }];
+  const choice = agentCompanionOverride(id) || (base === 'api' ? apiCompanionStyle : base);
+  fillCompanionPicker($('#agent-companion-style'), [...defaults, ...CompanionSprites.sharedStyles], choice, (kind) => {
+    storeSet(AGENT_COMPANION_PREFIX + id, kind === base && base !== 'api' ? '' : kind);
+    if (id === 'api' && CompanionSprites.isApi(kind)) {
+      apiCompanionStyle = kind;
+      storeSet(API_COMPANION_KEY, kind);
+    }
+    renderConvs();
+    renderShell();
+    keepBottom(renderMessages);
+    renderMemberNames();
+  });
+}
+
 function renderShell() {
   const conv = currentConv();
   const manager = managerChatActive();
@@ -3344,7 +3434,7 @@ function messageHtml(roomId, m, prev, conv) {
     // 联合群里把自己发的标成「你」，和对方老板的消息区分开
     const mineName = m.managerTaskId ? `<div class="msg-name">${esc(tr('{name} · 代你派单', { name: managerName() }))}</div>`
       : jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
-    const avatar = m.managerTaskId ? managerAvatar(16) : userAvatarHtml();
+    const avatar = m.managerTaskId ? managerAvatar() : userAvatarHtml();
     return `${sep}<div class="msg user" data-seq="${m.seq}">${avatar}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(attachmentRoot, m.images)}${filesHtml(attachmentRoot, m.files)}${text}${actions}</div></div>`;
   }
   const dur = m.durationMs ? tr('用时 {time}', { time: fmtDur(m.durationMs) }) : '';
@@ -3851,10 +3941,29 @@ function waitingForPermission(run) {
   return !run.side && [...S.permissions.values()].some((ask) => ask.roomId === run.roomId && ask.agent === run.agent);
 }
 
+function companionPose(task) {
+  if (!task) return 'resting';
+  if (!task.working) return 'waiting';
+  const kind = S.live.get(liveKey(task.run))?.at(-1)?.kind;
+  return !kind || kind === 'think' || kind === 'compact' ? 'thinking' : 'working';
+}
+
+function agentCompanionKind(id) {
+  const joint = S.jointMembers?.[id];
+  const owner = joint?.agentId || id;
+  const base = baseOf(owner);
+  const custom = (!joint || joint.mine) && agentCompanionOverride(owner);
+  return custom || (base === 'api' ? apiCompanionStyle : base);
+}
+
 function syncChatEffects(conv = currentConv(), runs = conv ? convRuns(conv) : []) {
+  const showCompanions = Appearance.backgroundEffect('companions');
   if (!conv) {
-    ChatBackground.setWorking(managerChatActive() && managerIsWorking());
-    ChatCompanions.update('', []);
+    const managerChat = managerChatActive();
+    ChatBackground.setWorking(managerChat && managerIsWorking());
+    const partner = managerChat && showCompanions && managerCompanion(true);
+    if (partner) ChatCompanions.update(MANAGER_CHAT_KEY, [partner], $('#manager-companion-roof'));
+    else ChatCompanions.update('', []);
     return;
   }
   const visibleRuns = new Map();
@@ -3863,23 +3972,27 @@ function syncChatEffects(conv = currentConv(), runs = conv ? convRuns(conv) : []
     if (!visibleRuns.has(run.agent) || working) visibleRuns.set(run.agent, { run, working });
   }
   ChatBackground.setWorking([...visibleRuns.values()].some(task => task.working));
-  if (!Appearance.backgroundEffect('companions')) {
+  if (!showCompanions || conv.room.archivedAt) {
     ChatCompanions.update('', []);
     return;
   }
   const members = new Set(conv.dm ? [conv.dm] : conv.room.members);
   for (const id of visibleRuns.keys()) members.add(id);
-  ChatCompanions.update(conv.key, modelAgents(members).map(id => {
+  const roster = modelAgents(members).map(id => {
     const task = visibleRuns.get(id);
-    const kind = baseOf(S.jointMembers?.[id]?.agentId || id);
     return {
       id,
-      kind: kind === 'api' ? apiCompanionStyle : kind,
+      kind: agentCompanionKind(id),
       name: jointDisplayFor(conv.room, id),
       model: task?.run.model ? modelLabel(task.run.model) : '',
-      pose: task ? (task.working ? 'working' : 'waiting') : 'idle',
+      pose: companionPose(task),
     };
-  }));
+  });
+  if (!conv.dm && (conv.room.joint || conv.room.members.length > 1)) {
+    const partner = managerCompanion(false);
+    if (partner) roster.push(partner);
+  }
+  ChatCompanions.update(conv.key, roster);
 }
 
 function idleText(r, key) {
@@ -4077,10 +4190,10 @@ function renderLive() {
   renderStopControls(conv);
 }
 
-// 输入框上沿左边只有一个停止按钮。多位在干活时，可以去各自的工作卡片单独停止。
+// 停止按钮靠在输入区右上方。多位在干活时，可以去各自的工作卡片单独停止。
 function renderStopControls(conv) {
   const box = $('#stop-controls');
-  const runs = conv ? S.runs.filter((r) => r.roomId === conv.roomId) : [];
+  const runs = !conv ? [] : (isNarrow() ? convRuns(conv) : S.runs.filter((r) => r.roomId === conv.roomId));
   box.hidden = runs.length === 0;
   const who = stopControlWho;
   if (runs.length === 1) {
@@ -4091,7 +4204,6 @@ function renderStopControls(conv) {
     const faces = [...new Set(runs.map((r) => r.agent))].map((a) => avatarHtml(a)).join('');
     setHtml(box, `<button class="chip danger strong" data-stop="" title="${esc(tr('{names} 正在干活。要单独停某一位，点它气泡里的「停止」', { names: runs.map(who).join(LIST_SEP) }))}"><span class="chip-stack">${faces}</span>${tr('全部停止')}</button>`);
   } else setHtml(box, '');
-  updateSendButton(); // 有人在干活、输入框空着时，手机上的发送键要变成停止
 }
 
 // ---------------- 消息区的滚动条和「回到最新」按钮 ----------------
@@ -4511,7 +4623,10 @@ function bindMobileViewport() {
   // 横竖屏切换后提示语长短可能不一样；输入框的最大高度也跟着窄/宽屏变一下
   window.addEventListener('resize', () => {
     const conv = currentConv();
-    if (conv && !$('#chat').hidden) renderTargets(conv.room, conv.dm);
+    if (conv && !$('#chat').hidden) {
+      renderTargets(conv.room, conv.dm);
+      renderStopControls(conv);
+    }
     if (!isNarrow()) closeAtPanel();
     fitAtPanel();
     autoGrow();
@@ -5184,54 +5299,20 @@ function addFiles(files) {
 // ---------------- 输入与操作 ----------------
 
 function updateSendButton() {
-  const el = $('#input');
-  const hasText = !!el.value.trim();
+  const hasText = !!$('#input').value.trim();
   const uploading = S.attachments.some((a) => a.status === 'uploading');
   const ready = S.attachments.some((a) => a.status === 'done');
-  const conv = currentConv();
-  const runs = conv ? convRuns(conv) : [];
-  // 手机上：这个聊天里有人干活、输入框空着、也没有待发的图片时，发送键变成停止键
-  const stopping = isNarrow() && !S.editMsg && runs.length > 0 && !hasText && S.attachments.length === 0;
-  const btn = $('#btn-send');
-  btn.classList.toggle('stopping', stopping);
-  btn.disabled = stopping ? false : uploading || (!hasText && !ready);
-  if (stopping) {
-    const label = runs.length > 1 ? tr('全部停止') : tr('停止 {name}', { name: stopControlWho(runs[0]) });
-    btn.title = label;
-    btn.setAttribute('aria-label', label);
-  } else {
-    btn.title = tr('发送（Enter）');
-    btn.setAttribute('aria-label', tr('发送'));
-  }
+  $('#btn-send').disabled = uploading || (!hasText && !ready);
 }
 
 function stopControlWho(r) {
   return r.side ? tr('{name} 分身', { name: agentName(r.agent) }) : r.dm ? tr('{name}（私聊）', { name: agentName(r.agent) }) : agentName(r.agent);
 }
 
-// 手机上发送键兼做停止：一位就停它，几位就全部停（和原来「停止」那一行一样）
-function stopFromSend() {
-  const conv = currentConv();
-  if (!conv) return;
-  const runs = convRuns(conv);
-  if (!runs.length) return updateSendButton();
-  const btn = $('#btn-send');
-  btn.disabled = true;
-  const body = runs.length === 1 ? { agent: runs[0].agent, only: runs[0].side ? 'side' : 'main' } : {};
-  api('POST', `/api/rooms/${conv.roomId}/stop`, body).catch((err) => {
-    toast(err.message);
-    updateSendButton();
-  });
-}
-
 function autoGrow() {
   const el = $('#input');
   el.style.height = 'auto';
-  const full = el.scrollHeight;
-  // 键盘弹出时沿用窄屏的高度限制，输入栏底部的操作仍然可见。
-  const max = parseFloat(getComputedStyle(el).maxHeight) || 240;
-  el.style.height = `${Math.min(full, max)}px`;
-  el.style.overflowY = full > max ? 'auto' : 'hidden';
+  el.style.height = `${el.scrollHeight}px`;
   renderInputMirror();
   updateSendButton();
 }
@@ -5303,7 +5384,7 @@ function renderMirror(el, mirror) {
   if (!found) return void (mirror.textContent = '');
   // 最后是换行时补一个空格，不然垫层少一行
   mirror.innerHTML = html + esc(text.slice(last)) + (text.endsWith('\n') ? ' ' : '');
-  mirror.style.overflowY = el.style.overflowY === 'auto' ? 'scroll' : 'hidden'; // Windows 的滚动条占宽度，两边要一样宽
+  mirror.style.overflowY = el.scrollHeight > el.clientHeight ? 'scroll' : 'hidden'; // Windows 的滚动条占宽度，两边要一样宽
   mirror.scrollTop = el.scrollTop;
 }
 
@@ -6095,6 +6176,7 @@ const CHECK_SVG = uiIcon('check', 15);
 
 // 现在实际用的模型、思考强度的名字（「默认」就显示默认对应的那个）
 function modelShortName(agent, id) {
+  id = modelChoice(agent, id);
   if (id) {
     const model = modelOptions(agent).find((o) => o.id === id);
     if (model) return model.name;
@@ -6107,9 +6189,7 @@ function modelShortName(agent, id) {
 function effortShortName(agent, modelId, id) {
   if (id) return EFFORT_LABEL[id] || id;
   if (!effortsFor(agent, modelId).length) return '';
-  const e = S.engines[AGENT_ENGINE[agent]] || {};
-  const selected = modelId || e.defaultModel;
-  const def = (selected === e.defaultModel && e.defaultEffort) || e.models?.find((m) => m.id === selected)?.defaultEffort || '';
+  const def = defaultEffortForModel(agent, modelId);
   return def ? EFFORT_LABEL[def] || def : '';
 }
 
@@ -6165,7 +6245,7 @@ function openModelMenu(agent, chip) {
   const ai = aiTierFor(conv.room, agent, owner);
   const room = withAiTier(owner, agent, owner);
   const opts = modelOptions(agent);
-  let cur = room.models?.[agent] || '';
+  let cur = modelChoice(agent, room.models?.[agent]);
   const canCustomize = allowsCustomModel(agent);
   if (cur && !opts.some((o) => o.id === cur)) {
     if (canCustomize) opts.push({ id: cur, name: tr('{name}（自定义）', { name: cur }) });
@@ -6345,6 +6425,7 @@ function showSettingsTab(tab) {
   document.querySelectorAll('#dlg-settings [data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== tab));
   if (changed) $('#dlg-settings .prefs-body').scrollTop = 0; // 换一页从头看，别沿用上一页滚到的位置
   if (changed && !reduceMotion()) replay(panel, 'enter');
+  if (tab === 'personalization') renderAgentCompanionSettings();
   if (tab === 'engines') refreshEngines(true);
 }
 
@@ -7432,8 +7513,11 @@ function renderRoomAvatarPicker() {
 function fillRoomAvatarPicker(room) {
   roomAvatarDraft = room?.avatar || null;
   const options = [['', '字', '群名首字'], ...(S.roomAvatarPresets || [])];
-  setHtml($('#room-avatar-options'), options.map(([id, mark, label]) => `<button type="button" class="avatar-option" data-avatar-preset="${esc(id)}" title="${esc(tr(label))}" aria-pressed="false">
-    <span aria-hidden="true">${esc(mark)}</span><small>${esc(tr(label))}</small></button>`).join(''));
+  setHtml($('#room-avatar-options'), options.map(([id, mark, label]) => {
+    const preview = roomAvatarMark({ id: S.editing, name: mark, avatar: id ? { preset: id } : null });
+    return `<button type="button" class="avatar-option" data-avatar-preset="${esc(id)}" title="${esc(tr(label))}" aria-pressed="false">
+      ${preview}<small>${esc(tr(label))}</small></button>`;
+  }).join(''));
   $('#btn-room-avatar-upload').disabled = false;
   renderRoomAvatarPicker();
 }
@@ -8513,14 +8597,7 @@ function bind() {
       if (name === 'companions') syncChatEffects();
     };
   }
-  const apiCompanion = $('#api-companion-style');
-  apiCompanion.replaceChildren(...CompanionSprites.apiStyles.map(({ kind, name }) => new Option(name, kind)));
-  apiCompanion.value = apiCompanionStyle;
-  apiCompanion.onchange = () => {
-    apiCompanionStyle = apiCompanion.value;
-    storeSet(API_COMPANION_KEY, apiCompanionStyle);
-    syncChatEffects();
-  };
+  $('#agent-companion-owner').onchange = renderAgentCompanionSettings;
   const fontSize = $('#chat-font-size');
   const fontValue = $('#chat-font-value');
   const paintFontSlider = () => {
@@ -8910,7 +8987,10 @@ function bind() {
     if (!b || !conv) return;
     b.disabled = true;
     // data-stop 为空就是全部停止
-    api('POST', `/api/rooms/${conv.roomId}/stop`, b.dataset.stop ? { agent: b.dataset.stop, only: b.dataset.only } : {}).catch((err) => toast(err.message));
+    api('POST', `/api/rooms/${conv.roomId}/stop`, b.dataset.stop ? { agent: b.dataset.stop, only: b.dataset.only } : {}).catch((err) => {
+      b.disabled = false;
+      toast(err.message);
+    });
   });
   $('#live').addEventListener('click', (e) => {
     const go = e.target.closest('[data-goto]');
@@ -9080,7 +9160,7 @@ function bind() {
       closeAtPanel();
     }
   });
-  $('#btn-send').onclick = () => ($('#btn-send').classList.contains('stopping') ? stopFromSend() : sendMessage());
+  $('#btn-send').onclick = () => sendMessage();
   window.addEventListener('focus', () => {
     refreshEngines(); // 切回窗口时顺便看看有没有新模型
     if (S.current && S.unread.get(S.current)) {
@@ -9172,7 +9252,7 @@ function syncJointMentionChips(room) {
   }
 }
 
-// 底部 @ 快捷按钮用最新称呼。联合群保留「成员·主人」全名。
+// 底部 @ 快捷按钮同步头像和称呼，联合群保留「成员·主人」全名。
 function syncQuickMentions(room) {
   const tools = $('#group-tools');
   if (!tools) return;
@@ -9187,6 +9267,11 @@ function syncQuickMentions(room) {
     btn.title = `@${label}`;
     const name = btn.querySelector('.chip-name');
     if (name) name.textContent = `@${label}`;
+    const portrait = avatarHtml(m?.key || id);
+    if (btn._mentionAvatar !== portrait) {
+      btn.querySelector('.avatar').outerHTML = portrait;
+      btn._mentionAvatar = portrait;
+    }
   }
 }
 

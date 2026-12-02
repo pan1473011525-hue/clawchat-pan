@@ -16,8 +16,17 @@ if (process.argv.includes('acp')) {
 if (process.argv[2] === 'update') { process.stdout.write('Already up to date (1.4.10-fake)\n'); process.exit(0); }
 // 检测程序时会跑 agy models 问账号能用哪些模型（每行「编号<Tab>显示名」）；FAKE_AGY_MODELS 可以换成别的列表测
 if (process.argv[2] === 'models') {
+  const defaults = [
+    'gemini-4-neon-high\tGemini 4 Neon (High)',
+    'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)',
+    'gemini-4-neon-medium\tGemini 4 Neon (Medium)',
+    'gemini-4-neon-low\tGemini 4 Neon (Low)',
+    'gemini-3.8-flash-high\tGemini 3.8 Flash (High)',
+    'gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)',
+    'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)',
+  ].join('\n') + '\n';
   process.stdout.write('Fetching available models...\n');
-  process.stdout.write(process.env.FAKE_AGY_MODELS || 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\ngemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\ngemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n');
+  process.stdout.write(process.env.FAKE_AGY_MODELS || defaults);
   process.exit(0);
 }
 if (process.argv.includes('-p') && process.argv.includes('/usage')) {
