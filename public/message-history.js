@@ -1,4 +1,4 @@
-// 对话历史从服务器取轻量索引，点击后沿用聊天里的原消息跳转。
+// 群聊从服务器取轻量索引，总管用当前聊天里已加载的请求。
 function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
   const track = root.querySelector('.history-marks');
   const card = root.querySelector('.history-card');
@@ -7,6 +7,7 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
   const rows = card.querySelector('.history-entries');
   const touch = matchMedia('(pointer: coarse)');
   let conversation = null;
+  let entries = [];
   let grouped = false;
   let marks = new Map();
   let active = null;
@@ -14,8 +15,12 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
   let cardMark = null;
   let expanded = false;
   let frame = 0;
+  let hoverFrame = 0;
+  let pointerY = null;
+  let highlighted = [];
 
-  const keyOf = (entry) => grouped ? new Date(entry.ts).toDateString() : String(entry.seq);
+  const entryKey = (entry) => String(entry.id ?? entry.seq);
+  const keyOf = (entry) => grouped ? new Date(entry.ts).toDateString() : entryKey(entry);
   const summary = (entry) => plainSnippet(entry.text, 140) || (entry.image ? tr('[图片]') : tr('消息'));
   const label = ({ entries }) => grouped
     ? [fmtDate(new Date(entries[0].ts), true), tr('这天有 {n} 条发言', { n: entries.length })]
@@ -53,7 +58,7 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
       rows.innerHTML = mark.entries.map((entry) => {
         const d = new Date(entry.ts);
         const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-        return `<button type="button" class="history-entry" data-history-seq="${entry.seq}"><time>${hm}</time><span>${esc(summary(entry))}</span></button>`;
+        return `<button type="button" class="history-entry" data-history-entry="${esc(entryKey(entry))}"><time>${hm}</time><span>${esc(summary(entry))}</span></button>`;
       }).join('');
       rows.scrollTop = 0;
     }
@@ -81,7 +86,6 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
 
   function updateActive() {
     if (root.hidden || !marks.size || !root.clientHeight) return;
-    const entries = conversation.entries;
     const elements = messages.querySelectorAll('.msg[data-seq]');
     const view = root.getBoundingClientRect();
     const center = view.top + view.height / 2;
@@ -110,11 +114,40 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
     });
   }
 
+  function paintHover() {
+    const next = [];
+    const first = pointerY !== null && track.firstElementChild?.getBoundingClientRect();
+    if (first?.height) {
+      // 按指针的实际位置计算，三格之外恢复原长，右端交给 CSS 固定。
+      const position = (pointerY - first.top) / first.height - 0.5;
+      const end = Math.min(track.children.length - 1, Math.floor(position + 3));
+      for (let i = Math.max(0, Math.ceil(position - 3)); i <= end; i++) {
+        const button = track.children[i];
+        const strength = 1 - Math.abs(position - i) / 3;
+        button.style.setProperty('--history-hover', strength.toFixed(3));
+        next.push(button);
+      }
+      const button = track.children[Math.round(position)];
+      if (!expanded && button) showCard(markAt(button));
+    }
+    for (const button of highlighted) if (!next.includes(button)) button.style.removeProperty('--history-hover');
+    highlighted = next;
+  }
+
+  function scheduleHover() {
+    if (hoverFrame) return;
+    hoverFrame = requestAnimationFrame(() => {
+      hoverFrame = 0;
+      paintHover();
+    });
+  }
+
   function render(force = false) {
-    const entries = conversation?.entries || [];
     root.hidden = entries.length < 2;
     if (root.hidden) {
       closeCard();
+      pointerY = null;
+      scheduleHover();
       marks.clear();
       track.replaceChildren();
       active = tabStop = null;
@@ -129,7 +162,7 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
     }
     const focused = track.contains(document.activeElement) ? document.activeElement.dataset.historyMark : null;
     const openKey = expanded ? cardMark.key : null;
-    const focusedSeq = expanded ? document.activeElement.dataset.historySeq : null;
+    const focusedEntry = expanded ? document.activeElement.dataset.historyEntry : null;
     const rowsScroll = rows.scrollTop;
     closeCard();
     grouped = needsGroups;
@@ -145,6 +178,10 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'history-mark';
+      const line = document.createElement('span');
+      line.className = 'history-mark-line';
+      line.setAttribute('aria-hidden', 'true');
+      button.append(line);
       button.tabIndex = -1;
       button.dataset.historyMark = mark.key;
       button.setAttribute('aria-label', label(mark).join(' · '));
@@ -162,9 +199,20 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
     if (savedDay) {
       showCard(savedDay, true);
       rows.scrollTop = rowsScroll;
-      if (focusedSeq !== undefined && focusedSeq !== null) rows.querySelector(`[data-history-seq="${focusedSeq}"]`)?.focus({ preventScroll: true });
+      if (focusedEntry) rows.querySelector(`[data-history-entry="${CSS.escape(focusedEntry)}"]`)?.focus({ preventScroll: true });
     }
     scheduleActive();
+    if (pointerY !== null) scheduleHover();
+  }
+
+  function setEntries(next) {
+    const unchanged = entries.length === next.length && entries.every((entry, index) => {
+      const other = next[index];
+      return entry.seq === other.seq && entry.id === other.id && entry.ts === other.ts && entry.text === other.text && entry.image === other.image;
+    });
+    if (unchanged) return scheduleActive();
+    entries = next;
+    render(true);
   }
 
   async function refresh() {
@@ -172,17 +220,16 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
     if (!state) return;
     const request = ++state.request;
     try {
-      const more = await loadEntries(state.conv, state.entries.at(-1)?.seq);
+      const more = await loadEntries(state.conv, entries.at(-1)?.seq);
       if (conversation !== state || request !== state.request || !more.length) return;
-      state.entries = state.entries.concat(more);
-      render(true);
+      setEntries(entries.concat(more));
     } catch {} // 索引读取失败时保留已有刻度，消息列表仍然可用。
   }
 
   function setConversation(conv, reset = false) {
     if (!reset && conv?.key === conversation?.conv.key) return;
-    conversation = conv ? { conv, entries: [], request: 0 } : null;
-    render(true);
+    conversation = conv ? { conv, request: 0 } : null;
+    setEntries([]);
     if (conversation) refresh();
   }
 
@@ -190,11 +237,16 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
     return marks.get(target.closest('[data-history-mark]')?.dataset.historyMark);
   }
 
-  track.addEventListener('pointerover', (e) => {
-    const mark = markAt(e.target);
-    if (mark && !expanded && e.pointerType !== 'touch') showCard(mark);
-  });
+  function followPointer(e) {
+    if (e.pointerType === 'touch') return;
+    pointerY = e.clientY;
+    scheduleHover();
+  }
+  track.addEventListener('pointerover', followPointer);
+  track.addEventListener('pointermove', followPointer);
   track.addEventListener('pointerleave', () => {
+    pointerY = null;
+    scheduleHover();
     if (!expanded) closeCard();
     scheduleActive();
   });
@@ -207,11 +259,14 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
   track.addEventListener('focusout', (e) => {
     if (!expanded && !track.contains(e.relatedTarget) && !track.matches(':hover')) closeCard();
   });
-  track.addEventListener('scroll', positionCard, { passive: true });
+  track.addEventListener('scroll', () => {
+    positionCard();
+    if (pointerY !== null) scheduleHover();
+  }, { passive: true });
 
   root.addEventListener('click', async (e) => {
     const mark = markAt(e.target);
-    const row = e.target.closest('[data-history-seq]');
+    const row = e.target.closest('[data-history-entry]');
     if (!mark && !row) return;
     if (mark && grouped) {
       if (expanded && cardMark === mark) closeCard();
@@ -221,8 +276,10 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
       }
       return;
     }
+    const entry = row ? cardMark?.entries.find((item) => entryKey(item) === row.dataset.historyEntry) : mark.entries[0];
+    if (!entry) return;
     closeCard();
-    const message = await jump(row ? Number(row.dataset.historySeq) : mark.entries[0].seq);
+    const message = await jump(entry);
     if (!e.detail && message?.isConnected) {
       message.tabIndex = -1;
       message.focus({ preventScroll: true });
@@ -241,6 +298,8 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
       if (expanded) closeCard();
       next.focus();
     }
+    pointerY = null;
+    scheduleHover();
     e.preventDefault();
     e.stopPropagation();
   });
@@ -259,5 +318,5 @@ function bindMessageHistory({ root, scroller, messages, loadEntries, jump }) {
   resize.observe(root);
   resize.observe(messages);
   touch.addEventListener('change', () => render());
-  return { setConversation, refresh };
+  return { setConversation, setEntries, refresh };
 }

@@ -59,7 +59,7 @@ const Appearance = (() => {
   function bindPointerLight() {
     const composer = document.querySelector('#composer .composer-row');
     const canTrack = matchMedia('(any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference)');
-    const controls = 'button, .conv-item, .search, .msg-file, .find-item, .mention-item';
+    const controls = 'button:not(.history-mark), .conv-item, .search, .msg-file, .find-item, .mention-item';
     const hoverAttr = 'data-ui-hover-light';
     const rimAttr = 'data-ui-rim-light';
     let frame = 0;

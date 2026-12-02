@@ -3087,6 +3087,7 @@ function renderShell() {
   $('#welcome').hidden = !!conv || manager;
   $('#chat').hidden = !conv;
   $('#manager-chat').hidden = !manager;
+  if (!manager) managerMessageHistory.setEntries([]);
   const archived = !!conv?.room.archivedAt;
   $('#chat').classList.toggle('archived', archived);
   $('#archive-note').hidden = !archived;
@@ -5744,6 +5745,18 @@ function cancelReply() {
 
 let messageJump = 0;
 
+function revealMessage(el, acceptsJump) {
+  // 直接跳过去，下一帧再次对准，避免图片等内容延迟改变消息高度。
+  el.scrollIntoView({ block: 'center' });
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (el.isConnected && acceptsJump()) el.scrollIntoView({ block: 'center' });
+  }));
+  el.classList.remove('flash');
+  void el.offsetWidth; // 重新触发闪一下的动画
+  el.classList.add('flash');
+  return el;
+}
+
 async function jumpTo(seq) {
   const conv = currentConv();
   if (!conv) return;
@@ -5767,15 +5780,8 @@ async function jumpTo(seq) {
     el = document.querySelector(`#messages .msg[data-seq="${seq}"]`);
   }
   if (!el) return toast(tr('原消息不在这个会话里了'));
-  // 直接跳过去（平滑滚动会被图片加载等高度变化打断），下一帧再对准一次
-  el.scrollIntoView({ block: 'center' });
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (acceptsJump()) el.scrollIntoView({ block: 'center' });
-  }));
+  revealMessage(el, acceptsJump);
   updateToBottom();
-  el.classList.remove('flash');
-  void el.offsetWidth; // 重新触发闪一下的动画
-  el.classList.add('flash');
   return el;
 }
 
@@ -9945,7 +9951,14 @@ const messageHistory = bindMessageHistory({
     const data = await api('GET', `/api/rooms/${conv.roomId}/messages?${params}`);
     return data.entries || [];
   },
-  jump: jumpTo,
+  jump: ({ seq }) => jumpTo(seq),
+});
+
+const managerMessageHistory = bindMessageHistory({
+  root: $('#manager-message-history'),
+  scroller: $('#manager-scroller'),
+  messages: $('#manager-history'),
+  jump: jumpToManagerMessage,
 });
 
 async function init() {
