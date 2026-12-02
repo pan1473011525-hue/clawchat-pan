@@ -200,7 +200,7 @@ function renderManagerConversation(view, toEnd = false) {
   const open = new Set([...history.querySelectorAll('details[open]')].map((detail) => detail.dataset.request));
   const timeline = [];
   for (const request of view.requests.slice().reverse()) {
-    timeline.push({ text: request.text, at: request.at, user: true, viaWeChat: request.viaWeChat, images: request.images, files: request.files });
+    timeline.push({ id: request.id, text: request.text, at: request.at, user: true, viaWeChat: request.viaWeChat, images: request.images, files: request.files });
     if (request.receipt) timeline.push({ text: request.receipt, at: request.at });
     if (request.reply || !request.receipt || request.state === 'interrupted') {
       timeline.push({ text: request.reply || request.label, at: request.replyAt || request.at, request });
@@ -208,7 +208,12 @@ function renderManagerConversation(view, toEnd = false) {
     if (request.result) timeline.push({ text: request.result, at: request.resultAt || request.replyAt || request.at });
   }
   timeline.sort((a, b) => a.at - b.at);
+  const entries = [];
   const html = timeline.map((message, index) => {
+    if (message.user) {
+      const text = (message.text?.trimStart() || message.files?.[0]?.name || '').slice(0, 240);
+      entries.push({ id: message.id, seq: index, ts: message.at, text, image: !!message.images?.length });
+    }
     const time = !index || message.at - timeline[index - 1].at > 5 * 60 * 1000 ? `<div class="time-sep">${esc(fmtTime(message.at))}</div>` : '';
     const avatar = message.user ? userAvatarHtml() : managerAvatar();
     const caption = message.user
@@ -216,13 +221,22 @@ function renderManagerConversation(view, toEnd = false) {
       : `<div class="msg-name">${esc(managerName())}</div>`;
     const tasks = message.request ? managerTaskList(message.request, open.has(message.request.id)) : '';
     const text = message.text ? `<div class="bubble">${esc(message.text)}</div>` : '';
-    return `${time}<article class="msg manager-message ${message.user ? 'user' : 'agent'}" title="${esc(fmtTime(message.at))}">${avatar}
+    const anchor = message.user ? ` data-manager-request="${esc(message.id)}"` : '';
+    return `${time}<article class="msg manager-message ${message.user ? 'user' : 'agent'}" data-seq="${index}"${anchor} title="${esc(fmtTime(message.at))}">${avatar}
       <div class="msg-body">${caption}${imagesHtml(MANAGER_API, message.images)}${filesHtml(MANAGER_API, message.files)}${text}${tasks}</div>
     </article>`;
   }).join('');
   setHtml(history, html);
   $('#manager-no-requests').hidden = !!timeline.length;
   if (atEnd) scroller.scrollTop = scroller.scrollHeight;
+  managerMessageHistory.setEntries(entries);
+}
+
+function jumpToManagerMessage({ id }) {
+  const message = $('#manager-history').querySelector(`[data-manager-request="${CSS.escape(id)}"]`);
+  if (!message) return toast(tr('原消息不在这个会话里了'));
+  const request = ++messageJump;
+  return revealMessage(message, () => managerChatActive() && request === messageJump);
 }
 
 function updateManagerComposer() {
@@ -261,13 +275,14 @@ async function refreshManagerBot({ toEnd = false } = {}) {
   if (!isLocalHost()) return;
   const mode = managerChatActive() ? 'chat' : managerPanelOpen() ? 'settings' : 'preview';
   const version = ++managerUI.version;
+  const previousJump = messageJump;
   try {
     const view = await api('GET', MANAGER_API + '?view=' + mode);
     if (version !== managerUI.version) return;
     if (mode === 'chat') managerUI.chat = view;
     applyManagerSummary(view);
     if (managerPanelOpen() && view.rooms) renderManagerSettings(view);
-    if (mode === 'chat' && managerChatActive()) renderManagerConversation(view, toEnd);
+    if (mode === 'chat' && managerChatActive()) renderManagerConversation(view, toEnd && previousJump === messageJump);
   } catch (err) {
     if (version !== managerUI.version) return;
     if (managerPanelOpen()) $('#manager-status').textContent = err.message;
@@ -283,7 +298,7 @@ function queueManagerBotRefresh() {
 
 async function openManagerConversation({ keepFocus, stayList }) {
   if (managerUI.chat) renderManagerConversation(managerUI.chat, true);
-  await refreshManagerBot({ toEnd: true });
+  await refreshManagerBot({ toEnd: !managerUI.chat });
   const input = $('#manager-input');
   if (managerChatActive() && !keepFocus && !stayList && !isNarrow() && !input.disabled) input.focus();
 }
@@ -356,6 +371,26 @@ function initManagerAttachments(input) {
 
 function initManagerBot() {
   $('[data-tab="manager"]').hidden = !isLocalHost();
+  const scroller = $('#manager-scroller');
+  const latest = $('#manager-to-bottom');
+  const updateLatest = () => {
+    const distance = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    const far = distance > Math.max(240, scroller.clientHeight * 0.5);
+    latest.classList.toggle('show', far);
+    latest.tabIndex = far ? 0 : -1;
+  };
+  scroller.addEventListener('scroll', updateLatest, { passive: true });
+  const resize = new ResizeObserver(() => requestAnimationFrame(() => {
+    // 系统滚动条占宽时补偿右边留白，让消息和输入框仍在一条线上。
+    scroller.style.setProperty('--manager-scrollbar-width', `${scroller.offsetWidth - scroller.clientWidth}px`);
+    updateLatest();
+  }));
+  resize.observe(scroller);
+  resize.observe($('#manager-history'));
+  latest.onclick = () => {
+    messageJump++;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: reduceMotion() ? 'auto' : 'smooth' });
+  };
   const settings = $('#manager-settings');
   const name = $('#manager-name');
   const fileInput = $('#manager-avatar-file');

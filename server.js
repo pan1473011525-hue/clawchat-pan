@@ -1677,9 +1677,25 @@ async function api(req, res, url, access = 'local') {
     if (sub === 'messages' && !parts[3] && method === 'GET') {
       const q = url.searchParams;
       // conv：只取某一个会话的（g 群里、d:<成员> 和它的私聊，算法和搜索里的 convOf 一样），私聊翻页不会被群消息挤掉
-      const conv = q.get('conv');
+      const history = q.get('history') === '1';
+      const conv = q.get('conv') || (history ? 'g' : null);
       const convOf = (m) => (m.dm ? `d:${m.dm}` : m.pm ? `d:${m.pmIn || m.pm}` : 'g');
-      const all = store.getMessages(room.id).filter((m) => !m.lost && (!conv || convOf(m) === conv));
+      const messages = store.getMessages(room.id);
+      if (history) {
+        // 历史索引只传本机用户的发言和短摘要，新发言按消息编号增量读取。
+        const after = Number(q.get('after') ?? -1);
+        const start = Number.isSafeInteger(after) && after >= 0 ? after + 1 : 0;
+        const entries = [];
+        for (let i = start; i < messages.length; i++) {
+          const m = messages[i];
+          if (m.lost || m.from !== 'user' || convOf(m) !== conv) continue;
+          if (room.joint && m.node && m.node !== room.joint.selfNode) continue;
+          const text = (String(m.text || '').trimStart() || m.files?.[0]?.name || '').slice(0, 240);
+          entries.push({ seq: m.seq, ts: m.ts, text, ...(!text && m.images?.length && { image: true }) });
+        }
+        return send(res, 200, { entries });
+      }
+      const all = messages.filter((m) => !m.lost && (!conv || convOf(m) === conv));
       if (!q.has('limit') && !q.has('before') && !q.has('around')) return send(res, 200, { messages: all });
       const rows = all.filter((m) => !m.imageGroup || m.seq === m.imageGroup.updateSeq);
       const limit = Math.min(1000, Math.max(1, Math.round(Number(q.get('limit'))) || 150));
