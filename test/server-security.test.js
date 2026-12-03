@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let home, child, base;
@@ -35,6 +36,28 @@ after(() => {
 });
 
 const get = (site) => fetch(`${base}/api/state`, site ? { headers: { 'Sec-Fetch-Site': site } } : {});
+
+test('窗口和应用清单使用带图标版本的地址，默认 favicon 也能打开', async () => {
+  const read = async (url) => {
+    const res = await fetch(new URL(url, base));
+    assert.equal(res.status, 200, url);
+    return res;
+  };
+  const png = Buffer.from(await (await read('/favicon.png')).arrayBuffer());
+  const version = createHash('sha256').update(png).digest('hex').slice(0, 8);
+  const html = await (await read('/')).text();
+  const icon = /<link rel="icon"[^>]+href="([^"]+)"/.exec(html)[1];
+  assert.equal(icon, '/favicon.png?v=' + version);
+  assert.deepEqual(Buffer.from(await (await read(icon)).arrayBuffer()), png);
+  const manifest = /<link rel="manifest" href="([^"]+)"/.exec(html)[1];
+  assert.equal(manifest, '/manifest.json?v=' + version);
+  const app = await (await read(manifest)).json();
+  assert.equal(app.icons[0].src, '/app-icon.png?v=' + version);
+  assert.equal((await read(app.icons[0].src)).headers.get('content-type'), 'image/png');
+  const fallback = await read('/favicon.ico');
+  assert.match(fallback.headers.get('content-type'), /^image\/(png|x-icon)$/);
+  assert.ok((await fallback.arrayBuffer()).byteLength > 0);
+});
 
 test('读的接口：别的网站借浏览器发来的请求一律 403（含 same-site：本机别的端口也算 same-site）', async () => {
   assert.equal((await get('cross-site')).status, 403);

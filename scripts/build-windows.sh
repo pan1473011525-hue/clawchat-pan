@@ -43,6 +43,8 @@ mkdir -p "$PAYLOAD/runtime/node_modules" "$PAYLOAD/windows" "$PAYLOAD/scripts"
 
 "$WINDOWS_CC" -std=c11 -Wall -Wextra -Werror -Os -s -municode \
   -o "$WORK/remove-payload.exe" "$ROOT/windows/remove-payload.c"
+"$WINDOWS_CC" -std=c11 -Wall -Wextra -Werror -Os -s -municode \
+  -o "$WORK/refresh-pinned-icons.exe" "$ROOT/windows/refresh-pinned-icons.c" -lole32 -lshell32 -luuid
 
 echo "→ 装入 Node.js 和 ClawChat"
 unzip -q "$NODE_ARCHIVE" -d "$WORK"
@@ -57,12 +59,14 @@ for directory in lib integrations public; do
     --exclude='/icons/' --exclude='/app-icon.png' "$ROOT/$directory/" "$PAYLOAD/$directory/"
 done
 cp "$ROOT/public/favicon.png" "$PAYLOAD/public/app-icon.png"
+cp "$ROOT/windows/ClawChat.ico" "$PAYLOAD/public/clawchat-pan.ico"
 VERSION="$(node -p 'require(process.argv[1]).version' "$PAYLOAD/package.json")"
 node -e 'console.log("windows-" + require("node:crypto").randomUUID())' > "$PAYLOAD/windows/bundle-id.txt"
 
 echo "→ 生成 Windows 安装程序"
 "$MAKENSIS" -V3 -WX -INPUTCHARSET UTF8 "-DVERSION=$VERSION" \
-  "-DPAYLOAD=$PAYLOAD" "-DREMOVE_PAYLOAD=$WORK/remove-payload.exe" "-DOUTPUT=$WORK/ClawChat-Setup.exe" "$ROOT/windows/setup.nsi"
+  "-DPAYLOAD=$PAYLOAD" "-DREMOVE_PAYLOAD=$WORK/remove-payload.exe" "-DREFRESH_ICONS=$WORK/refresh-pinned-icons.exe" \
+  "-DOUTPUT=$WORK/ClawChat-Setup.exe" "$ROOT/windows/setup.nsi"
 mv -n "$WORK/ClawChat-Setup.exe" "$OUTPUT"
 [ ! -e "$WORK/ClawChat-Setup.exe" ] || { echo "目标文件已存在，安装包未覆盖" >&2; exit 1; }
 echo "✓ 已生成 $OUTPUT"

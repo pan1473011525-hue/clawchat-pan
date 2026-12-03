@@ -9,6 +9,6 @@
   "background_color": "#f2f2f4",
   "theme_color": "#f2f2f4",
   "icons": [
-    { "src": "/app-icon.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }
+    { "src": "/app-icon.png?v=495a1fd6", "sizes": "256x256", "type": "image/png", "purpose": "any" }
   ]
 }
