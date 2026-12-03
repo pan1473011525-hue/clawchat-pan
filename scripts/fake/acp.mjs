@@ -4,15 +4,22 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import readline from 'node:readline';
 
+export const doubaoModels = [
+  { id: 'doubao-auto', name: '豆包 Auto', is_default: true, efforts: ['low', 'high'], default_effort: 'high' },
+  { id: 'doubao-pro', name: '豆包 Pro', efforts: ['high', 'max'], default_effort: 'high' },
+];
+const doubaoModes = ['default', 'plan', 'bypass_permissions'];
+
 export function fakeAcp(engine) {
   const dataDir = process.env.CLAWCHAT_HOME;
   if (!dataDir) throw new Error('假 ACP 必须指定 CLAWCHAT_HOME');
   const dir = path.join(dataDir, 'fake-acp', engine);
   fs.mkdirSync(dir, { recursive: true });
   const workbuddy = engine === 'workbuddy';
+  const doubao = engine === 'doubao';
   const loggedOut = () => workbuddy && fs.existsSync(path.join(dataDir, 'fake-workbuddy-logged-out'));
   let waitingForLogin;
-  const label = engine === 'dsh' ? 'DeepSeek Harness' : workbuddy ? 'WorkBuddy' : 'Gemini';
+  const label = engine === 'dsh' ? 'DeepSeek Harness' : workbuddy ? 'WorkBuddy' : doubao ? '豆包' : 'Gemini';
   const valueOf = (flag) => process.argv[process.argv.indexOf(flag) + 1];
   const transient = workbuddy && process.argv.includes('--no-session-persistence');
   const buddyModels = [
@@ -47,6 +54,13 @@ export function fakeAcp(engine) {
     ]),
   ];
   const buddyState = () => ({ models: { currentModelId: session.model, availableModels: buddyModels }, configOptions: buddyConfig() });
+  const doubaoState = () => ({
+    modes: { currentModeId: session.mode, availableModes: doubaoModes.map(id => ({ id })) },
+    configOptions: [
+      select('model', session.model, doubaoModels.map(item => ({ value: item.id, name: item.name }))),
+      select('effort', session.effort, doubaoModels.find(item => item.id === session.model).efforts.map(value => ({ value }))),
+    ],
+  });
   const configOptions = () => engine !== 'dsh' ? [] : [
     {
       id: 'model', category: 'model', type: 'select', currentValue: session.model,
@@ -86,7 +100,7 @@ export function fakeAcp(engine) {
     }
     switch (req.method) {
       case 'initialize':
-        reply(req.id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: engine === 'agy' || workbuddy || hasVision }, loadSession: workbuddy, sessionCapabilities: { close: {}, resume: {} } },
+        reply(req.id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: engine === 'agy' || workbuddy || hasVision }, loadSession: workbuddy || doubao, sessionCapabilities: { close: {}, resume: {} } },
           ...(workbuddy && { authMethods: [{ id: 'internal', name: 'WeChat' }] }),
         });
         break;
@@ -112,9 +126,10 @@ export function fakeAcp(engine) {
         }
         session = { id: randomUUID(), cwd: p.cwd, turns: [], decisions: [], config, args: process.argv.slice(2),
           ...(engine === 'dsh' && { model: hasVision ? flash : legacyFlash, effort: 'high' }),
-          ...(workbuddy && { model: 'default', effort: 'low', mode: valueOf('--permission-mode') }) };
+          ...(workbuddy && { model: 'default', effort: 'low', mode: valueOf('--permission-mode') }),
+          ...(doubao && { model: 'doubao-auto', effort: 'high', mode: 'default' }) };
         persist();
-        reply(req.id, { sessionId: session.id, ...(workbuddy ? buddyState() : { configOptions: configOptions() }) });
+        reply(req.id, { sessionId: session.id, ...(workbuddy ? buddyState() : doubao ? doubaoState() : { configOptions: configOptions() }) });
         break;
       case 'session/load':
       case 'session/resume': {
@@ -127,10 +142,29 @@ export function fakeAcp(engine) {
         session = JSON.parse(fs.readFileSync(file, 'utf8'));
         session.args = process.argv.slice(2);
         if (workbuddy) update({ sessionUpdate: 'usage_update', cost: { amount: 500, currency: '' } });
-        reply(req.id, workbuddy ? buddyState() : { configOptions: configOptions() });
+        reply(req.id, workbuddy ? buddyState() : doubao ? doubaoState() : { configOptions: configOptions() });
         break;
       }
+      case 'session/set_mode':
+        if (doubao && doubaoModes.includes(p.modeId)) {
+          session.mode = p.modeId;
+          persist();
+          reply(req.id, doubaoState());
+        } else send({ id: req.id, error: { code: -32602, message: 'unsupported permission mode' } });
+        break;
       case 'session/set_config_option':
+        if (doubao) {
+          const setting = doubaoState().configOptions.find(item => item.id === p.configId);
+          if (!setting?.options.some(item => item.value === p.value)) {
+            send({ id: req.id, error: { code: -32602, message: 'unsupported Doubao setting' } });
+            break;
+          }
+          session[p.configId] = p.value;
+          if (p.configId === 'model') session.effort = 'high';
+          persist();
+          reply(req.id, doubaoState());
+          break;
+        }
         if (workbuddy) {
           const setting = buddyConfig().find((item) => item.id === p.configId);
           if (!setting?.options.some((item) => item.value === p.value)) {

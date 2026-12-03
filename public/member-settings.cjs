@@ -14,13 +14,13 @@ const MemberSettings = (() => {
       if (!id) return true;
       if (engine === 'dsh') return id === (harness?.id || info.defaultModel);
       const listed = models.some(m => m.id === id);
-      return engine === 'workbuddy' ? listed : listed || manual || !models.length;
+      return ['workbuddy', 'doubao'].includes(engine) ? listed : listed || manual || !models.length;
     }
     function acceptsEffort(id, effort) {
       if (!effort) return true;
       const allowed = efforts(id);
       if (allowed.length) return allowed.includes(effort);
-      return engine !== 'workbuddy' || !selected(id)?.effortsKnown;
+      return !['workbuddy', 'doubao'].includes(engine) || !selected(id)?.effortsKnown;
     }
     function defaultEffort(id) {
       const model = selected(id);

@@ -1,0 +1,18 @@
+{
+  "豆包": "Doubao",
+  "豆包 CLI": "Doubao CLI",
+  "字节跳动 · 豆包 CLI": "ByteDance · Doubao CLI",
+  "和豆包单聊": "Chat with Doubao",
+  "跟随豆包 CLI 的设置": "Follow Doubao CLI settings",
+  "请先安装豆包 CLI": "Install Doubao CLI first",
+  "请登录豆包账号": "Sign in to your Doubao account",
+  "连接豆包 CLI 后显示可用模型": "Available models appear after connecting Doubao CLI",
+  "要升级豆包 CLI": "Update Doubao CLI",
+  "豆包 CLI 版本太旧，请更新到 2.38 或更新版本": "Update Doubao CLI to version 2.38 or later",
+  "暂时读不到豆包 CLI 状态，请检查网络后重试": "Unable to read Doubao CLI status. Check your connection and try again.",
+  "找不到豆包 CLI，请在「设置 → 程序与模型」安装": "Doubao CLI was not found. Install it in Settings → Programs & models.",
+  "豆包 CLI 未能应用当前聊天的权限模式": "Doubao CLI could not apply this chat's permission mode",
+  "请从豆包当前账号的模型列表中选择": "Choose a model from the current Doubao account's list",
+  "豆包扫码登录未完成，可重试或在终端运行 doubao login": "Doubao sign-in did not finish. Try again or run doubao login in Terminal.",
+  "请扫描豆包登录二维码": "Scan the QR code to sign in to Doubao"
+}

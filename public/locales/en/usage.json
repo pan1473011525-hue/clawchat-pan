@@ -37,5 +37,14 @@
   "本周（含超额）": "This week (incl. overage)",
   "其他额度": "Other quota",
   "{h} 小时 {m} 分钟后重置": "Resets in {h} hr {m} min",
-  "{h} 小时 {m} 分钟前更新": "Updated {h} hr {m} min ago"
+  "{h} 小时 {m} 分钟前更新": "Updated {h} hr {m} min ago",
+  "正在查询余额…": "Checking balance…",
+  "请先安装 DeepSeek Harness": "Install DeepSeek Harness first",
+  "请检查 DeepSeek Harness 的登录或 API Key": "Check the DeepSeek Harness sign-in or API key",
+  "自定义服务端点 · 余额未提供": "Custom endpoint · Balance unavailable",
+  "刷新失败 · 上次读数": "Refresh failed · Last reading",
+  "充值余额": "Topped-up balance",
+  "赠送余额": "Granted balance",
+  "可用余额": "Available balance",
+  "DeepSeek 余额当前不可用于 API 调用": "DeepSeek reports this balance is unavailable for API calls"
 }

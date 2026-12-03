@@ -19,7 +19,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, recovered } from './lib/store.js';
 import { Hub, dmRoom } from './lib/hub.js';
-import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, deepseekModels, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, setMemberName, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
+import { AGENTS, runAgent, IS_WIN, setupPath, which, detectEngines, deepseekModels, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, setMemberName, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
 import { PROVIDERS, ensureApiBridge } from './lib/providers.js';
 import { appInfo, bundledBuild, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
 import { discardInstaller, launchInstaller, prepareInstaller } from './lib/install-release.js';
@@ -28,7 +28,8 @@ import { retireLegacyHosting } from './lib/retire-hosting.js';
 import { squareIcon } from './lib/icon-fix.js';
 import { getUsage, onUsageChange, seedCodexUsage } from './lib/usage.js';
 import { agyShown } from './lib/antigravity.js';
-import { HARNESS_MODEL } from './lib/acp.js';
+import { dshBinary, HARNESS_MODEL } from './lib/acp.js';
+import { refreshHarnessBalance } from './lib/dsh-balance.js';
 import { WeChatBridge } from './lib/wechat.js';
 import { ManagerBot } from './lib/manager-bot.js';
 import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readChatImage, saveAttachment } from './lib/attachments.js';
@@ -948,12 +949,11 @@ async function api(req, res, url) {
     const selection = await pickFolder(multiple);
     return send(res, 200, multiple ? { paths: selection } : { path: selection });
   }
-  // 订阅额度还剩多少（Claude、ChatGPT、Gemini、Grok）：最近一次跑的时候或打开设置时官方工具带回来的数
-  // ?refresh=1（打开设置时）：顺便现读一次 ChatGPT、Gemini、Grok 的余量（只查询，不开聊天、不花额度），最多等 8 秒；Claude 的只能等它下次干活带回来
+  // 设置打开时刷新官方额度和 Harness 余额；Claude 的用量由运行事件带回。
   if (parts[0] === 'usage' && !parts[1] && method === 'GET') {
     if (url.searchParams.get('refresh')) {
       await Promise.race([
-        Promise.allSettled([readCodexRateLimits(), readGrokRateLimits(), readGeminiRateLimits()]),
+        Promise.allSettled([readCodexRateLimits(), readGrokRateLimits(), readGeminiRateLimits(), refreshHarnessBalance(!!dshBinary(which))]),
         new Promise((r) => setTimeout(r, 8000)),
       ]).catch(() => {});
     }
@@ -1733,7 +1733,7 @@ function engineSummary() {
   const cursor = !cu?.path ? 'Cursor 没装' : `Cursor CLI ${cu.version || '?'}（${cu.loggedIn ? '已登录' : '没登录'}）${cu.ok ? '' : `，${cu.error || '用不了'}`}`;
   const api = !engines.api?.hasKey ? 'API 没填 Key' : `API（借 Claude Code，${engines.api.models?.length || 0} 个模型）${engines.api.ok ? '' : `，${engines.api.keyError || '用不了'}`}`;
   return [one('Claude Code', engines.claude), one('Codex', engines.codex), deepseek, glm, gemini,
-    one('WorkBuddy Code', engines.workbuddy), grok, cursor, api].join(' · ');
+    one('WorkBuddy Code', engines.workbuddy), one('Doubao CLI', engines.doubao), grok, cursor, api].join(' · ');
 }
 
 // 上次升级后新版本没能启动、重启脚本已经退回原来的版本：告诉界面（只说一次）

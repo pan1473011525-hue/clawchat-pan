@@ -3,7 +3,7 @@
 // 输入框与派单共用成员表，昵称和多开成员在运行时更新。
 const ChatAssignment = (() => {
   const everyone = ['所有人', '全体成员', '全体', '大家', 'all', 'everyone'];
-  const baseAliases = { claude: ['claude', '克劳德'], gpt: ['chatgpt', 'gpt', 'codex'], deepseek: ['deepseek', '深度求索'], dsh: ['deepseek harness', 'dsh', 'harness'], glm: ['glm', '智谱'], gemini: ['gemini', '谷歌'], grok: ['grok'], cursor: ['cursor'], api: ['api'], workbuddy: ['workbuddy', 'workbuddy code', 'codebuddy', '腾讯工作搭子'] };
+  const baseAliases = { claude: ['claude', '克劳德'], gpt: ['chatgpt', 'gpt', 'codex'], deepseek: ['deepseek', '深度求索'], dsh: ['deepseek harness', 'dsh', 'harness'], doubao: ['豆包', 'doubao'], glm: ['glm', '智谱'], gemini: ['gemini', '谷歌'], grok: ['grok'], cursor: ['cursor'], api: ['api'], workbuddy: ['workbuddy', 'workbuddy code', 'codebuddy', '腾讯工作搭子'] };
   const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   function directory(agents) {
     const ids = Object.create(null);

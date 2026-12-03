@@ -89,6 +89,7 @@
             <button class="link-btn" data-solo="dsh">和 DeepSeek Harness 单聊</button>
             <button class="link-btn" data-solo="deepseek">和 DeepSeek 单聊</button>
             <button class="link-btn" data-solo="workbuddy">和 WorkBuddy 单聊</button>
+            <button class="link-btn" data-solo="doubao">和豆包单聊</button>
             <button class="link-btn" data-solo="claude">和 Claude 单聊</button>
             <button class="link-btn" data-solo="glm">和 GLM 单聊</button>
             <button class="link-btn" data-solo="grok">和 Grok 单聊</button>
@@ -198,6 +199,7 @@
                 <button class="chip mention-chip" data-mention="DeepSeek Harness" data-who="dsh" title="@DeepSeek Harness"><span class="avatar av-dsh"></span><span class="chip-name">@DeepSeek Harness</span></button>
                 <button class="chip mention-chip" data-mention="DeepSeek" data-who="deepseek" title="@DeepSeek"><span class="avatar av-deepseek"></span><span class="chip-name">@DeepSeek</span></button>
                 <button class="chip mention-chip" data-mention="WorkBuddy" data-who="workbuddy" title="@WorkBuddy"><span class="avatar av-workbuddy"></span><span class="chip-name">@WorkBuddy</span></button>
+                <button class="chip mention-chip" data-mention="豆包" data-who="doubao" title="@豆包"><span class="avatar av-doubao"></span><span class="chip-name">@豆包</span></button>
                 <button class="chip mention-chip" data-mention="Claude" data-who="claude" title="@Claude"><span class="avatar av-claude"></span><span class="chip-name">@Claude</span></button>
                 <button class="chip mention-chip" data-mention="GLM" data-who="glm" title="@GLM"><span class="avatar av-glm"></span><span class="chip-name">@GLM</span></button>
                 <button class="chip mention-chip" data-mention="Grok" data-who="grok" title="@Grok"><span class="avatar av-grok"></span><span class="chip-name">@Grok</span></button>
@@ -306,6 +308,7 @@
             <label class="member"><input type="checkbox" name="memberDsh"><span class="avatar av-dsh"></span><span class="member-name">DeepSeek Harness<small>ACP · dsh</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberDeepseek"><span class="avatar av-deepseek"></span><span class="member-name">DeepSeek<small>深度求索</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberWorkbuddy"><span class="avatar av-workbuddy"></span><span class="member-name">WorkBuddy<small>WorkBuddy Code</small></span><span class="check-mark"></span></label>
+            <label class="member"><input type="checkbox" name="memberDoubao"><span class="avatar av-doubao"></span><span class="member-name">豆包<small>Doubao CLI</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberClaude" checked><span class="avatar av-claude"></span><span class="member-name">Claude<small>Anthropic</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberGlm"><span class="avatar av-glm"></span><span class="member-name">GLM<small>智谱</small></span><span class="check-mark"></span></label>
             <label class="member"><input type="checkbox" name="memberGrok"><span class="avatar av-grok"></span><span class="member-name">Grok<small>xAI</small></span><span class="check-mark"></span></label>
@@ -391,6 +394,8 @@
               <span class="model-pair"><select name="modelDeepseek" data-pair="deepseek"></select><span class="pair-sep">思考</span><select name="effortDeepseek"></select></span></div>
             <div class="form-row" id="field-model-workbuddy"><span class="with-icon"><span class="avatar av-workbuddy"></span>WorkBuddy</span>
               <span class="model-pair"><select name="modelWorkbuddy" data-pair="workbuddy"></select><span class="pair-sep">思考</span><select name="effortWorkbuddy" aria-label="思考"></select></span></div>
+            <div class="form-row" id="field-model-doubao"><span class="with-icon"><span class="avatar av-doubao"></span>豆包</span>
+              <span class="model-pair"><select name="modelDoubao" data-pair="doubao"></select><span class="pair-sep">思考</span><select name="effortDoubao" aria-label="思考"></select></span></div>
             <div class="form-row" id="field-model-claude"><span class="with-icon"><span class="avatar av-claude"></span>Claude</span>
               <span class="model-pair"><select name="modelClaude" data-pair="claude"></select><span class="pair-sep">思考</span><select name="effortClaude"></select></span></div>
             <div class="form-row" id="field-model-glm"><span class="with-icon"><span class="avatar av-glm"></span>GLM</span>

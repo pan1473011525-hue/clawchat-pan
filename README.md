@@ -2,7 +2,7 @@
 
 ClawChat Pan 由 Pan 在 Lenka0605 的 ClawChat 0.7.95 上开发，保留上游作者和提交历史。界面的棱镜配色和动效参考了 RMvdesi 的 Obsidian Prism。 [ClawChat 上游](https://github.com/Lenka0605/ClawChat/tree/655048da78da78abc032325cbc83cb61f5da9a70) · [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism)
 
-ClawChat Pan 是本地 AI 群聊应用。你可以在项目文件夹里和 Claude（Claude Code）、ChatGPT（Codex）、DeepSeek、DeepSeek Harness、GLM（智谱）、Gemini（Google）、WorkBuddy、Grok（xAI）、Cursor（Anysphere）及自定义 OpenAI 兼容 API 一起工作。总管 Bot 可在本机或已绑定的微信私聊里接收指令，帮你查进度、跨群派单并汇总结果。
+ClawChat Pan 是本地 AI 群聊应用。你可以在项目文件夹里和 Claude（Claude Code）、ChatGPT（Codex）、DeepSeek、DeepSeek Harness、GLM（智谱）、Gemini（Google）、WorkBuddy、豆包（Doubao CLI）、Grok（xAI）、Cursor（Anysphere）及自定义 OpenAI 兼容 API 一起工作。总管 Bot 可在本机或已绑定的微信私聊里接收指令，帮你查进度、跨群派单并汇总结果。
 
 - ClawChat 服务、项目资料和聊天记录保存在本机。模型请求发往选定的提供方，微信消息通过用户绑定的 iLink 连接收发。
 - ClawChat Pan 提供 Apple 芯片 Mac 和 Windows x64 桌面客户端。两个平台使用同一版本号，并通过 GitHub Releases 提供安装包和更新。 [ClawChat Pan Releases](https://github.com/pan1473011525-hue/clawchat-pan/releases)
@@ -74,8 +74,9 @@ Sarasa 字体附带 SIL Open Font License。源码版也可在本机打包时提
 - **接力**：成员之间可以互相 @，对方会被叫醒接着干活。你不说话时，连续接力到设定的轮数就自动停下来，等你发话。
 - 点输入框旁的**附件**按钮，也可以粘贴或拖入图片和普通文件。待发送附件显示在输入框内的上沿，附件较多时可以横向滚动。图片仍支持预览，HEIC 和过大的图片可转成 JPG。普通文件保留原文件名，每份最多 25MB，Agent 按文件路径读取。系统具备相应工具时，PDF、DOCX、XLSX 和 PPTX 会附带提取的文字。
 - **ChatGPT 生图**。同一轮的成品放在一条图片消息里。右侧的缩略图可以上下滚动，点选后在左侧看大图。点大图打开预览，用触控板双指捏合，或按住 ⌘ Command（Windows 上是 Ctrl）滚动来缩放，放大后拖动可看细节。可以在预览里切换历史版本、修改当前图，也可以用聊天里的工具按钮继续出图。修订版会作为一条新的图片消息出现。
-- 建群时勾选 **DeepSeek Harness**，可用 `@DeepSeek Harness` 或 `@dsh` 点名。已建的群可以从「多开一位」加入。ClawChat 会查找 PATH 上的 `dsh`，在 macOS 上也会识别 Harness 安装包自带的 CLI。登录在 Harness 内完成。ClawChat 可选 DeepSeek-V4.1-Flash，支持图片输入，思考强度可选低、高、最高。
+- 建群时勾选 **DeepSeek Harness**，可用 `@DeepSeek Harness` 或 `@dsh` 点名。已建的群可以从「多开一位」加入。ClawChat 会查找 PATH 上的 `dsh`，在 macOS 上也会识别 Harness 安装包自带的 CLI。登录在 Harness 内完成。ClawChat 可选 DeepSeek-V4.1-Flash，支持图片输入，思考强度可选低、高、最高。「订阅用量」会在 WorkBuddy 上方显示 Harness 当前账户的余额。
 - 在群设置的「常规」选主工作目录，再用「+」选择授权目录，或手动输入路径。每个授权目录都有独立的输入框，可单独编辑或移除。选好后，可以给各成员指定其中一个作为工作目录。群聊公开消息会写入各成员工作区的 `.clawchat/chats/<群编号>.md`，共用工作区的成员共用一份。
+- **豆包**。在「设置 → 程序与模型」安装官方豆包 CLI 2.38 或更新版本，并使用豆包账号登录。把豆包加进聊天后，点输入栏的快捷 @ 或键入 `@豆包`。模型与思考强度来自当前 CLI。聊天支持原会话续聊及项目权限审批。
 - **WorkBuddy**。在「设置 → 程序与模型」安装 WorkBuddy Code CLI。打开的浏览器中用 WorkBuddy 账号授权，已有 CLI 的用户可以直接点 WorkBuddy 旁的「登录」。授权后 ClawChat 自动更新登录状态和模型列表。在新建聊天或群设置中加入 WorkBuddy，可点输入栏的快捷 @ 按钮或键入 `@WorkBuddy` 点名。WorkBuddy 单聊也有这个快捷按钮。模型和思考强度来自当前 CLI 账号。订阅用量会显示 CLI 回报的最近一轮积分消耗，账户总余额通过同一行的官方明细查看。
 - **在桌面端续聊**。普通群会按 Agent 自己的工作目录登记原生会话。macOS 上的 Antigravity 订阅会话可以从同名桌面项目点开，首次同步后 ClawChat 和桌面接着使用同一个会话。个别已经打开的项目可以先在桌面搜索会话，再从项目里进入。
 - **连接桌面工作区**。Mac DMG 版在「设置 → 程序与模型」选择「连接桌面工作区…」，然后重新打开 DeepSeek Harness。源码版可以在项目目录运行 `node scripts/connect-harness-desktop.mjs <ClawChat 数据目录>` 来连接 Harness。组件在 Harness 桌面把成功的群会话挂到对应工作区。已有会话在下次完成一轮公开群聊后也会登记。

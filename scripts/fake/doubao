@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { doubaoModels, fakeAcp } from './acp.mjs';
+const command = process.argv.slice(2).join(' ');
+const loggedOut = path.join(process.env.CLAWCHAT_HOME, 'fake-doubao-logged-out');
+if (command === '--version') console.log('Doubao CLI 2.38.4');
+else if (command === 'auth status') {
+  if (fs.existsSync(loggedOut)) process.exitCode = 4;
+} else if (command === 'login --qr=png') {
+  if (fs.existsSync(loggedOut)) {
+    const file = path.join(os.tmpdir(), 'qrcode.png');
+    fs.writeFileSync(file, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAAAAABWESUoAAAAFklEQVR4nGP4TwAwjCoYVTCqYKQqAAA/aPwuq5iY/wAAAABJRU5ErkJggg==', 'base64'));
+    console.log('QR_IMAGE=' + file);
+    const scan = setInterval(() => { if (!fs.existsSync(loggedOut)) clearInterval(scan); }, 20);
+  }
+} else if (command === 'model list --output-format json') console.log(JSON.stringify({ result: { models: doubaoModels } }));
+else if (command === 'acp serve' && !fs.existsSync(loggedOut)) fakeAcp('doubao');
+else process.exitCode = 4;
