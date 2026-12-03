@@ -1428,3 +1428,26 @@ test('用户明确点名技能，按启动目录选择成员，规划器漏掉�
   await until(()=>getRequest(f.manager,missing).state==='failed');
   assert.equal(f.workerCalls.length,1);
 });
+
+test('总管具名取件由实际成员接单，微信读取当前公开回执且分别校验读和派单授权',async t=>{
+  const f=fixture(t,{worker:()=>answer('收到。','native-old')});
+  const cwd=coverProject(f,'retrieval-','测试交付群');
+  const request='让测试交付群的 Codex 把现成的十六宫格发给我';
+  const dir=f.store.uploadsDir(f.first.id);fs.mkdirSync(dir,{recursive:true});
+  const id='a'.repeat(16)+'.png',image=imageFixture(16,16,13);fs.writeFileSync(path.join(dir,id),image);
+  const file=path.join(cwd,'已移动的十六宫格.png');
+  f.store.appendMessage(f.first.id,{from:'gpt',text:'[高清原图](<'+file+'>)',inlineImages:[{path:file,id,original:true}]});
+  f.store.appendMessage(f.first.id,{from:'claude',text:'上一位是 Claude'});
+  const state=f.store.getState(f.first.id);state.sessions.gpt='native-old';f.store.saveState(f.first.id);
+  const sent=[],options={binding:'owner',reply:async(_text,can,media)=>{if(media){assert.ok(can());sent.push(media);}return true;}};
+  for (const denied of [{assign:false},{read:false}]) {
+    f.manager.configure(config([grant(f.first,denied)]));const id=f.manager.submit(request,options);
+    await until(()=>getRequest(f.manager,id)?.state==='failed');
+  }
+  assert.equal(f.workerCalls.length,0);assert.equal(sent.length,0);
+  f.manager.configure(config([grant(f.first)]));const task=f.manager.submit(request,options);
+  await until(()=>getRequest(f.manager,task)?.state==='done');
+  assert.deepEqual(f.workerCalls.map(call=>[call.agent,call.session,call.room.returnOnly]),[['gpt','native-old',true]]);
+  assert.equal(sent.length,1);assert.deepEqual(sent[0].bytes,image);
+  const receipt=f.store.getMessages(f.first.id).findLast(m=>m.managerResultId);assert.equal(receipt.inlineImages[0].id,id);assert.equal(receipt.dm,undefined);
+});

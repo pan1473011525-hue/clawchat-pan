@@ -363,7 +363,8 @@ mark.found { background: rgba(255, 204, 0, 0.45); color: inherit; border-radius:
   padding: 0 5px; display: inline-grid; place-items: center; flex: none;
 }
 .side-foot { display: grid; gap: 6px; padding: 8px 10px 10px; font-size: 11px; color: var(--muted); flex: none; }
-.side-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.side-foot { container-type: inline-size; }
+.side-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
 .side-action {
   position: relative; min-width: 0; min-height: 34px; border: 0; background: transparent; border-radius: 8px; padding: 6px 4px;
   display: flex; align-items: center; justify-content: center;
@@ -374,7 +375,15 @@ mark.found { background: rgba(255, 204, 0, 0.45); color: inherit; border-radius:
 .side-action[aria-pressed="true"] { background: var(--select); }
 .side-action svg { color: var(--muted); }
 .update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); display: inline-block; margin-left: 4px; }
-.side-action > .update-dot { position: absolute; top: 3px; right: 6px; margin: 0; }
+/* 更新与设置、归档共享底栏。较窄的侧栏里，图标上移，给文字留足宽度。 */
+.side-update, .side-update svg { color: var(--accent); }
+.side-update.pending svg { color: var(--muted); }
+@container (max-width: 230px) {
+  .side-actions:has(.side-update:not([hidden])) .side-action-label { flex-direction: column; gap: 3px; font-size: 11px; }
+}
+@container (max-width: 155px) {
+  .side-actions:has(.side-update:not([hidden])) .side-action-label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .engine { display: flex; align-items: center; gap: 6px; line-height: 1.6; }
 #custom-model-status { margin: 0; font-size: 12px; min-height: 18px; }
 #custom-model-status.error { color: var(--danger); }
@@ -1306,12 +1315,16 @@ dialog.prefs {
 
 /* 软件更新：像 macOS 的「软件更新」那样一张卡片 */
 .update-hero {
-  display: flex; align-items: center; gap: 14px; padding: 16px; background: var(--group); border-radius: 12px; box-shadow: 0 0 0 0.5px var(--line);
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px 14px;
+  padding: 16px; background: var(--group); border-radius: 12px; box-shadow: 0 0 0 0.5px var(--line);
 }
-.hero-icon { width: 56px; height: 56px; flex: none; }
-.hero-text { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.hero-icon { width: 48px; height: 48px; }
+.hero-text { min-width: 0; display: grid; gap: 3px; overflow-wrap: anywhere; }
 .hero-text b { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-.hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hero-actions { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.hero-actions:not(:has(> :not([hidden]))) { display: none; }
+.hero-actions a { text-decoration: none; }
+.hero-actions > *, #btn-check-update { white-space: nowrap; }
 .update-status { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .update-status .ok-text { color: var(--green); font-weight: 500; }
 .update-status .ok-text::before { content: "✓ "; }
@@ -1440,20 +1453,6 @@ dialog.prefs {
 .room-icon { flex: none; width: 32px; height: 32px; position: relative; }
 .room-icon .conv-avatar, .room-icon .conv-avatar > .avatar { width: 32px; height: 32px; }
 .room-icon .room-avatar-mark { font-size: 15px; }
-
-/* 更新按钮独占一行，不占设置和归档的热区。 */
-.update-badge {
-  justify-self: end;
-  width: 26px; height: 26px; border-radius: 50%; border: 0; padding: 0; flex: none; display: grid; place-items: center;
-  background: var(--accent); color: #fff; box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.45), 0 2px 8px rgba(0, 122, 255, 0.35);
-  animation: badge-in 0.4s var(--spring);
-}
-.update-badge:hover { background: var(--accent-hover); }
-/* 等大家干完再重启：按钮变浅，外面一圈在转 */
-.update-badge.pending { position: relative; background: var(--accent-soft); color: var(--accent); box-shadow: none; }
-.update-badge.pending::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--accent); animation: badge-spin 1s linear infinite; }
-@keyframes badge-spin { to { transform: rotate(360deg); } }
-@keyframes badge-in { from { transform: scale(0.4); opacity: 0; } }
 
 /* 切换外观的过渡期间：玻璃先换成实色（app.js 的 applyTheme） */
 /* 系统不支持背景模糊（比如关了显卡加速的 Windows）：玻璃直接用实色，免得后面的字透出来 */
@@ -1865,12 +1864,10 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   #room-head .model-more, .dm-entry .dm-more { gap: 2px; padding: 0 10px; font-size: 13px; }
   .room-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* 软件更新：图标和版本一行，状态在下面，两个按钮占满一行 */
-  .update-hero { flex-wrap: wrap; align-items: center; gap: 12px 14px; }
-  .hero-icon { width: 48px; height: 48px; }
-  .hero-text { flex: 1 1 0; }
-  .hero-actions { flex: 1 1 100%; }
-  .hero-actions button { flex: 1; height: 40px; font-size: 14px; }
+  .update-hero { gap: 12px; padding: 14px; }
+  .hero-icon { width: 36px; height: 36px; }
+  .hero-actions { grid-column: 1 / -1; }
+  .hero-actions > :is(a, button) { flex: 1 1 auto; min-height: 40px; }
   .update-changes { max-height: none; }
 
   /* 程序与模型：名字和说明占一整行，状态和「更新」按钮放在下面一行，不再把说明挤成三四行 */
@@ -1887,8 +1884,6 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .side-action { min-height: 44px; }
   .side-action svg { width: 20px; height: 20px; }
   .side-foot .engine-warn { bottom: 9px; right: 9px; }
-  .side-foot .update-dot { top: 9px; right: 9px; }
-  .side-foot .update-badge { width: 32px; height: 32px; }
   #btn-new { width: 44px; height: 44px; }
   #btn-new svg { width: 20px; height: 20px; }
 }

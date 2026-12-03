@@ -15,8 +15,13 @@ const send = (data) => process.stdout.write(`${JSON.stringify(data)}\n`);
 const reply = (id, result) => send({ id, result });
 const reject = (id, message) => send({ id, error: { code: -32602, message } });
 let sid, turn, timer, approval, text = '', extras = [];
+let imagesEnabled = true;
 const finishedTurns = [];
-const event = (method, data) => send({ method, params: { threadId: sid, turnId: turn, ...data } });
+const event = (method, data) => {
+  if (process.env.FAKE_CODEX_EVENT_LOG) fs.appendFileSync(process.env.FAKE_CODEX_EVENT_LOG,
+    JSON.stringify({ method, threadId: sid, turnId: turn, type: data.item?.type }) + '\n');
+  send({ method, params: { threadId: sid, turnId: turn, ...data } });
+};
 const finish = (status = 'completed') => {
   if (!turn) return;
   const extra = extras.length ? `\n（中途收到 ${extras.length} 条新消息，最后一条：${extras.at(-1).slice(0, 3000)}）` : '';
@@ -25,7 +30,7 @@ const finish = (status = 'completed') => {
     event('thread/tokenUsage/updated', { turnId: '上一轮', tokenUsage: { last: { cachedInputTokens: 512 } } });
     event('model/rerouted', { toModel: 'fixture-reported' });
   }
-  if (scenario === 'native-grid' && status === 'completed') {
+  if (imagesEnabled && scenario === 'native-grid' && status === 'completed') {
     const item = { type: 'imageGeneration', id: 'native-grid-image' };
     event('item/started', { item });
     event('item/completed', { item: { ...item, status: 'completed', result: 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAN0lEQVR4nAXBMREAQAgEsZWAAoaSEgGIoEbJKUHJC/wEwPCgi4V0y47cSsG0zcao5kBrUuhK7wPE9Arh5+nICgAAAABJRU5ErkJggg==' } });
@@ -74,13 +79,15 @@ rl.on('line', (line) => {
     fs.writeFileSync(file, JSON.stringify(thread));
     reply(m.id, m.method === 'thread/name/set' ? {} : { thread: { ...thread, id: p.threadId } });
   }
-  // 文件夹档建会话前会读实际生效的配置，确认 MCP 全关了。
-  // FAKE_CODEX_RPC_SCENARIO=mcp-still-on 时假装还有一个开着的 MCP，用来测「拒绝开工」
+  // 回传已有文件时，按测试账户实际配置的服务名生成这一轮的覆盖。
   else if (m.method === 'config/read') {
-    const mcp = scenario === 'mcp-still-on' ? { leftover: { command: 'x', enabled: true } } : {};
+    const fixture = path.join(dir, 'mcp-servers.json');
+    const mcp = fs.existsSync(fixture) ? JSON.parse(fs.readFileSync(fixture, 'utf8'))
+      : scenario === 'mcp-still-on' ? { leftover: { command: 'x', enabled: true } } : {};
     reply(m.id, { config: { mcp_servers: mcp } });
   }
   else if (['thread/start', 'thread/resume', 'thread/fork'].includes(m.method)) {
+    imagesEnabled = p.config?.['features.image_generation'] !== false && !process.argv.includes('features.image_generation=false');
     if ('historyMode' in p) return reject(m.id, 'historyMode is not a ThreadStartParams field');
     if (p.threadId && (!fs.existsSync(path.join(dir, `${p.threadId}.json`)) || scenario === 'missing-session')) return reject(m.id, 'session not found');
     sid = m.method === 'thread/resume' ? p.threadId : `fake-codex-${crypto.randomUUID()}`;

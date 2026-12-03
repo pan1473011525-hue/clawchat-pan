@@ -31,7 +31,11 @@ export function fakeAcp(engine) {
   const reply = (id, result) => send({ id, result });
   const update = (data) => send({ method: 'session/update', params: { sessionId: session.id, update: data } });
   const persist = () => {
-    if (!transient) fs.writeFileSync(path.join(dir, `${session.id}.json`), JSON.stringify(session));
+    if (transient) return;
+    const file = path.join(dir, `${session.id}.json`), tmp = `${file}.${process.pid}.tmp`;
+    // 测试进程会同时读取会话，只让它看见完整的一次写入。
+    fs.writeFileSync(tmp, JSON.stringify(session));
+    fs.renameSync(tmp, file);
   };
   const select = (id, currentValue, options) => ({ id, category: id, type: 'select', currentValue, options });
   const buddyConfig = () => [

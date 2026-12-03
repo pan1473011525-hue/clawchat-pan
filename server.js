@@ -1,3 +1,7 @@
+import MemberSettings from './public/member-settings.cjs';
+import { roomModelPatch } from './lib/room-model-settings.js';
+import { settingsActions } from './lib/settings-api.js';
+import { engineDiscovery } from './lib/engine-discovery.js';
 import { engineCapabilities } from './lib/engine-capabilities.js';
 import { readReplyImage, replyImageSource } from './lib/reply-images.js';
 import { isProtectedMediaPath, samePath, underViewRoot, underProtectedRoot } from './lib/media-view-paths.js';
@@ -15,8 +19,8 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, recovered } from './lib/store.js';
 import { Hub, dmRoom } from './lib/hub.js';
-import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, setMemberName, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
-import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/providers.js';
+import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, deepseekModels, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, setMemberName, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
+import { PROVIDERS, ensureApiBridge } from './lib/providers.js';
 import { appInfo, bundledBuild, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
 import { discardInstaller, launchInstaller, prepareInstaller } from './lib/install-release.js';
 import { tr, setLang, getLang, dictScript } from './lib/i18n.js';
@@ -59,6 +63,7 @@ const getApprovalMode = () => readConfig().approvalMode === 'auto' ? 'auto' : 'm
 const hub = new Hub(store, {
   approvalMode: getApprovalMode,
   retainCodex: true,
+  memberCatalog,
   run: runAgent,
 });
 const taskPlans = new RoomTaskPlans(store, hub);
@@ -213,69 +218,33 @@ function roomStartDefaults() {
   // 配置写错的（模型不在列表里、这个模型没有这一档）先去掉，对话框里就显示「默认」，不用老板自己发现再改
   for (const [a, m] of Object.entries(s.models || {})) {
     const engine = engineOf(a);
-    if (engine && !['codex', 'gemini', 'dsh'].includes(engine) && validModel(engine, m)) models[a] = String(m || '');
+    if (engine && !['codex', 'gemini', 'dsh'].includes(engine) && memberCatalog(a).acceptsModel(m)) models[a] = String(m || '');
   }
   for (const [a, e] of Object.entries(s.efforts || {})) {
     if (!AGENTS[a] || engineOf(a) === 'codex') continue;
-    if (validEffort(a, models[a], e)) efforts[a] = String(e || '');
+    if (memberCatalog(a).acceptsEffort(models[a], e)) efforts[a] = String(e || '');
   }
   return { ...ROOM_DEFAULTS, models, efforts };
 }
 
-function validModel(engine, id, custom = false) {
-  if (engine === 'dsh') return !id || id === HARNESS_MODEL.id;
-  const models = engines[engine]?.models;
-  if (engine === 'workbuddy') return !id || !!models?.some((model) => model.id === id);
-  return !id || custom || !models?.length || models.some((m) => m.id === id);
+const engineOf = id => AGENTS[id]?.engine;
+function memberCatalog(id) {
+  const engine = engineOf(id);
+  return MemberSettings.catalog(engine, engines[engine], HARNESS_MODEL);
 }
-
-// 成员用的是哪个程序（多开的 ChatGPT2 和 ChatGPT 一样用 codex）
-const engineOf = (a) => AGENTS[a]?.engine;
 // 存中文原文，用的时候再按当前语言翻译（模块加载时还不知道界面是什么语言）
 const EFFORT_LABEL = { none: '关闭思考', enabled: '开启', minimal: '极简', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极限' };
 const effortLabel = (id) => (EFFORT_LABEL[id] ? tr(EFFORT_LABEL[id]) : id);
 
-// 某位在某个模型下能选哪些思考强度：Claude 固定那几档；Codex、DeepSeek 看模型目录（「默认」就看默认模型）
-function effortsFor(agent, modelId) {
-  if (engineOf(agent) === 'claude') return engines.claude?.efforts || [];
-  if (engineOf(agent) === 'dsh') return HARNESS_MODEL.efforts;
-  return selectedModel(agent, modelId)?.efforts || [];
-}
-
-function selectedModel(agent, id) {
-  const engine = engineOf(agent);
-  const e = engines[engine] || {};
-  if (engine === 'gemini' && id === 'auto') id = '';
-  return e.models?.find((model) => model.id === (id || e.defaultModel));
-}
-
-function validEffort(agent, id, effort) {
-  if (!effort) return true;
-  const allowed = effortsFor(agent, id);
-  if (allowed.length) return allowed.includes(effort);
-  // WorkBuddy 有目录时能确认模型明确不支持思考。离线时保留用户以前的设置。
-  return engineOf(agent) !== 'workbuddy' || !selectedModel(agent, id)?.effortsKnown;
-}
-
-// 这个模型有没有快速模式（目前只有 GPT 有）：返回模型目录里的说明，比如「2x speed, increased usage」
-function fastFor(agent, modelId) {
-  if (agent !== 'gpt') return '';
-  const e = engines.codex || {};
-  return e.models?.find((m) => m.id === (modelId || e.defaultModel))?.fast || '';
-}
-
 function fastName(agent, on, modelId) {
-  const speed = fastFor(agent, modelId).match(/([\d.]+)x speed/i)?.[1];
+  const speed = memberCatalog(agent).fast(modelId).match(/([\d.]+)x speed/i)?.[1];
   if (!on) return tr('标准速度');
   return speed ? tr('快速模式（约 {speed} 倍速，额度按 2.5 倍消耗）', { speed }) : tr('快速模式（额度按 2.5 倍消耗）');
 }
 
 function effortName(agent, id, modelId) {
   if (id) return effortLabel(id);
-  const engine = engineOf(agent);
-  const info = engines[engine];
-  const customGeminiModel = engine === 'gemini' && modelId && modelId !== 'auto' && modelId !== info?.defaultModel;
-  const def = engine === 'workbuddy' || customGeminiModel ? selectedModel(agent, modelId)?.defaultEffort : info?.defaultEffort;
+  const def = memberCatalog(agent).defaultEffort(modelId);
   return def ? tr('默认（{label}）', { label: effortLabel(def) }) : tr('默认');
 }
 
@@ -455,91 +424,7 @@ function normalizeRoom(body, creating, room = null) {
     if (!['all', 'sequential', 'last', ...Object.keys(AGENTS)].includes(body.defaultTarget)) throw httpError(400, tr('默认接话人设置不对'));
     out.defaultTarget = body.defaultTarget;
   }
-  if (body.models !== undefined) {
-    out.models = {};
-    for (const a of Object.keys(AGENTS)) out.models[a] = String(body.models?.[a] ?? room?.models?.[a] ?? '').trim().slice(0, 80);
-    // 列表外的模型只能走「自定义模型」：界面上先试过能用，才会带着 custom 标记提交
-    const custom = Array.isArray(body.custom) ? body.custom : [];
-    const keep = (agent) => (room?.models?.[agent] || '') === out.models[agent]; // 原来就在用的不重新校验
-    const owner = { claude: 'Claude', gpt: tr('当前的 Codex'), deepseek: 'DeepSeek', dsh: 'DeepSeek Harness', glm: 'GLM', gemini: 'Gemini', grok: 'Grok', cursor: 'Cursor', api: 'API', workbuddy: 'WorkBuddy' };
-    for (const a of Object.keys(AGENTS)) {
-      if (!keep(a) && !validModel(engineOf(a), out.models[a], custom.includes(a))) {
-        throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: owner[AGENTS[a].base || a], model: out.models[a] }));
-      }
-    }
-  }
-  if (body.efforts !== undefined || out.models) {
-    const efforts = { ...ROOM_DEFAULTS.efforts, ...room?.efforts };
-    for (const a of Object.keys(AGENTS)) {
-      if (body.efforts?.[a] !== undefined) efforts[a] = String(body.efforts[a] || '').trim();
-      if (room && (!out.models || (room.models?.[a] || '') === out.models[a]) && (room.efforts?.[a] || '') === efforts[a]) continue;
-      if (!validEffort(a, (out.models || room?.models || {})[a], efforts[a])) {
-        // 换了模型、新模型不支持原来的强度：退回默认，而不是报错
-        if (body.efforts?.[a] !== undefined) throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: AGENTS[a].name, effort: effortLabel(efforts[a]) }));
-        efforts[a] = '';
-      }
-    }
-    out.efforts = efforts;
-  }
-  if (body.fast !== undefined || out.models) {
-    const fast = { ...ROOM_DEFAULTS.fast, ...room?.fast };
-    for (const a of Object.keys(ROOM_DEFAULTS.fast)) {
-      if (body.fast?.[a] !== undefined) fast[a] = !!body.fast[a];
-      if (room && (!out.models || (room.models?.[a] || '') === out.models[a]) && !!room.fast?.[a] === !!fast[a]) continue;
-      if (fast[a] && !fastFor(a, (out.models || room?.models || {})[a])) {
-        // 换了个没有快速模式的模型：退回标准速度
-        if (body.fast?.[a]) throw httpError(400, tr('{name} 现在的模型没有快速模式', { name: AGENTS[a].name }));
-        fast[a] = false;
-      }
-    }
-    out.fast = fast;
-  }
-  // 私聊里单独的设置：{ dmSettings: { gpt: { effort: 'low' } } } 只改这几项，{ gpt: null } 恢复成跟着群里
-  if (body.dmSettings !== undefined) {
-    const next = { ...room?.dmSettings };
-    const custom = Array.isArray(body.custom) ? body.custom : [];
-    const groupModels = out.models || room?.models || {};
-    for (const [a, v] of Object.entries(body.dmSettings || {})) {
-      if (!AGENTS[a]) continue;
-      if (!v) {
-        delete next[a];
-        continue;
-      }
-      const cur = { ...next[a] };
-      if (v.model !== undefined) {
-        const m = String(v.model || '').trim().slice(0, 80);
-        if (m !== cur.model && !validModel(engineOf(a), m, custom.includes(a))) throw httpError(400, tr('{name} 用不了 {model} 这个模型，请从列表里选一个', { name: AGENTS[a].name, model: m }));
-        cur.model = m;
-      }
-      const model = cur.model ?? groupModels[a];
-      if (v.effort !== undefined) cur.effort = String(v.effort || '').trim();
-      const effort = cur.effort ?? (engineOf(a) === 'workbuddy' ? (out.efforts || room?.efforts)?.[a] : undefined);
-      if (!validEffort(a, model, effort)) {
-        if (v.effort !== undefined) throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: AGENTS[a].name, effort: effortLabel(effort) }));
-        cur.effort = ''; // 换了模型、新模型不支持原来的强度：退回默认
-      }
-      if (v.fast !== undefined) cur.fast = !!v.fast;
-      if (cur.fast && !fastFor(a, model)) {
-        if (v.fast) throw httpError(400, tr('{name} 现在的模型没有快速模式', { name: AGENTS[a].name }));
-        cur.fast = false;
-      }
-      next[a] = cur;
-    }
-    out.dmSettings = next;
-  }
-  if (out.models || out.efforts) {
-    // 群强度改动后，使用另一模型的 WorkBuddy 私聊也要重新检查继承的档位。
-    const dmSettings = out.dmSettings || room?.dmSettings || {};
-    for (const [agent, setting] of Object.entries(dmSettings)) {
-      if (engineOf(agent) !== 'workbuddy' || (room && (out.models?.[agent] ?? room.models?.[agent]) === room.models?.[agent]
-        && (out.efforts?.[agent] ?? room.efforts?.[agent]) === room.efforts?.[agent])) continue;
-      const model = setting.model ?? (out.models || room?.models)?.[agent];
-      const effort = setting.effort ?? (out.efforts || room?.efforts)?.[agent];
-      if (validEffort(agent, model, effort)) continue;
-      out.dmSettings ??= { ...dmSettings };
-      out.dmSettings[agent] = { ...setting, effort: '' };
-    }
-  }
+  Object.assign(out, roomModelPatch(body, room, { agents: AGENTS, defaults: ROOM_DEFAULTS, forMember: memberCatalog, effortLabel }));
   return out;
 }
 
@@ -943,7 +828,6 @@ function sendViewable(req, res, v, name, extra = null) {
   return pipeline(stream, res).catch(() => res.destroy());
 }
 
-const enginesUpdating = new Map(); // 程序 -> 正在进行的那次更新
 
 function events(req, res) {
   res.writeHead(200, {
@@ -1104,10 +988,10 @@ async function api(req, res, url) {
             || (gptEffort !== undefined && typeof gptEffort !== 'string')
             || (model && !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(model))
             || (effort && !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort))) throw httpError(400, tr('总管 Bot 设置无效。'));
-          if (model !== (previous.gptModel || '') && !validModel('codex', model)) {
+          if (model !== (previous.gptModel || '') && !memberCatalog('gpt').acceptsModel(model)) {
             throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: tr('当前的 Codex'), model }));
           }
-          if ((gptEffort !== undefined || model !== (previous.gptModel || '')) && !validEffort('gpt', model, effort)) {
+          if ((gptEffort !== undefined || model !== (previous.gptModel || '')) && !memberCatalog('gpt').acceptsEffort(model, effort)) {
             throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: 'ChatGPT', effort: effortLabel(effort) }));
           }
         }
@@ -1198,77 +1082,12 @@ async function api(req, res, url) {
       return send(res, 200, { ok: true });
     }
   }
-  if (method === 'POST' && parts[0] === 'engines' && parts[1] === 'refresh') {
-    if (Date.now() - refreshedAt > 30 * 1000) await refreshEngines(); // 最多 30 秒查一次
-    return send(res, 200, { engines });
+  if (method === 'POST' && parts[0] === 'engines' && ['refresh', 'install', 'login', 'update'].includes(parts[1])) {
+    const engine = parts[1] === 'refresh' ? undefined : (await readBody(req)).engine;
+    return send(res, 200, await settings.engineAction(parts[1], engine));
   }
-  // 帮用户装 Claude Code（界面上先问过用户）：装好后重新检测一遍程序
-  if (method === 'POST' && parts[0] === 'engines' && parts[1] === 'install') {
-    const { engine } = await readBody(req);
-    if (!INSTALLERS[engine]) return send(res, 400, { error: tr('不认识这个程序') });
-    hub.emit('event', { type: 'installing', engine, on: true });
-    const result = await installEngine(engine);
-    hub.emit('event', { type: 'installing', engine, on: false });
-    await refreshEngines(true);
-    // 刚装好、还没登录：顺手自动打开一次登录页（只这一次；之后只有用户自己点「登录」才会打开）。
-    // 登录流程在本机打开浏览器。
-    let login = null;
-    if (result.ok && LOGINS[engine] && engines[engine]?.loggedIn === false) {
-      login = await loginEngine(engine, engineLoginOptions(engine));
-      if (engine === 'workbuddy' && login.ok && login.done) await refreshEngines(true);
-    }
-    return send(res, 200, { ...result, login, engines });
-  }
-  // 在电脑上启动官方登录流程，登完自动重新检测
-  if (method === 'POST' && parts[0] === 'engines' && parts[1] === 'login') {
-    const { engine } = await readBody(req);
-    if (!LOGINS[engine]) return send(res, 400, { error: tr('不认识这个程序') });
-    const result = await loginEngine(engine, engineLoginOptions(engine));
-    if (result.done) await refreshEngines(true);
-    return send(res, 200, { ...result, engines });
-  }
-  if (method === 'POST' && parts[0] === 'engines' && parts[1] === 'update') {
-    // DeepSeek 用的就是 Claude Code，更新它就是更新 Claude Code
-    const { engine } = await readBody(req);
-    if (!['claude', 'codex', 'grok', 'cursor', 'gemini', 'workbuddy'].includes(engine)) return send(res, 400, { error: tr('不认识这个程序') });
-    // 同一个程序同时只更新一次：Claude Code 有四个「更新」按钮（Claude Code、DeepSeek、GLM、API），连着点不会并发跑两次
-    if (!enginesUpdating.has(engine)) enginesUpdating.set(engine, updateEngine(engine).finally(() => enginesUpdating.delete(engine)));
-    const result = await enginesUpdating.get(engine);
-    await refreshEngines(true); // 新版本常带新模型（Gemini 的模型列表也跟着重新问一遍）
-    return send(res, 200, { ...result, engines });
-  }
-  // 借外部接口那几位的 API Key（DeepSeek、GLM）：先用它读一次模型目录，Key 不对就不存；空的就是删掉。Key 只存在本机，不会再发回界面
-  if (method === 'POST' && PROVIDERS[parts[0]] && parts[1] === 'key') {
-    const p = PROVIDERS[parts[0]];
-    const body = await readBody(req);
-    // 「API」只改地址、不带 key 字段时：Key 留着原来的
-    const key = p.bridge && body.key === undefined ? providerKey(p) : String(body.key || '').trim();
-    // 「API」还要填平台地址：只认 https 地址。地址和 Key 一起用新的核对，核对通过才一起存，失败就什么都不改
-    // （不然改了地址、Key 没通过，旧 Key 会被发到新地址去）
-    let base;
-    if (p.bridge) {
-      base = body.base !== undefined ? (body.base ? validApiBase(body.base) : '') : readConfig()[p.baseField] || '';
-      if (body.base && !base) return send(res, 400, { error: tr('地址不对：要填平台给的 https://…/v1 这种地址') });
-      if (key && !base) return send(res, 400, { error: tr('地址不对：要填平台给的 https://…/v1 这种地址') });
-    }
-    if (key && !/^[\x21-\x7e]{8,200}$/.test(key)) return send(res, 400, { error: tr('这不像 {name} 的 API Key（一般是一串字母数字）', { name: p.name }) });
-    let warning = '';
-    if (key) {
-      const check = await providerModelsFor(p.id, key, base);
-      if (check.badKey) return send(res, 400, { error: tr('{name} 说这个 API Key 不对，请检查一下有没有复制完整', { name: p.name }) });
-      if (check.error) warning = tr('已保存，但现在{error}，等网络好了会自动用上', { error: check.error });
-    }
-    saveConfig({ [p.keyField]: key, ...(p.bridge ? { [p.baseField]: base } : {}) });
-    await refreshEngines(true);
-    return send(res, 200, { ok: true, warning, engines });
-  }
-  // Gemini 也可以不填 Key（用 Gemini CLI 自己的登录），所以这里只存不校验
-  if (method === 'POST' && parts[0] === 'gemini' && parts[1] === 'key') {
-    const key = String((await readBody(req)).key || '').trim();
-    if (key && !/^[\x21-\x7e]{8,200}$/.test(key)) return send(res, 400, { error: tr('这不像 {name} 的 API Key（一般是一串字母数字）', { name: 'Gemini' }) });
-    saveConfig({ geminiKey: key });
-    await refreshEngines(true);
-    return send(res, 200, { ok: true, warning: '', engines });
+  if (method === 'POST' && parts[1] === 'key' && (Object.hasOwn(PROVIDERS, parts[0]) || parts[0] === 'gemini')) {
+    return send(res, 200, await settings.providerAction(parts[0], await readBody(req)));
   }
   if (method === 'PATCH' && parts[0] === 'members' && parts.length === 2) {
     const { name } = await readBody(req);
@@ -1309,10 +1128,7 @@ async function api(req, res, url) {
     }
   }
   if (method === 'POST' && parts[0] === 'models' && parts[1] === 'check') {
-    const { agent, id } = await readBody(req);
-    const model = String(id || '').trim();
-    if (!AGENTS[agent] || !/^[\w.:@/-]{1,80}$/.test(model)) return send(res, 400, { error: tr('模型名不对') });
-    return send(res, 200, await probeModel(agent, model));
+    return send(res, 200, await settings.checkModel(await readBody(req)));
   }
 
   // 收纳组：新建（可以顺便把几个群放进去）、改名、解散（里面的群回到最外层）
@@ -1496,12 +1312,12 @@ async function api(req, res, url) {
       // （复制一份：保存时房间对象会被原地改掉）
       const dmBefore = Object.fromEntries(
         room.members.map((a) => {
-          const r = dmRoom(room, a);
+          const r = dmRoom(room, a, memberCatalog(a));
           return [a, { models: { ...r.models }, efforts: { ...r.efforts }, fast: { ...r.fast }, own: !!room.dmSettings?.[a] }];
         }),
       );
       const fastSwitched = patch.fast
-        ? Object.keys(ROOM_DEFAULTS.fast).filter((a) => (patch.members || room.members).includes(a) && !!patch.fast[a] !== !!room.fast?.[a])
+        ? Object.keys(patch.fast).filter((a) => (patch.members || room.members).includes(a) && !!patch.fast[a] !== !!room.fast?.[a])
         : [];
       store.updateRoom(room.id, patch);
       if (changedWorkspaces.length) hub.resetSessions(room.id, changedWorkspaces);
@@ -1516,7 +1332,7 @@ async function api(req, res, url) {
         for (const a of room.members) {
           const was = dmBefore[a];
           if (!was) continue; // 这次才加进群的成员：之前没有私聊设置可比，不用提示
-          const now = dmRoom(room, a);
+          const now = dmRoom(room, a, memberCatalog(a));
           const name = AGENTS[a].name;
           const tail = when(a) + tr('（只改私聊，群里不变）');
           if (!room.dmSettings[a] && was.own) hub.notice(room.id, tr('私聊里的 {name} 恢复成和群里一样的设置{when}', { name, when: when(a) }), a);
@@ -1625,7 +1441,10 @@ async function api(req, res, url) {
       const files = [...new Set(Array.isArray(body.files) ? body.files.slice(0, 20) : [])].map((id) => readAttachment(store.uploadsDir(room.id), id));
       if (files.some((file) => !file)) return send(res, 400, { error: tr('有附件没上传成功，请重新添加') });
       if (!text && !images.length && !files.length) return send(res, 400, { error: tr('消息是空的') });
-      const dm = AGENTS[body.dm] && room.members.includes(body.dm) ? body.dm : null;
+      if (body.dm != null && (!AGENTS[body.dm] || !room.members.includes(body.dm))) {
+        return send(res, 400, { error: tr('点名的成员不在这个群，请核对成员后再发送') });
+      }
+      const dm = body.dm || null;
       // 回复：只能回复同一个会话里的消息（群里回群里的，私聊里回私聊的），存一段原话摘要
       let replyTo = null;
       let replyTarget;
@@ -1653,7 +1472,7 @@ async function api(req, res, url) {
         if (!target || target.from !== 'user' || !sameConv) return send(res, 400, { error: tr('要修改的消息找不到了') });
         editOf = { seq: target.seq, text: (target.text || (target.images?.length ? tr('[图片]') : '')).slice(0, 140) };
       }
-      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, null, files, '', imageAction);
+      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, null, files, '', imageAction, body.clientId);
       return send(res, 200, { ok: true });
     }
     if (sub === 'uploads' && !parts[3] && method === 'POST') return send(res, 201, await saveUpload(store.uploadsDir(room.id), req));
@@ -1959,8 +1778,6 @@ server.listen(PORT, HOST, () => {
 });
 
 // 重新检测各位的版本和模型列表，有变化就推给界面。force：等正在进行的那次查完再查一次（比如刚换了 Key）
-let refreshing = null;
-let refreshedAt = 0;
 // Gemini（Antigravity 订阅）的模型以前每个思考强度单独一项（gemini-4-hydrogen-high），现在合成一项、思考强度另外选。
 // 读到账号的模型列表以后，把群里存的老写法换成「模型 + 思考强度」，实际用的模型不变（群设置和私聊里的都换）
 function migrateGeminiModels() {
@@ -2003,29 +1820,19 @@ function migrateGeminiModels() {
   }
 }
 
-function engineLoginOptions(engine) {
-  return { onDone(ok, result) {
-    if (result) hub.emit('event', { type: 'engine-login-done', engine, ok, attemptId: result.attemptId, error: result.error });
-    if (!result?.canceled) refreshEngines(true).catch(() => {});
-  } };
-}
+const refreshEngines = engineDiscovery({
+  detect: detectEngines,
+  publish(next) {
+    if (JSON.stringify(next) !== JSON.stringify(engines)) {
+      engines = next;
+      hub.emit('event', { type: 'engines', engines });
+    }
+    migrateGeminiModels();
+  },
+  onError: err => console.error('[clawchat] 检测引擎失败', err),
+});
 
-async function refreshEngines(force = false) {
-  if (refreshing && force) await refreshing;
-  if (refreshing) return refreshing;
-  refreshing = detectEngines()
-    .then((next) => {
-      refreshedAt = Date.now();
-      if (JSON.stringify(next) !== JSON.stringify(engines)) {
-        engines = next;
-        hub.emit('event', { type: 'engines', engines });
-      }
-      migrateGeminiModels(); // 每次拿到模型列表都看一眼有没有老写法要换（迁过的不会再动）
-    })
-    .catch((err) => console.error('[clawchat] 检测引擎失败', err))
-    .finally(() => (refreshing = null));
-  return refreshing;
-}
+const settings = settingsActions({ snapshot: () => engines, refresh: refreshEngines, emit: event => hub.emit('event', event) });
 
 // 重启：马上重启时，正在干的活记成「被打断」，重启后自动接着做。
 // 等大家干完再重启（pendingRestart 是 'update' 或 'restart'）：每次有人干完都看一眼是不是全空了

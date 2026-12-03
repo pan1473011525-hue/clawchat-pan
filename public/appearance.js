@@ -90,7 +90,7 @@ const Appearance = (() => {
       const { target, clientX, clientY } = pointer;
       const el = target instanceof Element && target.isConnected ? target : null;
       let nextControl = el?.closest(controls) || null;
-      if (nextControl?.matches(':disabled, [aria-disabled="true"], .update-badge, .danger, .danger-text, .dragging, .stopping')) nextControl = null;
+      if (nextControl?.matches(':disabled, [aria-disabled="true"], .danger, .danger-text, .dragging, .stopping')) nextControl = null;
       const nextSurface = el?.closest('.composer-row, #dlg-settings, #dlg-room') || (el?.closest('#composer') ? composer : null);
 
       // 先读取待照亮的控件和表面，再一起更新。鼠标停下即停止更新。

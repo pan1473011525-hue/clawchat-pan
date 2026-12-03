@@ -10,7 +10,7 @@ TEST_FLAG=
 TEST_BUILD=
 if [[ "${1:-}" == "--workbench-test" ]]; then
   TEST_FLAG="$1"
-  TEST_BUILD=4
+  TEST_BUILD=7
   APP_NAME="ClawChat 测试版"
   APP_ID=local.clawchat.workbench-test
   EXECUTABLE=ClawChatWorkbenchTest

@@ -48,22 +48,24 @@
       <textarea id="side-sink" class="side-sink" tabindex="-1" aria-label="聊天列表" autocomplete="off" spellcheck="false"></textarea>
       <ul id="conv-list" tabindex="-1" aria-label="聊天列表"></ul>
       <div class="side-foot">
-        <button id="btn-update-badge" class="update-badge" hidden title="有新版本" aria-label="有新版本，点这里更新">
-          <svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#download"/></svg>
-        </button>
         <div class="side-actions">
           <button id="btn-app-settings" class="side-action" title="设置（⌘,）">
             <span class="side-action-label">
               <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#settings"/></svg>
               <span>设置</span>
             </span>
-            <span id="update-dot" class="update-dot" hidden title="有新版本"></span>
             <span id="engine-warn" class="engine-warn" hidden></span>
           </button>
           <button type="button" id="btn-archive" class="side-action" aria-pressed="false" aria-controls="conv-list">
             <span class="side-action-label">
               <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#archive-box"/></svg>
               <span>归档</span>
+            </span>
+          </button>
+          <button type="button" id="btn-update-badge" class="side-action side-update" hidden title="有新版本">
+            <span class="side-action-label">
+              <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#download"/></svg>
+              <span id="side-update-label">更新</span>
             </span>
           </button>
         </div>
@@ -792,12 +794,12 @@
             <img src="/app-icon.png" alt="" class="hero-icon" onerror="this.style.visibility='hidden'">
             <div class="hero-text">
               <b id="upd-title">ClawChat</b>
-              <div class="update-status" id="update-status">还没检查</div>
+              <div class="update-status" id="update-status" role="status">还没检查</div>
             </div>
+            <button type="button" class="secondary" id="btn-check-update">检查更新</button>
             <div class="hero-actions">
-              <button class="secondary" id="btn-check-update">检查更新</button>
               <button class="primary" id="btn-do-update" hidden>立即升级</button>
-              <a id="release-download" target="_blank" rel="noopener noreferrer" hidden>下载安装包</a>
+              <a class="secondary" id="release-download" target="_blank" rel="noopener noreferrer" hidden>下载安装包</a>
             </div>
           </div>
           <section class="form-section" id="update-changes-box" hidden>
@@ -966,7 +968,11 @@
     <div class="diag-content"></div>
   </dialog>
   <script src="/task-plan.js"></script>
+  <script src="/chat-assignment.cjs"></script>
+  <script src="/message-format.cjs"></script>
   <script src="/local-links.cjs"></script>
+  <script src="/member-settings.cjs"></script>
+  <script src="/sidebar-state.cjs"></script>
   <script src="/app.js"></script>
   <script src="/run-diagnostics.js"></script>
 </body>

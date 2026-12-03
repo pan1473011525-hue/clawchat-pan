@@ -210,6 +210,7 @@
   "重启 ClawChat 后生效。聊天记录和记忆都不受影响。": "Takes effect after ClawChat restarts. Chat history and memory are not affected.",
   "会从 GitHub 拉取最新代码，然后自动重启。聊天记录和记忆都不受影响。": "ClawChat will pull the latest code from GitHub and restart automatically. Chat history and memory are not affected.",
   "等干完再重启": "Restart When Done",
+  "重启": "Restart",
   "立即重启": "Restart Now",
   "更新并重启": "Update and Restart",
   "现在重启": "Restart Now",

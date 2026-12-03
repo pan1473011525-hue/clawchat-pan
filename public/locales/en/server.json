@@ -158,5 +158,14 @@
   "中途插的话那一轮没做完：{error}": "The turn for the message you added mid-task didn't finish: {error}",
   "这个位置的文件无法预览": "Files in this location cannot be previewed.",
   "无法预览此位置的网页（所在目录范围过大或存有登录凭据）": "This page cannot be previewed because its folder is too broad or contains sign-in credentials.",
-  "仅支持预览图片、PDF、音频和视频": "Preview supports images, PDFs, audio, and video."
+  "仅支持预览图片、PDF、音频和视频": "Preview supports images, PDFs, audio, and video.",
+  "高清原图": "Full-resolution original",
+  "预览": "Preview",
+  "已取回原文件。": "Here is the original file.",
+  "找到多个符合要求的成品，请指定文件名或回复对应的图片。": "Several files match. Specify the filename or reply to the image you want.",
+  "找到交付记录，但原文件已无法读取。请提供现有文件的路径。": "The delivery record exists, but the original file is unavailable. Please provide its current path.",
+  "没有找到对应的现成文件。请回复原交付消息或提供文件名和路径。": "I could not locate the existing file. Reply to its delivery message or provide its filename and path.",
+  "成员已完成任务，此次没有可回传的正文。": "The member finished the task without a message to deliver.",
+  "消息编号无效": "Invalid message ID",
+  "消息编号已用于另一条消息": "This ID belongs to a different message"
 }

@@ -874,6 +874,37 @@ test('运行诊断：Codex 区分请求、线程配置和本轮回报，只使�
   assert.equal(next.cacheScope, 'last-call');
 });
 
+test('旧群换中档后回传已有图，保留原会话与 MCP 名称，下一轮恢复工具', async t => {
+  const initial = await start().done;
+  assert.equal(initial.ok, true);
+  const configured = {
+    tapnow: { url: 'http://127.0.0.1:9/mcp' },
+    davinci_resolve: { command: 'fixture', env: { FIXTURE_VALUE: 'only-for-the-server' } },
+    'studio.preview-v2': { command: 'preview', enabled: false },
+  };
+  const fixture = path.join(process.env.CLAWCHAT_HOME, 'fake-codex', 'mcp-servers.json');
+  fs.writeFileSync(fixture, JSON.stringify(configured));
+  t.after(() => fs.rmSync(fixture, { force: true }));
+  const medium = { ...room, efforts: { gpt: 'medium' } };
+  clearLog();
+  const saved = await start({ room: { ...medium, permission: 'readonly', returnOnly: true },
+    session: initial.session, prompt: '把现成的十六宫格发到群里' }).done;
+  assert.equal(saved.ok, true);
+  assert.equal(saved.session, initial.session);
+  const requests = logs();
+  const config = requests.find(m => m.method === 'thread/resume').params.config;
+  assert.deepEqual(config.mcp_servers, Object.fromEntries(Object.keys(configured).map(id => [id, { enabled: false }])));
+  assert.equal(config['features.image_generation'], false);
+  assert.deepEqual(requests.filter(m => m.method === 'turn/start').map(m => [m.params.threadId, m.params.effort]), [[initial.session, 'medium']]);
+  assert.ok(!requests.some(m => m.method === 'thread/start' || m.method === 'thread/fork'));
+  clearLog();
+  const next = await start({ room: medium, session: saved.session }).done;
+  assert.equal(next.session, initial.session);
+  assert.equal(next.ok, true);
+  assert.equal(logs().find(m => m.method === 'thread/resume').params.config.mcp_servers, undefined);
+  assert.equal(fs.readFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'utf8'), externalConfig);
+});
+
 test('群聊点名 Codex 后，原生生图协议事件只交付一张 4×4 测试图', async () => {
   clearLog();
   process.env.FAKE_CODEX_RPC_SCENARIO = 'native-grid';
