@@ -1625,7 +1625,10 @@ async function api(req, res, url) {
       const files = [...new Set(Array.isArray(body.files) ? body.files.slice(0, 20) : [])].map((id) => readAttachment(store.uploadsDir(room.id), id));
       if (files.some((file) => !file)) return send(res, 400, { error: tr('有附件没上传成功，请重新添加') });
       if (!text && !images.length && !files.length) return send(res, 400, { error: tr('消息是空的') });
-      const dm = AGENTS[body.dm] && room.members.includes(body.dm) ? body.dm : null;
+      if (body.dm != null && (!AGENTS[body.dm] || !room.members.includes(body.dm))) {
+        return send(res, 400, { error: tr('点名的成员不在这个群，请核对成员后再发送') });
+      }
+      const dm = body.dm || null;
       // 回复：只能回复同一个会话里的消息（群里回群里的，私聊里回私聊的），存一段原话摘要
       let replyTo = null;
       let replyTarget;
@@ -1653,7 +1656,7 @@ async function api(req, res, url) {
         if (!target || target.from !== 'user' || !sameConv) return send(res, 400, { error: tr('要修改的消息找不到了') });
         editOf = { seq: target.seq, text: (target.text || (target.images?.length ? tr('[图片]') : '')).slice(0, 140) };
       }
-      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, null, files, '', imageAction);
+      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, null, files, '', imageAction, body.clientId);
       return send(res, 200, { ok: true });
     }
     if (sub === 'uploads' && !parts[3] && method === 'POST') return send(res, 201, await saveUpload(store.uploadsDir(room.id), req));

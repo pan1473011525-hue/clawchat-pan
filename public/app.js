@@ -830,11 +830,10 @@ function inline(s, media) {
   const tokenized = LocalLinks.replace(withTags, ({ file, label, image }) => {
     const title = esc(label || file.split(/[/\\]/).pop());
     const p = esc(file);
-    const saved = media?.saved.get(file);
-    const src = saved || (media && (image || media.embeds.has(file) || media.outputs?.has(file)) && media.project(file));
-    const html = src && (image || media.embeds.has(file))
-      ? `<button type="button" class="md-picture" data-view="${esc(src)}" data-path="${p}" title="${title}"><img loading="lazy" decoding="async" alt="${title}" src="${esc(src)}"><span hidden>${title} · ${p}</span></button>`
-      : `<span class="file-ref" data-path="${p}" ${saved ? 'data-checked="1"' : ''} ${src ? `data-view="${esc(src)}" role="button" tabindex="0"` : ''} title="${p}">${title}</span>`;
+    const display = media?.link(file, image);
+    const html = display?.preview
+      ? `<button type="button" class="md-picture" data-view="${esc(display.open)}" data-path="${p}" title="${title}"><img loading="lazy" decoding="async" alt="${title}" src="${esc(display.preview)}"><span hidden>${title} · ${p}</span></button>`
+      : `<span class="file-ref" data-path="${p}" ${display?.archived ? 'data-checked="1"' : ''} ${display?.open ? `data-view="${esc(display.open)}" role="button" tabindex="0"` : ''} title="${p}">${title}</span>`;
     return '\uE002' + (refs.push(html) - 1) + '\uE003';
   });
   let h = esc(tokenized.replace(/`[^`\n]+`/g, (m) => `\uE000${codes.push(m.slice(1, -1)) - 1}\uE001`));
@@ -858,80 +857,9 @@ function inline(s, media) {
 }
 
 function md(src, media) {
-  const renderInline = (value) => inline(value, media);
-  const lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
-  const out = [];
-  const isFence = (l) => /^\s*```/.test(l);
-  const isList = (l) => /^\s*(?:[-*+]|\d+[.)])\s+/.test(l);
-  const isRule = (l) => /^\s*([-*_])(\s*\1){2,}\s*$/.test(l);
-  const isTableRow = (l) => /^\s*\|.*\|\s*$/.test(l || '');
-  const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l || '');
-  const isBlockStart = (l, next) =>
-    isFence(l) || /^#{1,6}\s/.test(l) || /^\s*>/.test(l) || isList(l) || isRule(l) || (isTableRow(l) && isTableSep(next));
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (isFence(line)) {
-      const buf = [];
-      i++;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) buf.push(lines[i++]);
-      i++;
-      const label = esc(tr('复制此文本块'));
-      out.push(`<div class="output-block"><pre><code>${esc(buf.join('\n'))}</code></pre><button type="button" class="act-btn" data-copy-block title="${label}" aria-label="${label}">${COPY_ICON}</button></div>`);
-      continue;
-    }
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
-    const h = line.match(/^(#{1,6})\s+(.*)$/);
-    if (h) {
-      const lv = Math.min(h[1].length + 2, 6);
-      out.push(`<h${lv}>${renderInline(h[2])}</h${lv}>`);
-      i++;
-      continue;
-    }
-    if (isRule(line)) {
-      out.push('<hr>');
-      i++;
-      continue;
-    }
-    if (/^\s*>/.test(line)) {
-      const buf = [];
-      while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push(`<blockquote>${md(buf.join('\n'), media)}</blockquote>`);
-      continue;
-    }
-    if (isTableRow(line) && isTableSep(lines[i + 1])) {
-      const cells = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-      const head = cells(line);
-      const body = [];
-      i += 2;
-      while (i < lines.length && isTableRow(lines[i])) body.push(cells(lines[i++]));
-      out.push(
-        `<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${renderInline(c)}</th>`).join('')}</tr></thead><tbody>${body
-          .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join('')}</tr>`)
-          .join('')}</tbody></table></div>`,
-      );
-      continue;
-    }
-    if (isList(line)) {
-      const num = line.match(/^\s*(\d+)[.)]/);
-      const items = [];
-      while (i < lines.length && (isList(lines[i]) || (items.length && /^\s{2,}\S/.test(lines[i])))) {
-        const l = lines[i++];
-        if (isList(l)) items.push(l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ''));
-        else items[items.length - 1] += '\n' + l.trim();
-      }
-      const lis = items.map((t) => `<li>${t.split('\n').map(renderInline).join('<br>')}</li>`).join('');
-      out.push(num ? `<ol start="${Number(num[1])}">${lis}</ol>` : `<ul>${lis}</ul>`);
-      continue;
-    }
-    const para = [];
-    while (i < lines.length && lines[i].trim() && (!para.length || !isBlockStart(lines[i], lines[i + 1]))) para.push(lines[i++]);
-    out.push(`<p>${para.map(renderInline).join('<br>')}</p>`);
-  }
-  return out.join('');
+  const label = esc(tr('复制此文本块'));
+  return MessageFormat.render(MessageFormat.blocks(src), value => inline(value, media), text =>
+    `<div class="output-block"><pre><code>${esc(text)}</code></pre><button type="button" class="act-btn" data-copy-block title="${label}" aria-label="${label}">${COPY_ICON}</button></div>`);
 }
 
 // ---------------- 会话 ----------------
@@ -3098,7 +3026,7 @@ function messageHtml(roomId, m, prev, conv) {
           ? resumeButton(roomId, m)
           : m.action?.type === 'retry-handoff' ? `<button class="notice-action" data-retry-handoff="${esc(m.action.id)}">${tr('重试这项交接')}</button>`
           : m.action?.type === 'install' ? installButtonHtml('notice-action') : '';
-    return `${sep}<div class="notice"><span>${esc(m.text)}</span>${act}</div>`;
+    return `${sep}<div class="notice" data-seq="${m.seq}"><span>${esc(m.text)}</span>${act}</div>`;
   }
   const d = new Date(m.ts);
   const full = `${fmtDate(d, true)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -3160,7 +3088,7 @@ function messageHtml(roomId, m, prev, conv) {
     ? act(`data-speak="${m.seq}" class="act-btn${speaking ? ' on' : ''}"`, speaking ? tr('停止朗读') : tr('朗读'), speaking ? STOP_SPEAK_ICON : SPEAK_ICON)
     : '';
   // 私聊里的回复：可以转到群里（转过的就不再显示）
-  const forwardBtn = !archived && m.dm && m.text && conv.room.members.length > 1 && !isForwarded(roomId, m.seq) ? act(`data-forward="${m.seq}"`, tr('发到群里'), FORWARD_ICON) : '';
+  const forwardBtn = !archived && m.dm && (m.text || m.images?.length || m.files?.length || m.inlineImages?.length) && conv.room.members.length > 1 && !isForwarded(roomId, m.seq) ? act(`data-forward="${m.seq}"`, tr('发到群里'), FORWARD_ICON) : '';
   const imageActions = m.imageGroup && canActOnImage(conv, m)
     ? act('data-image-edit', tr('修改这张'), EDIT_ICON) + act('data-image-extend', tr('继续出图'), uiIcon('plus', 16)) : '';
   const actions = `<div class="msg-actions">${copyBtn}${speakBtn}${forwardBtn}${replyBtn}${imageActions}${time}</div>`;
@@ -3170,17 +3098,13 @@ function messageHtml(roomId, m, prev, conv) {
   const who = m.pm
     ? `${esc(agentLabel(m.from))}<span class="pm-arrow">→</span>${esc(agentLabel(m.pm))}<span class="side-tag pm-tag" title="${tr('它们之间的私聊，群里其他成员看不到')}">${tr('AI 私聊')}</span><span class="pm-time">${esc(fmtPmTime(m.ts))}</span>`
     : `${esc(shownFrom)}${remoteAgent ? `<span class="side-tag">${tr('远程')}</span>` : ''}`;
-  let body;
-  if (m.text?.includes('](') && !conv.room.archivedJoint) {
-    const base = '/api/rooms/' + encodeURIComponent(roomId);
-    const saved = new Map((m.inlineImages || []).map((item) => [item.path, base + '/uploads/' + encodeURIComponent(item.id)]));
-    const { embedded, outputs } = LocalLinks.artifacts(m.text);
-    body = md(m.text, { saved, embeds: new Set(embedded.length ? embedded : outputs), outputs: new Set(outputs), project: (file) => base + '/reply-image?agent=' + encodeURIComponent(m.from) + '&path=' + encodeURIComponent(file) });
-  } else if (m.text) body = mdCached(m.text);
+  const content = conv.room.archivedJoint ? m.text : LocalLinks.deliveryText(m.text);
+  const body = content?.includes('](') && !conv.room.archivedJoint
+    ? md(content, LocalLinks.presentation(attachmentRoot, m)) : mdCached(content || '');
   const bubble = body ? `<div class="bubble">${body}</div>` : '';
   const generated = m.generatedImage && m.images?.length;
   const visuals = generated ? imageGroupHtml(conv, m) : imagesHtml(attachmentRoot, m.images);
-  return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${visuals}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
+  return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${visuals}${filesHtml(attachmentRoot, m.files)}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
 }
 
 function convMessages(conv) {
@@ -3191,20 +3115,49 @@ function convMessages(conv) {
 // 一次把几百条消息全放进页面，光排版就要一百多毫秒，每次打开、重画都会卡一下
 const PAGE = 80;
 
+const readerPositions = new Map();
+
+function readerAnchor() {
+  const scroller = $('#scroller');
+  const top = scroller.getBoundingClientRect().top;
+  for (const row of $('#messages').querySelectorAll(':scope > [data-seq]')) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom >= top) return { seq: row.dataset.seq, offset: rect.top - top };
+  }
+  return null;
+}
+
+function restoreReaderAnchor(anchor) {
+  if (!anchor) return false;
+  const row = $('#messages').querySelector(`:scope > [data-seq="${CSS.escape(anchor.seq)}"]`);
+  if (!row) return false;
+  const scroller = $('#scroller');
+  scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+  return true;
+}
+
+function messageRange(conv, list, start, end = list.length) {
+  const parts = [];
+  for (let i = start; i < end; i++) parts.push(messageHtml(conv.roomId, list[i], list[i - 1], conv));
+  return parts.join('');
+}
+
 function renderMessages() {
   const conv = currentConv();
   if (!conv) return;
   const list = convMessages(conv);
-  // 换了会话就从最近的一段开始；同一个会话里重画，保持已经接上的那些
-  if (S.rendered?.key !== conv.key) S.rendered = { key: conv.key, from: Math.max(0, list.length - PAGE) };
-  const from = Math.min(S.rendered.from, Math.max(0, list.length - PAGE));
-  S.rendered.from = from;
+  const same = S.rendered?.key === conv.key;
+  const anchor = same && !S.pinned ? readerAnchor() : null;
+  const recent = Math.max(0, list.length - PAGE);
+  const from = same ? Math.min(S.rendered.from, recent) : recent;
+  S.rendered = { key: conv.key, from };
   const typing = document.activeElement?.classList.contains('edit-input');
   const later = boundsOf(conv).hasLater ? `<button class="load-earlier load-later" data-later>${tr('更新的消息')}</button>` : '';
-  $('#messages').innerHTML = earlierHtml(from) + list.slice(from).map((m, i) => messageHtml(conv.roomId, m, list[from + i - 1], conv)).join('') + later;
+  $('#messages').innerHTML = earlierHtml(from) + messageRange(conv, list, from) + later;
   restoreEditor(typing);
   refreshFind();
   hydrateOpenSteps();
+  restoreReaderAnchor(anchor);
 }
 
 function refreshArchivedReader(wasArchived) {
@@ -3236,14 +3189,12 @@ async function loadEarlier(upTo = null) {
   S.pinned = false; // 在往上看，别被拽回最底下
   if (old > 0) {
     const from = upTo === null ? Math.max(0, old - PAGE) : Math.max(0, Math.min(old - PAGE, upTo));
+    const anchor = readerAnchor();
     const before = s.scrollHeight;
     box.querySelector('[data-earlier]')?.remove();
-    // 每条的时间分隔都是按真正的上一条算的，接上更早的不用改原来那些
-    const tpl = document.createElement('template');
-    tpl.innerHTML = earlierHtml(from) + list.slice(from, old).map((m, i) => messageHtml(conv.roomId, m, list[from + i - 1], conv)).join('');
-    box.prepend(tpl.content);
+    box.insertAdjacentHTML('afterbegin', earlierHtml(from) + messageRange(conv, list, from, old));
     S.rendered.from = from;
-    s.scrollTop += s.scrollHeight - before;
+    if (!restoreReaderAnchor(anchor)) s.scrollTop += s.scrollHeight - before;
     return;
   }
   // 本地这一段已经到头了：问服务器要更早的一段，接在最上面。
@@ -3274,26 +3225,18 @@ async function loadEarlier(upTo = null) {
       box.insertAdjacentHTML('afterbegin', earlierHtml(0));
       return;
     }
+    const anchor = readerAnchor();
     const before = s.scrollHeight;
-    S.messages.set(conv.key, mergeMessages(conv.key, older));
-    const merged = convMessages(conv);
-    // 只画当前会话里的；同一个编号已经画在页面上的跳过（两次请求几乎同时回来时不会重复）
-    const shown = new Set([...box.querySelectorAll('.msg[data-seq]')].map((el) => Number(el.dataset.seq)));
-    const added = older.filter((m) => inConv(conv, m) && !shown.has(m.seq));
+    const merged = mergeMessages(conv.key, older);
+    S.messages.set(conv.key, merged);
+    const visible = convMessages(conv);
+    const oldFirst = list[0]?.seq;
+    const count = oldFirst == null ? visible.length : visible.findIndex(m => m.seq === oldFirst);
     box.querySelector('[data-earlier]')?.remove();
-    if (added.length) {
-      const html = added
-        .map((m) => {
-          const i = merged.findIndex((x) => x.seq === m.seq);
-          return messageHtml(conv.roomId, m, merged[i - 1], conv);
-        })
-        .join('');
-      box.insertAdjacentHTML('afterbegin', earlierHtml(0) + html);
-      S.rendered.from = Math.max(0, merged.findIndex((m) => m.seq === added[0].seq));
-    } else {
-      box.insertAdjacentHTML('afterbegin', earlierHtml(0)); // 这一段里没有这个会话的消息：把按钮留在上面，接着翻
-    }
-    s.scrollTop += s.scrollHeight - before;
+    // 当前窗口和新一页相交时，只插入旧窗口之前的连续一段。
+    box.insertAdjacentHTML('afterbegin', earlierHtml(0) + messageRange(conv, visible, 0, Math.max(0, count)));
+    S.rendered.from = 0;
+    if (!restoreReaderAnchor(anchor)) s.scrollTop += s.scrollHeight - before;
   } catch (err) {
     toast(err.message);
   } finally {
@@ -3500,12 +3443,7 @@ function fitEditor(ta) {
 // 原文里的 @Claude 换成输入框里标签的写法（@、空隙、名字，后面原来有空格的换成全角空格），编辑时也显示成带头像的标签。
 // 发出去前 cleanMentions 会换回来，没改的话和原文一模一样
 function toTagForm(text) {
-  const conv = currentConv();
-  if (!canMention(conv)) return text;
-  const { members } = conv.room;
-  return text.replace(MENTION_TAG_RE, (all, pre, name, sp) =>
-    members.includes(MENTION_WHO[name.toLowerCase()]) ? `${pre}@${MENTION_GAP}${name}${sp ? MENTION_SEP : ''}` : all,
-  );
+  return pastedMentions(text);
 }
 
 function startEdit(seq) {
@@ -3534,6 +3472,8 @@ async function sendEdit() {
   const text = cleanMentions(ed.text).trim();
   if (!text && !m.images?.length && !m.files?.length) return toast(tr('消息是空的'));
   if (text === String(m.text || '').trim()) return cancelEdit(); // 没改
+  const clientId = ed.attempt?.text === text ? ed.attempt.clientId : requestKey();
+  ed.attempt = { text, clientId };
   S.editMsg = null;
   rerenderMessage(m.seq);
   try {
@@ -3545,10 +3485,13 @@ async function sendEdit() {
       replyTo: m.replyTo?.seq,
       imageAction: m.imageAction,
       editOf: m.seq,
+      clientId,
     });
   } catch (err) {
-    S.editMsg = { ...ed, focus: true };
-    rerenderMessage(m.seq);
+    if (S.current === conv.key && !S.editMsg) {
+      S.editMsg = { ...ed, focus: true };
+      rerenderMessage(m.seq);
+    }
     toast(err.message);
   }
 }
@@ -3623,7 +3566,7 @@ function liveKey(r) {
 function runInConv(r, conv) {
   if (r.roomId !== (conv.roomId ?? conv.room?.id)) return false; // 侧栏的会话只记了 room
   if (r.peer) return !!conv.dm && conv.dm === (r.pmIn || r.agent); // 被别的 AI 私下找来的这一轮：显示在那段对话所在的私聊里
-  return conv.dm ? (r.dm || r.withDm) && r.agent === conv.dm : !r.dm;
+  return conv.dm ? (r.dm || r.withDm) && (r.originDm || r.agent) === conv.dm : !r.dm;
 }
 
 function convRuns(conv) {
@@ -4184,7 +4127,8 @@ async function loadLatestWindow(request = ++messageJump) {
     if ((S.clearGen.get(conv.roomId) || 0) !== gen) return false;
     rememberImageGroups(conv.roomId, res.imageGroups || latest);
     // 等的时候真正收到的新消息（比原来最后一条还新）：留着，别被这一页盖掉
-    const arrived = (S.messages.get(conv.key) || []).filter((m) => m.seq > tail);
+    const arrived = [...(S.messages.get(conv.key) || []), ...(S.early.get(conv.key) || [])].filter(m => m.seq > tail && m.seq > latest.at(-1).seq);
+    S.early.delete(conv.key);
     const merged = new Map([...latest, ...arrived].map((m) => [m.seq, m]));
     // 整段换掉：中间没取下来的那段不用留
     S.messages.set(conv.key, [...merged.values()].sort((a, b) => a.seq - b.seq));
@@ -4360,6 +4304,10 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   if (c?.dm && !S.openedDms.has(key)) S.openedDms.set(key, Date.now());
   const switching = S.current !== key;
   if (switching) {
+    if (S.rendered?.key === S.current && !S.pinned) {
+      const anchor = readerAnchor();
+      if (anchor) readerPositions.set(S.current, { anchor, from: S.rendered.from });
+    } else readerPositions.delete(S.current);
     closeModelMenu();
     closeMenus();
     messageJump++;
@@ -4395,9 +4343,15 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   restoreImageReplyDraft(currentConv());
   if (c.dm) primeGroupMessages(c.roomId); // 私聊里的「发到群里」要看群里有没有这段，顺手把群里的消息取一份
   if (currentConv()) renderTargets(currentConv().room, currentConv().dm); // 消息读到了，才知道「上一位」是谁
+  const position = readerPositions.get(key);
+  if (position) S.rendered = { key, from: position.from };
+  S.pinned = !position;
   renderMessages();
   renderLive();
-  scrollToBottom();
+  if (!restoreReaderAnchor(position?.anchor)) {
+    S.pinned = true;
+    scrollToBottom();
+  }
   messageHistory.setConversation(currentConv());
   replay($('#scroller'), 'switching');
   if (!keepFocus && !stayList && !isNarrow() && !currentConv()?.room.archivedAt) $('#input').focus(); // 手机上等老板自己点输入框，别一进聊天就弹键盘
@@ -4458,11 +4412,9 @@ function replyAgentOf(conv) {
 // 回复期间输入框里 @ 了谁：@所有人算 all，其余按成员列出来
 function replyMentions(conv) {
   if (!conv || conv.dm || S.replyTo?.imageAction || conv.room.members.length < 2) return { all: false, named: [] };
-  const tokens = mentionTokens($('#input').value || '');
-  return {
-    all: tokens.some((t) => t.who === 'all'),
-    named: [...new Set(tokens.map((t) => t.who).filter((a) => a !== 'all' && conv.room.members.includes(a)))],
-  };
+  const intent = ChatAssignment.inspect(cleanMentions($('#input').value), mentionBook);
+  const named = ChatAssignment.recipients(intent, conv.room.members, { defaults: () => [] });
+  return { all: intent.all && named.length === conv.room.members.length, named };
 }
 
 // 输入框的占位提示：回复某位时写成「回复 X，只有它会回答」；又 @ 了别人就按 @ 的写
@@ -4545,7 +4497,14 @@ function onMessage(roomId, m) {
   const key = convOf(roomId, m); // 这条属于哪个会话：群、某人跟老板的私聊、或者两位 AI 之间的私聊
   if (S.current === key && m.from === 'user') messageHistory.refresh();
   const list = S.messages.get(key);
-  if (list) {
+  const historical = S.bounds.get(key)?.hasLater;
+  if (list && historical) {
+    const pending = S.early.get(key) || [];
+    if (pending.some(item => item.seq === m.seq) || list.some(item => item.seq === m.seq)) return;
+    pending.push(m);
+    if (pending.length > MSG_PAGE) pending.shift();
+    S.early.set(key, pending);
+  } else if (list) {
     if (list.some((x) => x.seq === m.seq)) return;
     if (list.length && m.seq < list.at(-1).seq) {
       S.messages.set(key, mergeMessages(key, [m]));
@@ -4560,7 +4519,7 @@ function onMessage(roomId, m) {
     S.early.get(key).push(m);
   }
   if (conv && conv.roomId === roomId && !m.dm && !m.pm && conv.room.members.includes(m.from)) renderTargets(conv.room, conv.dm);
-  if (list && conv && conv.roomId === roomId && inConv(conv, m)) {
+  if (list && !historical && conv && conv.roomId === roomId && inConv(conv, m)) {
     const near = nearBottom() || m.from === 'user';
     if (!near && m.from !== 'system') S.newBelow = (S.newBelow || 0) + 1;
     const shown = convMessages(conv);
@@ -4658,6 +4617,7 @@ function handleEvent(ev) {
         S.early.delete(k);
         S.loadingEarlier.delete(k);
       }
+      for (const key of readerPositions.keys()) if (parseKey(key)?.roomId === ev.roomId) readerPositions.delete(key);
       for (const key of S.imageReplyDrafts.keys()) if (parseKey(key)?.roomId === ev.roomId) S.imageReplyDrafts.delete(key);
       S.clearGen.set(ev.roomId, (S.clearGen.get(ev.roomId) || 0) + 1); // 清空前发出去的取消息请求，回来也不要了
       for (const key of S.imageGroups.keys()) if (key.startsWith(`${ev.roomId}:`)) S.imageGroups.delete(key);
@@ -4820,20 +4780,23 @@ function renderAttachments() {
 // 这条消息实际会发给谁：跟着 @ 名单、回复对象、群设置里的「不 @ 时发给」走，和 lib/hub.js 的规则一致
 function composeTargets(conv) {
   const room = conv.room;
-  if (conv.dm) return [conv.dm];
   if (S.replyTo?.imageAction) return [S.replyTo.from];
-  if (room.members.length === 1) return [...room.members];
-  const tokens = mentionTokens($('#input').value || '');
-  if (tokens.some((t) => t.who === 'all')) return [...room.members];
-  const named = [...new Set(tokens.map((t) => t.who).filter((a) => a !== 'all' && room.members.includes(a)))];
-  if (named.length) return named;
-  if (S.replyTo && room.members.includes(S.replyTo.from)) return [S.replyTo.from];
-  if (room.defaultTarget === 'last') {
-    const last = lastSpeakerOf(room); // 还没人说过话：服务端会发给所有人
-    return last ? [last] : [...room.members];
-  }
-  if (room.defaultTarget === 'all' || room.defaultTarget === 'sequential') return [...room.members];
-  return room.members.includes(room.defaultTarget) ? [room.defaultTarget] : [...room.members];
+  if (room.members.length === 1) return room.members;
+  const intent = ChatAssignment.inspect(cleanMentions($('#input').value), mentionBook);
+  return ChatAssignment.recipients(intent, room.members, {
+    reply: conv.dm || S.replyTo?.from, defaults: () => {
+      if (conv.dm) return [conv.dm];
+      if (room.defaultTarget === 'last') {
+        const last = lastSpeakerOf(room);
+        if (last) return [last];
+        const busy = S.runs.filter(run => run.roomId === room.id && !run.dm && !run.side && !run.peer).map(run => run.agent);
+        if (busy.length) return busy;
+        const previous = S.messages.get(conv.key)?.findLast(m => m.from === 'user' && m.to?.length);
+        if (previous) return previous.to;
+      }
+      return room.members.includes(room.defaultTarget) ? [room.defaultTarget] : room.members;
+    },
+  });
 }
 
 // 某位现在用的模型（私聊里可能单独设过）：有没有 vision 这个字段，true / false / null
@@ -5006,35 +4969,20 @@ const MENTION_SEP = '\u2003';
 // 发出去、复制出去的文字换回普通的写法：@Claude 后面一个普通空格
 const cleanMentions = (s) => String(s).replace(new RegExp(`@${MENTION_GAP}`, 'g'), '@').replace(new RegExp(MENTION_SEP, 'g'), ' ');
 // @ 谁认的写法：按成员表生成（多开的 ChatGPT2 也认，长的写法排前面），和 lib/hub.js 的 mentionTables 一致
-const ALL_WORDS = '所有人|全体成员|全体|大家|all|everyone';
-const BASE_ALIASES = { claude: ['claude', '克劳德'], gpt: ['chatgpt', 'gpt', 'codex'], deepseek: ['deepseek', '深度求索'], dsh: ['deepseek harness', 'dsh', 'harness'], glm: ['glm', '智谱'], gemini: ['gemini', '谷歌'], grok: ['grok', '格罗克'], cursor: ['cursor'], api: ['api'], workbuddy: ['workbuddy', 'workbuddy code', 'codebuddy', '腾讯工作搭子'] };
-let MENTION_WHO = Object.create(null);
-let MENTION_SHOW_RE, MENTION_TAIL_RE, MENTION_MSG_RE, MENTION_TAG_RE;
+let mentionBook, MENTION_WHO, MENTION_MSG_RE;
 function buildMentionRes() {
-  MENTION_WHO = Object.create(null);
-  for (const a of AGENT_IDS) for (const w of S.agents?.[a]?.aliases || BASE_ALIASES[a] || [a]) MENTION_WHO[w.toLowerCase()] = a;
-  const names = Object.keys(MENTION_WHO).sort((x, y) => y.length - x.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  const end = '(?![A-Za-z0-9_-])';
-  MENTION_SHOW_RE = new RegExp(`@(\\s?)(${names}|${ALL_WORDS})${end}`, 'gi');
-  MENTION_TAIL_RE = new RegExp(`(?:^|[^A-Za-z0-9_.])(@[ \\u2002]?(?:${names}|${ALL_WORDS})[ \\u2003]?)$`, 'i');
-  MENTION_MSG_RE = new RegExp(`(^|[^A-Za-z0-9_.])@(${names}|${ALL_WORDS.replace('|all', '')})${end}`, 'gi');
-  MENTION_TAG_RE = new RegExp(`(^|[^A-Za-z0-9_.])@(${names})${end}( ?)`, 'gi');
+  const agents = Object.fromEntries(AGENT_IDS.map(id => [id, S.agents?.[id] || { name:id }]));
+  mentionBook = ChatAssignment.directory(agents);
+  MENTION_WHO = mentionBook.ids;
+  MENTION_MSG_RE = new RegExp('(^|[^a-z0-9_.])[@＠](' + mentionBook.names + '|' + ChatAssignment.everyone.join('|') + ')(?![a-z0-9_-])', 'gi');
 }
 buildMentionRes();
-// 输入框里会显示成标签的 @成员：[{ start, end, who, gap, name }]（画标签、管光标都用这一份，判断一致）
+
 function mentionTokens(text) {
   const conv = currentConv();
   if (!canMention(conv)) return [];
-  const { room } = conv;
-  const members = room.members;
-  const out = [];
-  for (const m of text.matchAll(MENTION_SHOW_RE)) {
-    if (m.index > 0 && /[A-Za-z0-9_.]/.test(text[m.index - 1])) continue; // me@all 这种不算
-    const who = MENTION_WHO[m[2].toLowerCase()] || 'all';
-    if (who === 'all' ? room.members.length < 2 : !members.includes(who)) continue;
-    out.push({ start: m.index, end: m.index + m[0].length, who, gap: m[1], name: m[2] });
-  }
-  return out;
+  return ChatAssignment.tokens(text, mentionBook).filter(t =>
+    t.who === 'all' ? conv.room.members.length > 1 : conv.room.members.includes(t.who));
 }
 
 function renderInputMirror() {
@@ -5063,56 +5011,68 @@ function renderMirror(el, mirror) {
   mirror.scrollTop = el.scrollTop;
 }
 
+// 等历史窗口切回最新时锁住这次提交。网络往返期间仍可在本群或其他群写下一条。
+const preparingSend = new Set();
+const retryDraft = new Map();
+function requestKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('');
+}
+
 async function sendMessage() {
   const conv = currentConv();
   const el = $('#input');
-  if (!conv || conv.room.archivedAt || $('#btn-send').disabled) return;
-  releaseLiveHold(); // 自己发了消息：回到最底下跟着走
-  askNotifyPermission();
-  // 先把要发的内容和归属定下来：下面等「最新一段」回来的时候，可能已经切去别的聊天、在那边打字了
-  const raw = el.value;
-  const text = cleanMentions(raw).trim(); // 发出去的还是普通的 @Claude
-  const draftKey = S.current;
-  const sent = S.attachments.filter((a) => a.status === 'done' && a.roomId === conv.roomId);
-  if (!text && !sent.length) return;
-  if (boundsOf(conv).hasLater) {
-    await loadLatestWindow(); // 正在看很早的一段：新消息要接在最新那段后面
-    if (S.current !== draftKey) return; // 等的时候切走了：这条先不发，两个会话的草稿都还在
-    if (el.value !== raw) return; // 等的时候又把字改了：别把这几个字清掉
-  }
-  el.value = '';
-  const kept = S.attachments;
-  const reply = S.replyTo;
-  S.attachments = [];
-  renderAttachments();
-  cancelReply();
-  autoGrow();
-  saveDraft(draftKey); // 发出去了，这个会话的草稿清掉
+  if (!conv || conv.room.archivedAt || $('#btn-send').disabled || preparingSend.has(conv.key)) return;
+  const raw = el.value, reply = S.replyTo, kept = S.attachments.slice();
+  const sent = kept.filter(a => a.status === 'done' && a.roomId === conv.roomId);
+  const payload = { text: cleanMentions(raw).trim(), dm: conv.dm || undefined,
+    images: sent.filter(a => a.kind !== 'file').map(a => a.id), files: sent.filter(a => a.kind === 'file').map(a => a.id),
+    replyTo: reply?.seq, imageAction: reply?.imageAction };
+  if (!payload.text && !sent.length) return;
+  preparingSend.add(conv.key);
   try {
-    await api('POST', `/api/rooms/${conv.roomId}/messages`, {
-      text, images: sent.filter((a) => a.kind !== 'file').map((a) => a.id),
-      files: sent.filter((a) => a.kind === 'file').map((a) => a.id), dm: conv.dm || undefined,
-      replyTo: reply?.seq, imageAction: reply?.imageAction,
-    });
-    for (const a of kept) URL.revokeObjectURL(a.url);
-  } catch (err) {
-    // 没发出去：字放回原来那个会话（这期间可能已经切到别的会话了）
-    if (reply?.imageAction) S.imageReplyDrafts.set(draftKey, reply);
-    if (S.current !== draftKey) {
-      S.drafts[draftKey] = raw;
-      storeSet('clawchat.drafts', JSON.stringify(S.drafts));
-      if (kept.length) {
-        S.attachDrafts.set(draftKey, [...kept, ...(S.attachDrafts.get(draftKey) || [])]);
-        saveAttachDrafts();
-      }
-      return toast(err.message);
-    }
-    el.value = raw;
-    S.attachments = kept;
+    if (boundsOf(conv).hasLater && !await loadLatestWindow()) return;
+    if (S.current !== conv.key || el.value !== raw || S.replyTo !== reply
+      || kept.length !== S.attachments.length || kept.some((a,i) => a !== S.attachments[i])) return;
+    releaseLiveHold();
+    askNotifyPermission();
+    el.value = '';
+    S.attachments = [];
     renderAttachments();
-    if (reply?.imageAction) restoreImageReplyDraft(currentConv(), true);
-    else if (reply) startReply(reply.seq);
+    cancelReply();
     autoGrow();
+    saveDraft(conv.key);
+    saveAttachDrafts();
+  } finally { preparingSend.delete(conv.key); }
+
+  const signature = JSON.stringify(payload);
+  const previous = retryDraft.get(conv.key);
+  const clientId = previous?.signature === signature ? previous.clientId : requestKey();
+  try {
+    await api('POST', `/api/rooms/${conv.roomId}/messages`, { ...payload, clientId });
+    if (retryDraft.get(conv.key)?.clientId === clientId) retryDraft.delete(conv.key);
+    for (const a of kept) if (a.url?.startsWith('blob:')) URL.revokeObjectURL(a.url);
+  } catch (err) {
+    const active = S.current === conv.key;
+    const current = active ? el.value : S.drafts[conv.key];
+    const restored = [raw, current].filter(Boolean).join('\n');
+    retryDraft.set(conv.key, { signature, clientId });
+    if (active) {
+      el.value = restored;
+      S.attachments = [...kept, ...S.attachments];
+      renderAttachments();
+      if (reply && !S.replyTo) {
+        if (reply.imageAction) startReplyTo(reply.imageMessage, reply.imageAction);
+        else startReply(reply.seq);
+      }
+      autoGrow();
+      saveDraft(conv.key);
+    } else {
+      S.drafts[conv.key] = restored;
+      storeSet('clawchat.drafts', JSON.stringify(S.drafts));
+      if (kept.length) S.attachDrafts.set(conv.key, [...kept, ...(S.attachDrafts.get(conv.key) || [])]);
+      if (reply?.imageAction) S.imageReplyDrafts.set(conv.key, reply);
+    }
+    saveAttachDrafts();
     toast(err.message);
   }
 }
@@ -5158,7 +5118,7 @@ function mentionQuery() {
   const el = mentionField();
   if (el.selectionStart !== el.selectionEnd) return null;
   const before = el.value.slice(0, el.selectionStart);
-  const m = before.match(/(?:^|[\s(（，。,.!?！？:：])@([^\s@][^@\r\n]{0,47}|)$/);
+  const m = before.match(/(?:^|[\s(（，。,.!?！？:：])[@＠]([^\s@＠][^@＠\r\n]{0,47}|)$/);
   return m ? { start: el.selectionStart - m[1].length - 1, q: m[1].toLowerCase() } : null;
 }
 
@@ -5215,22 +5175,14 @@ function placeMentionMenu() {
 // 粘贴进输入框的文字里有「@Claude」这类手打的写法（比如从别的消息复制来的），换成和点 @ 按钮插入的一样：带头像的标签。
 // 只换「@」后面那个看不见的空隙，后面紧跟的普通空格换成全角空格；cleanMentions 还原后和粘贴的原文一字不差
 function pastedMentions(text) {
-  const conv = currentConv();
-  if (!canMention(conv)) return text;
-  const { members } = conv.room;
-  const names = Object.keys(MENTION_WHO).sort((x, y) => y.length - x.length).map(escRe).join('|');
-  let out = '';
-  let last = 0;
-  for (const m of text.matchAll(new RegExp(`@(${names})`, 'gi'))) {
-    const end = m.index + m[0].length;
-    if (m.index > 0 && /[A-Za-z0-9_.]/.test(text[m.index - 1])) continue; // me@claude 这种不算
-    if (/[A-Za-z0-9_-]/.test(text[end] || '')) continue; // @Claudex 不是 @Claude
-    if (!members.includes(MENTION_WHO[m[1].toLowerCase()])) continue;
-    const space = text[end] === ' ';
-    out += `${text.slice(last, m.index)}@${MENTION_GAP}${m[1]}${space ? MENTION_SEP : ''}`;
-    last = end + (space ? 1 : 0);
+  let result = '', offset = 0;
+  for (const token of mentionTokens(text)) {
+    if (token.gap || token.who === 'all') continue;
+    const space = text[token.end] === ' ';
+    result += text.slice(offset, token.start) + '@' + MENTION_GAP + token.name + (space ? MENTION_SEP : '');
+    offset = token.end + Number(space);
   }
-  return out + text.slice(last);
+  return result + text.slice(offset);
 }
 
 function editInput(el, start, end, text) {
@@ -5348,10 +5300,12 @@ function selectMentionOnBackspace(e) {
   const el = e.target;
   if (e.key !== 'Backspace' || e.isComposing || e.keyCode === 229 || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return false;
   if (el.selectionStart !== el.selectionEnd) return false;
-  const m = el.value.slice(0, el.selectionStart).match(MENTION_TAIL_RE);
-  if (!m) return false;
+  const end = el.selectionStart;
+  const token = mentionTokens(el.value).find(t => t.end === end
+    || t.end + 1 === end && [' ', MENTION_SEP].includes(el.value[t.end]));
+  if (!token) return false;
   e.preventDefault();
-  el.setSelectionRange(el.selectionStart - m[1].length, el.selectionStart, 'backward');
+  el.setSelectionRange(token.start, end, 'backward');
   hideMentionMenu();
   return true;
 }
@@ -8670,13 +8624,14 @@ function bind() {
     pickMention(Number(item.dataset.mentionPick));
   });
   input.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (mentionKeydown(e) || selectMentionOnBackspace(e) || selectMentionOnDelete(e) || mentionArrow(e)) return;
-    if (e.key === 'Escape' && S.replyTo && !e.isComposing) {
+    if (e.key === 'Escape' && S.replyTo) {
       e.preventDefault();
       cancelReply();
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
     }
