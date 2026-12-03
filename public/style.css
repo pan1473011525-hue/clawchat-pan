@@ -649,6 +649,10 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 #chat.can-mention .mention:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 
 .msg-images { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.md-picture { display: inline-block; max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--accent); cursor: zoom-in; vertical-align: middle; text-align: start; }
+.md-picture img { display: block; max-width: min(100%, 480px); max-height: 330px; border-radius: 9px; object-fit: contain; }
+.md-picture img[hidden] { display: none; }
+.md-picture span { overflow-wrap: anywhere; font-size: .9em; }
 .msg.user .msg-images { justify-content: flex-end; }
 .msg-images img {
   max-width: 240px; max-height: 240px; border-radius: 16px; cursor: zoom-in; display: block; background: var(--fill); object-fit: cover;

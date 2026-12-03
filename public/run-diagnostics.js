@@ -119,6 +119,7 @@
           card.append(element('h3', [time, agentLabel(row.agent), row.side && tr('分身'), eventLabel[row.status]].filter(Boolean).join(' · ')));
           const fields = element('dl');
           line(fields, tr('运行方式'), modeNames.get(row.mode) || unavailable);
+          if (row.guidance) line(fields, tr('规则来源'), tr('本体入口 {native}，本轮附文 {sent}，沿用 {reused}，截断或省略 {cut}，不可读 {unavailable}', row.guidance));
           line(fields, tr('请求模型和思考'), [row.requestModel || tr('未指定'), row.requestEffort || tr('未指定')].join(' / '));
           if (row.configuredModel || row.configuredEffort) line(fields, tr('CLI 会话配置'), [row.configuredModel || unavailable, row.configuredEffort || unavailable].join(' / '));
           line(fields, tr('本轮报告模型'), valueWithSource(row.model, row.modelSource));
@@ -133,6 +134,45 @@
       render();
     } catch (err) { if (seq === current) content.textContent = err.message; }
   }
+  async function openGuidance(roomId) {
+    const seq = show(tr('成员规则与技能'));
+    const url = '/api/rooms/' + encodeURIComponent(roomId) + '/guidance';
+    const button = (label, fn) => {
+      const b = element('button', label); b.type = 'button'; b.className = 'secondary';
+      b.onclick = () => fn().catch(err => toast(err.message)); return b;
+    };
+    try {
+      const data = await api('GET', url);
+      if (seq !== current) return;
+      const scope = { global: tr('全局规则'), project: tr('项目规则'), shared: tr('本群引用') };
+      const mode = { native: tr('本体负责加载，加载状态未回报'), conditional: tr('条件规则，隔离模式未补充正文'), bridge: tr('工作台按需附上正文'), missing: tr('找不到这份规则文件') };
+      content.replaceChildren();
+      for (const member of data.members) {
+        const card = element('details'), fields = element('dl');
+        card.append(element('summary', agentLabel(member.id))); card.open = data.members.length === 1;
+        if (!member.rules.length) card.append(element('p', member.known ? tr('已检查的入口未发现规则文件') : tr('当前引擎未提供可核对的全局规则入口')));
+        for (const rule of member.rules) {
+          const item = element('dd', mode[rule.mode] + ' · ' + rule.file + ' ');
+          if (rule.mode !== 'missing') item.append(button(tr('显示原文件'), () => api('POST', url + '/reveal', { agent: member.id, id: rule.id })));
+          fields.append(element('dt', scope[rule.scope]), item);
+        }
+        line(fields, tr('已发现的技能目录'), member.skills.join('、') || tr('未发现'));
+        if (member.skills.length) line(fields, tr('技能调用'), member.canUseSkills ? tr('由本体按配置启用') : tr('当前启动方式限制技能调用'));
+        card.append(fields); content.append(card);
+      }
+      for (const file of data.references) {
+        const row = element('p', file + ' ');
+        row.append(button(tr('移除引用'), async () => { await api('POST', url + '/reference', { path: file, remove: true }); await openGuidance(roomId); }));
+        content.append(row);
+      }
+      content.append(button(tr('引用项目规则文件'), async () => {
+        const file = await askText({ title: tr('引用项目规则文件'), label: tr('本群项目目录内的 Markdown 或 TXT 路径'), value: '', ok: tr('添加') });
+        if (!file) return;
+        await api('POST', url + '/reference', { path: file.trim() }); await openGuidance(roomId);
+      }));
+    } catch (err) { if (seq === current) content.textContent = err.message; }
+  }
+  document.getElementById('btn-member-guidance').onclick = () => S.editing && openGuidance(S.editing);
   document.getElementById('diag-close').onclick = () => panel.close();
   panel.addEventListener('close', () => { current++; });
   document.getElementById('btn-engine-capabilities').onclick = openCatalog;

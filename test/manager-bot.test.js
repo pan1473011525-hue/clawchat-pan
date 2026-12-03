@@ -1388,3 +1388,43 @@ test('派单明确制作两张图片时回传成员本次交付的两张', async
   assert.deepEqual(chat.images('assigned-photos'), images);
   assert.equal(f.manager.view().requests[0].result, '已按顺序发送 2 张图片。');
 });
+
+test('具名派单从规划器到真实 Hub 回群，漏填成员仍交给点名者，跨群错派整批拒绝', async t => {
+  const f = fixture(t, {
+    plan: ({ first,second }, input) => {
+      if (input.本轮请求.includes('两组')) return [assign(first,'claude','核对'),assign(second,'gpt','整理')];
+      if (input.本轮请求.includes('只口头')) return [{type:'reply',text:'马上派'}];
+      return [{type:'assign',roomId:first.id,text:'核对成品文件'}];
+    },
+    worker: call => answer('实收工单 '+call.agent,'worker-sid'),
+  });
+  f.store.updateRoom(f.first.id,{defaultTarget:'claude'});
+  f.store.updateRoom(f.second.id,{members:['gpt','claude']});
+  f.manager.configure(config([grant(f.first),grant(f.second)]));
+  const id = f.manager.submit('广告片群请 Codex 核对成品文件');
+  await until(()=>getRequest(f.manager,id).state==='done');
+  assert.deepEqual(f.workerCalls.map(c=>c.agent),['gpt']);
+  assert.ok(f.store.getMessages(f.first.id).some(m=>m.from==='gpt' && m.managerResultId && m.text==='实收工单 gpt'));
+  for(const text of ['两组，广告片群请 Codex 核对，剪辑群请 Claude 整理','广告片群请 Codex 核对，只口头']) {
+    const wrong = f.manager.submit(text);
+    await until(()=>getRequest(f.manager,wrong).state==='failed');
+  }
+  assert.equal(f.workerCalls.length,1);
+});
+
+test('用户明确点名技能，按启动目录选择成员，规划器漏掉技能也传给实际执行人',async t=>{
+  const f=fixture(t,{plan:({first})=>[{type:'assign',roomId:first.id,text:'核对分镜'}]});
+  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'clawchat-skill-project-'));
+  t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+  const dir=path.join(cwd,'.agents','skills','story-check');
+  fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'SKILL.md'),'---\nname: story-check\n---\n核对分镜');
+  f.store.updateRoom(f.first.id,{cwd,defaultTarget:'claude'});
+  f.manager.configure(config([grant(f.first)]));
+  const id=f.manager.submit('请在广告片群用 $story-check 核对分镜');
+  await until(()=>getRequest(f.manager,id).state==='done');
+  assert.deepEqual(f.workerCalls.map(c=>c.agent),['gpt']);
+  assert.match(f.workerCalls[0].prompt,/本次指定使用的技能：story-check/);
+  const missing=f.manager.submit('广告片群请 Claude 使用 $story-check 核对分镜');
+  await until(()=>getRequest(f.manager,missing).state==='failed');
+  assert.equal(f.workerCalls.length,1);
+});

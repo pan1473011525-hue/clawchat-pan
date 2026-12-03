@@ -1,4 +1,8 @@
 import { engineCapabilities } from './lib/engine-capabilities.js';
+import { readReplyImage, replyImageSource } from './lib/reply-images.js';
+import { isProtectedMediaPath, samePath, underViewRoot, underProtectedRoot } from './lib/media-view-paths.js';
+import { guidanceView, harnessGuidance, projectReference } from './lib/harness-guidance.js';
+import { geminiKey } from './lib/gemini.js';
 import { isPlanRoom, RoomTaskPlans, taskPlanView } from './lib/task-plan.js';
 import { readTaskBrief, updateTaskBrief } from './lib/task-brief.js';
 import http from 'node:http';
@@ -24,7 +28,7 @@ import { HARNESS_MODEL } from './lib/acp.js';
 import { WeChatBridge } from './lib/wechat.js';
 import { ManagerBot } from './lib/manager-bot.js';
 import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readChatImage, saveAttachment } from './lib/attachments.js';
-import { agentWorkspace, archiveGroupMessage, workspaceRoots } from './lib/workspaces.js';
+import { agentWorkspace, archiveGroupMessage, roomForAgent, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
 import { imageGroupRecords } from './lib/image-groups.js';
 import { workbenchTest } from './lib/build-profile.js';
@@ -86,6 +90,7 @@ hub.on('event', (ev) => {
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.cjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -760,45 +765,19 @@ function viewCacheDir() {
 }
 const converting = new Map();
 
-function underViewRoot(file, root) {
-  const rel = path.relative(root, file);
-  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
-}
-
-// 两个路径是不是同一个：Windows 的盘符、文件夹名不分大小写（C:\\Users 和 c:\\users 是同一个），Mac 上也可能是忽略大小写的卷
-function samePath(a, b) {
-  if (process.platform === 'win32') return path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase();
-  return a === b;
-}
-
-// Mac 上也可能是忽略大小写的卷。目录拒绝规则保守比较，通行证允许的范围仍按真实路径判断。
-function underProtectedRoot(file, root) {
-  if (process.platform === 'darwin') return underViewRoot(file.normalize('NFD').toLowerCase(), root.normalize('NFD').toLowerCase());
-  return underViewRoot(file, root);
-}
-
-// 同时检查请求路径和实际文件，数据目录只开放本群真正上传的图片。
-function inspectViewPath(file, roomId) {
+// 数据目录只开放本群上传和本群已确认的项目图片。
+function inspectViewPath(file, roomId, checkedProjectImage) {
   let real;
   try { real = fs.realpathSync(file); } catch {
     throw httpError(404, tr('找不到这个文件，可能已经被移走或删掉了'));
   }
   const data = fs.realpathSync(DATA_DIR);
-  const denied = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config', '.claude', '.codex', '.grok', '.cursor', '.gemini', '.codebuddy', '.workbuddy', 'Library/Keychains', 'Library/Cookies']
-    .map((p) => path.join(os.homedir(), p)).concat(['/Library/Keychains', '/private/etc', '/private/var/db']);
   const blocked = () => httpError(403, tr('这个位置的文件无法预览'));
-  for (const dir of denied) {
-    if (underProtectedRoot(file, dir)) throw blocked();
-    let base;
-    try { base = fs.realpathSync(dir); } catch (err) {
-      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') continue;
-      throw blocked();
-    }
-    if (underProtectedRoot(real, base)) throw blocked();
-  }
+  if (isProtectedMediaPath(file, real)) throw blocked();
   if (viewCache && underProtectedRoot(real, viewCache)) throw blocked();
   const name = path.basename(file);
-  if (underProtectedRoot(real, data) || underProtectedRoot(file, DATA_DIR)) {
+  const isProjectImage = checkedProjectImage && samePath(real, checkedProjectImage) && underViewRoot(real, path.join(data, 'projects'));
+  if (!isProjectImage && (underProtectedRoot(real, data) || underProtectedRoot(file, DATA_DIR))) {
     // 本群的上传目录里的文件才放行。除了老板发的图（编号命名），AI 截的图、导出的图也常常直接放在这里，文件名是人起的名字：
     // 只要是这个目录下的普通文件、不是隐藏文件就行（目录本身只放图片，群的设置、记忆、聊天记录都不在里面）
     if (!roomId || !/^[^/\\\0.][^/\\\0]*$/.test(name) || !samePath(real, path.join(data, 'rooms', roomId, 'uploads', name))) throw blocked();
@@ -1413,6 +1392,39 @@ async function api(req, res, url) {
     if (room.archivedJoint && (method !== 'GET' || !['messages', 'uploads', 'attachments', 'avatar'].includes(sub))) {
       return send(res, 409, { error: tr('历史联合群仅供查看') });
     }
+    if (sub === 'guidance' && !room.archivedJoint) {
+      const memberView = (id) => {
+        const engine = AGENTS[id]?.engine;
+        return guidanceView(harnessGuidance(engine, roomForAgent(room, id), { skills: true, geminiApi: engine === 'gemini' && !!geminiKey() }));
+      };
+      if (method === 'GET' && parts.length === 3) {
+        return send(res, 200, { members: room.members.map(id => ({ id, ...memberView(id) })), references: room.ruleReferences || [] });
+      }
+      if (method === 'POST' && parts[3] === 'reveal') {
+        const { agent, id } = await readBody(req);
+        const rule = room.members.includes(agent) && memberView(agent).rules.find(r => r.id === id && r.mode !== 'missing');
+        if (!rule) throw httpError(404, tr('找不到这份规则文件'));
+        revealPath(rule.file);
+        return send(res, 200, { ok: true });
+      }
+      if (method === 'POST' && parts[3] === 'reference') {
+        const { path: input, remove } = await readBody(req);
+        // 文件选择期间可能已有人修改本群配置，所以在读完请求后重新取房间。
+        const currentRoom = store.getRoom(room.id);
+        if (!currentRoom || currentRoom.archivedAt || currentRoom.archivedJoint) throw httpError(409, tr('请先恢复聊天再发送消息'));
+        const references = new Set(currentRoom.ruleReferences || []);
+        if (remove === true) references.delete(input);
+        else {
+          const ref = projectReference(currentRoom, input);
+          if (!ref) throw httpError(400, tr('请填写本群项目目录内唯一可读的 Markdown 或 TXT 文件路径'));
+          references.add(ref.file);
+          if (references.size > 8) throw httpError(400, tr('每个群最多引用 8 份规则文件'));
+        }
+        store.updateRoom(room.id, { ruleReferences: [...references] });
+        hub.emitRooms();
+        return send(res, 200, { ok: true });
+      }
+    }
     if (sub === 'diagnostics' && parts.length === 3 && method === 'GET') {
       const dm = url.searchParams.get('dm');
       if (dm !== null && !room.members.includes(dm)) throw httpError(400, tr('聊天成员不存在'));
@@ -1781,6 +1793,14 @@ async function api(req, res, url) {
       return send(res, 200, { url: siteGrant(real, !inProject || siteRootTooBroad(real)) });
     }
     // 预览消息里提到的文件：图片（各种格式）、PDF、音视频。别的类型、敏感目录一律不给
+    if (sub === 'reply-image' && (method === 'GET' || method === 'HEAD')) {
+      const file = replyImageSource(roomForAgent(room, url.searchParams.get('agent')), url.searchParams.get('path'));
+      if (file) inspectViewPath(file, room.id, file);
+      const image = file && readReplyImage(file);
+      if (!image) throw httpError(404, tr('找不到这个文件，可能已经被移走或删掉了'));
+      res.writeHead(200, { 'content-type': image.type, 'content-length': image.bytes.length, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      return res.end(method === 'HEAD' ? undefined : image.bytes);
+    }
     if (sub === 'view' && (method === 'GET' || method === 'HEAD')) {
       const file = await roomFile(room, url.searchParams.get('path'), url.searchParams.getAll('near'));
       if (!file) return send(res, 404, { error: tr('找不到这个文件，可能已经被移走或删掉了') });

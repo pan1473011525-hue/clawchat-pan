@@ -873,3 +873,22 @@ test('运行诊断：Codex 区分请求、线程配置和本轮回报，只使�
   assert.equal(next.cacheWrite, null);
   assert.equal(next.cacheScope, 'last-call');
 });
+
+test('群聊点名 Codex 后，原生生图协议事件只交付一张 4×4 测试图', async () => {
+  clearLog();
+  process.env.FAKE_CODEX_RPC_SCENARIO = 'native-grid';
+  const store = new Store();
+  const group = store.createRoom({ ...room, name: '原生图回群', members: ['gpt', 'claude'], defaultTarget: 'claude' });
+  const hub = new Hub(store);
+  hub.postUserMessage(group.id, '指定 Codex 出图，生成一张 4×4 十六宫格');
+  await until(() => store.getMessages(group.id).some(m => m.from === 'gpt' && m.text) && !hub.runs.size);
+  const records = store.getMessages(group.id);
+  assert.deepEqual(records.filter(m => m.generatedImage).map(m => [m.from, m.imageGroup.slot]), [['gpt', 1]]);
+  assert.ok(!records.some(m => m.from === 'claude' || m.text?.includes('尚未按要求交付')));
+  const image = records.find(m => m.generatedImage).images[0];
+  const bytes = fs.readFileSync(path.join(store.uploadsDir(group.id), image.id));
+  assert.equal(bytes.readUInt32BE(16), 4);
+  assert.equal(bytes.readUInt32BE(20), 4);
+  assert.match(logs().find(x => x.method === 'turn/start').params.input[0].text, /一次 Codex 内置 image_gen/);
+  hub.shutdown();
+});

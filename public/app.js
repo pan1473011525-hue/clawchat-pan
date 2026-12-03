@@ -821,21 +821,23 @@ function codeHtml(code) {
   return `<code>${esc(code)}</code>`;
 }
 
-function inline(s) {
+function inline(s, media) {
   // 行内代码先换成占位符，处理完别的再放回去：这样 **`文件名`** 这种粗体包着代码的也能认出来
   const codes = [];
   // 〔图片：/路径〕 是发给 AI 的聊天记录里的写法，AI 有时会照着写进回复里：当成文件路径，能点开、手机上也能看
   const withTags = String(s).replace(/〔图片：\s*([^〕\n`]+?)\s*〕/g, (_, p) => `\`${p}\``);
-  let h = esc(withTags.replace(/`[^`\n]+`/g, (m) => `\uE000${codes.push(m.slice(1, -1)) - 1}\uE001`));
-  // 指向本机文件的链接，比如 [中文版](/Users/…/海报.png)：显示成文件链接，点一下在访达中显示，图片悬停看缩略图
-  // （h 已经转义过：先还原成原文再解开 %20 这类编码，最后重新转义，免得 %22 解出来的引号跑进属性里）
-  h = h.replace(/\[([^\]\n]+)\]\((?:file:\/\/)?((?:~|\.{1,2})?\/[^\s)\uE000]+|[^\s:/)\uE000]+\/[^\s)\uE000]+)\)/g, (_, text, p) => {
-    let file = p.replace(/&(amp|lt|gt|quot|#39);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
-    try {
-      file = decodeURI(file);
-    } catch {}
-    return `<span class="file-ref" data-path="${esc(file)}" title="${tr('{label}：{file}', { label: REVEAL_LABEL, file: esc(file) })}">${text}</span>`;
+  const refs = [];
+  const tokenized = LocalLinks.replace(withTags, ({ file, label, image }) => {
+    const title = esc(label || file.split(/[/\\]/).pop());
+    const p = esc(file);
+    const saved = media?.saved.get(file);
+    const src = saved || (media && (image || media.embeds.has(file) || media.outputs?.has(file)) && media.project(file));
+    const html = src && (image || media.embeds.has(file))
+      ? `<button type="button" class="md-picture" data-view="${esc(src)}" data-path="${p}" title="${title}"><img loading="lazy" decoding="async" alt="${title}" src="${esc(src)}"><span hidden>${title} · ${p}</span></button>`
+      : `<span class="file-ref" data-path="${p}" ${saved ? 'data-checked="1"' : ''} ${src ? `data-view="${esc(src)}" role="button" tabindex="0"` : ''} title="${p}">${title}</span>`;
+    return '\uE002' + (refs.push(html) - 1) + '\uE003';
   });
+  let h = esc(tokenized.replace(/`[^`\n]+`/g, (m) => `\uE000${codes.push(m.slice(1, -1)) - 1}\uE001`));
   h = h.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)\uE000]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
   h = h.replace(/(^|[\s(（：:])(https?:\/\/[^\s<>()（）\uE000]*[^\s<>()（）.,;:!?。，；：！？'"\uE000])/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
   h = h.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -852,10 +854,11 @@ function inline(s) {
           }),
     )
     .join('');
-  return h.replace(/\uE000(\d+)\uE001/g, (_, i) => codeHtml(codes[i]));
+  return h.replace(/\uE000(\d+)\uE001|\uE002(\d+)\uE003/g, (raw, code, ref) => ref !== undefined ? refs[ref] ?? raw : codes[code] !== undefined ? codeHtml(codes[code]) : raw);
 }
 
-function md(src) {
+function md(src, media) {
+  const renderInline = (value) => inline(value, media);
   const lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   const isFence = (l) => /^\s*```/.test(l);
@@ -884,7 +887,7 @@ function md(src) {
     const h = line.match(/^(#{1,6})\s+(.*)$/);
     if (h) {
       const lv = Math.min(h[1].length + 2, 6);
-      out.push(`<h${lv}>${inline(h[2])}</h${lv}>`);
+      out.push(`<h${lv}>${renderInline(h[2])}</h${lv}>`);
       i++;
       continue;
     }
@@ -896,7 +899,7 @@ function md(src) {
     if (/^\s*>/.test(line)) {
       const buf = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push(`<blockquote>${md(buf.join('\n'))}</blockquote>`);
+      out.push(`<blockquote>${md(buf.join('\n'), media)}</blockquote>`);
       continue;
     }
     if (isTableRow(line) && isTableSep(lines[i + 1])) {
@@ -906,8 +909,8 @@ function md(src) {
       i += 2;
       while (i < lines.length && isTableRow(lines[i])) body.push(cells(lines[i++]));
       out.push(
-        `<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body
-          .map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`)
+        `<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${renderInline(c)}</th>`).join('')}</tr></thead><tbody>${body
+          .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join('')}</tr>`)
           .join('')}</tbody></table></div>`,
       );
       continue;
@@ -920,13 +923,13 @@ function md(src) {
         if (isList(l)) items.push(l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ''));
         else items[items.length - 1] += '\n' + l.trim();
       }
-      const lis = items.map((t) => `<li>${t.split('\n').map(inline).join('<br>')}</li>`).join('');
+      const lis = items.map((t) => `<li>${t.split('\n').map(renderInline).join('<br>')}</li>`).join('');
       out.push(num ? `<ol start="${Number(num[1])}">${lis}</ol>` : `<ul>${lis}</ul>`);
       continue;
     }
     const para = [];
     while (i < lines.length && lines[i].trim() && (!para.length || !isBlockStart(lines[i], lines[i + 1]))) para.push(lines[i++]);
-    out.push(`<p>${para.map(inline).join('<br>')}</p>`);
+    out.push(`<p>${para.map(renderInline).join('<br>')}</p>`);
   }
   return out.join('');
 }
@@ -3167,7 +3170,14 @@ function messageHtml(roomId, m, prev, conv) {
   const who = m.pm
     ? `${esc(agentLabel(m.from))}<span class="pm-arrow">→</span>${esc(agentLabel(m.pm))}<span class="side-tag pm-tag" title="${tr('它们之间的私聊，群里其他成员看不到')}">${tr('AI 私聊')}</span><span class="pm-time">${esc(fmtPmTime(m.ts))}</span>`
     : `${esc(shownFrom)}${remoteAgent ? `<span class="side-tag">${tr('远程')}</span>` : ''}`;
-  const bubble = m.text ? `<div class="bubble">${mdCached(m.text)}</div>` : '';
+  let body;
+  if (m.text?.includes('](') && !conv.room.archivedJoint) {
+    const base = '/api/rooms/' + encodeURIComponent(roomId);
+    const saved = new Map((m.inlineImages || []).map((item) => [item.path, base + '/uploads/' + encodeURIComponent(item.id)]));
+    const { embedded, outputs } = LocalLinks.artifacts(m.text);
+    body = md(m.text, { saved, embeds: new Set(embedded.length ? embedded : outputs), outputs: new Set(outputs), project: (file) => base + '/reply-image?agent=' + encodeURIComponent(m.from) + '&path=' + encodeURIComponent(file) });
+  } else if (m.text) body = mdCached(m.text);
+  const bubble = body ? `<div class="bubble">${body}</div>` : '';
   const generated = m.generatedImage && m.images?.length;
   const visuals = generated ? imageGroupHtml(conv, m) : imagesHtml(attachmentRoot, m.images);
   return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${visuals}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
@@ -8417,6 +8427,11 @@ function bind() {
     if (ref && !ref.contains(e.relatedTarget)) hideFilePreview();
   });
   $('#scroller').addEventListener('click', (e) => {
+    const picture = e.target.closest('.md-picture, .file-ref[data-view]');
+    if (picture && !getSelection().toString()) {
+      openLightbox(picture.dataset.view, { name: picture.title, check: true });
+      return;
+    }
     const thumb = e.target.closest('.ref-thumbs img');
     if (thumb) return openLightbox(thumb.dataset.view, { name: thumb.alt, check: true });
     const ref = e.target.closest('.file-ref');
@@ -8426,6 +8441,15 @@ function bind() {
     openFileRef(ref);
   });
   $('#scroller').addEventListener('scroll', hideFilePreview, { passive: true });
+  $('#chat').addEventListener('error', (event) => {
+    const box = event.target.closest?.('.md-picture');
+    if (box) { event.target.hidden = true; box.querySelector('span').hidden = false; }
+  }, true);
+  $('#chat').addEventListener('keydown', (event) => {
+    if (event.target.matches('.file-ref[data-view]') && ['Enter', ' '].includes(event.key)) {
+      event.preventDefault(); event.target.click();
+    }
+  });
   new MutationObserver(checkFileRefs).observe($('#chat'), { childList: true, subtree: true });
   // 往上翻快到顶了：接上更早的一段；也可以点最上面的「更早的 N 条消息」
   $('#scroller').addEventListener('scroll', () => S.rendered?.from && $('#scroller').scrollTop < 400 && !$('#scrollbar').dragging?.() && loadEarlier(), { passive: true });

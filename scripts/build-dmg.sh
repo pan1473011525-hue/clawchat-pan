@@ -10,7 +10,7 @@ TEST_FLAG=
 TEST_BUILD=
 if [[ "${1:-}" == "--workbench-test" ]]; then
   TEST_FLAG="$1"
-  TEST_BUILD=3
+  TEST_BUILD=4
   APP_NAME="ClawChat 测试版"
   APP_ID=local.clawchat.workbench-test
   EXECUTABLE=ClawChatWorkbenchTest
@@ -122,8 +122,8 @@ PLIST
 plutil -lint "$APP/Contents/Info.plist"
 ln -s /Applications "$VOLUME/Applications"
 if [[ -n "$TEST_FLAG" ]]; then
-cat > "$VOLUME/安装说明.txt" <<'TEST_INSTRUCTIONS'
-ClawChat 工作台测试版 · Test 3
+cat > "$VOLUME/安装说明.txt" <<TEST_INSTRUCTIONS
+ClawChat 工作台测试版 · Test $TEST_BUILD
 
 把「ClawChat 测试版」拖到「Applications」，然后从「应用程序」打开它。Dock 图标下方有黄色 TEST 标识，可与 ClawChat 正式版同时运行。
 本包适用于 Apple 芯片 Mac，需要 macOS 13.5 或更新版本。
