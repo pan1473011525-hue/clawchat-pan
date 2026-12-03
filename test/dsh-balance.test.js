@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHarnessBalanceReader } from '../lib/dsh-balance.js';
+import { readHarnessAccount } from '../lib/dsh-account.js';
 
 const apiBalance = (amount, available = true) => Response.json({
   is_available: available,
@@ -74,6 +75,44 @@ test('Harness 平台登录读取钱包，凭据只发往官方主机，登录失
   clock += 60_001;
   expires = true;
   assert.deepEqual(await refresh(true), { status: 'login' });
+});
+
+test('Harness 聊天沿用已配置的 API Key，没有 Key 时选账号登录', async t => {
+  const dir = await harness(t);
+  const cwd = path.join(dir, 'project');
+  await fs.mkdir(cwd);
+  const env = { DSH_HOME: dir };
+  const grant = 'records: { "deepseek-account-platform/default": {kind: grant, payload: {version: 1, issuer: "https://platform.deepseek.com", token: fake-grant}} }';
+  const read = () => readHarnessAccount(env, undefined, cwd);
+  await saveCredentials(dir, 'version: 1\n' + grant);
+  assert.equal((await read()).mode, 'platform');
+  await fs.writeFile(path.join(dir, '.env'), 'DEEPSEEK_API_KEY=home-key\n');
+  await fs.writeFile(path.join(cwd, '.env'), 'DEEPSEEK_API_KEY="project-key"\n');
+  assert.equal((await read()).secret, 'project-key');
+  env.DEEPSEEK_API_KEY = '';
+  assert.equal((await read()).secret, 'project-key');
+  delete env.DEEPSEEK_API_KEY;
+  await fs.writeFile(path.join(cwd, '.env'), 'DEEPSEEK_API_KEY=\n');
+  assert.equal((await read()).mode, 'platform');
+  await fs.unlink(path.join(cwd, '.env'));
+  assert.equal((await read()).secret, 'home-key');
+  const refresh = createHarnessBalanceReader({
+    env, publish() {},
+    request: async (url, options) => {
+      assert.equal(url, 'https://api.deepseek.com/user/balance');
+      assert.equal(options.headers.Authorization, 'Bearer home-key');
+      return apiBalance(12);
+    },
+  });
+  assert.equal((await refresh(true)).balances[0].amount, 12);
+  env.DEEPSEEK_API_KEY = 'launch-key';
+  assert.equal((await read()).secret, 'launch-key');
+  await saveCredentials(dir, 'version: 1\nrefs: { DEEPSEEK_API_KEY: saved-key }\n' + grant);
+  assert.equal((await read()).secret, 'saved-key');
+  await fs.writeFile(path.join(dir, '.env'), 'DEEPSEEK_BASE_URL=https://custom.example.test\n');
+  assert.deepEqual(await read(), { status: 'custom' });
+  env.DEEPSEEK_BASE_URL = '';
+  assert.deepEqual(await read(), { status: 'custom' });
 });
 
 test('Harness 断网标记上次读数，切换账号和自定义端点不会沿用旧余额', async t => {

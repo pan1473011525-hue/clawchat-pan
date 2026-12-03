@@ -188,6 +188,7 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
   const agyLog = path.join(home, 'fake-acp', 'agy', `${saved.sessions.gemini.slice(4)}.json`);
   const dsh = JSON.parse(fs.readFileSync(dshLog));
   assert.equal(dsh.cwd, harness);
+  assert.equal(dsh.model, '["deepseek-official","deepseek-flash"]');
   assert.match(dsh.config, /additionalWritableRoots/);
   assert.ok(dsh.turns[0].includes(file.name));
   assert.equal(dsh.effort, 'low');
@@ -258,8 +259,21 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
   const shutdownCalls = fs.readFileSync(rpcLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(shutdownCalls.some((m) => m.method === 'fake/closed' && m.params.threadId === autoState.sessions.gpt), '退出之前要等仍持锁的后台关闭');
   fs.writeFileSync(dshLog, JSON.stringify({ ...dsh, model: '["deepseek-official","deepseek-v4-flash"]', effort: 'high' }));
+  const configFile = path.join(home, 'config.json');
+  const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  fs.writeFileSync(configFile, JSON.stringify({ ...config, deepseekKey: 'fake-clawchat-api-key' }));
+  const dshHome = path.join(home, 'dsh');
+  fs.mkdirSync(dshHome, { recursive: true });
+  fs.writeFileSync(path.join(dshHome, '.credentials.yaml'), [
+    'version: 1',
+    'records:',
+    '  "deepseek-account-platform/default":',
+    '    kind: grant',
+    '    payload: { version: 1, issuer: "https://platform.deepseek.com", token: fake-grant }',
+  ].join('\n'), { mode: 0o600 });
   await start();
   const restarted = await json('/api/state');
+  assert.equal(restarted.engines.deepseek.hasKey, true);
   assert.equal(restarted.approvalMode, 'auto');
   assert.deepEqual(autoReplies((await json(autoMessagesUrl)).messages), marked);
   assert.deepEqual(await json(approvalModeUrl, 'POST', { mode: 'manual' }), { mode: 'manual' });
@@ -298,7 +312,7 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
     item.type === 'localImage' && item.path.endsWith(managerImage.id)));
   assert.ok(attachmentTurn?.params.input.some((item) => item.type === 'text' && item.text.includes('附件测试,3')));
   const resumed = JSON.parse(fs.readFileSync(dshLog));
-  assert.equal(resumed.model, '["deepseek-official","deepseek-flash"]');
+  assert.equal(resumed.model, '["deepseek-account","deepseek-flash"]');
   assert.equal(resumed.effort, 'max');
 
   const { room: busyRoom } = await json('/api/rooms', 'POST', {

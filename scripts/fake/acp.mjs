@@ -29,7 +29,8 @@ export function fakeAcp(engine) {
   ];
   const patchAt = process.argv.indexOf('--patch');
   const config = patchAt < 0 ? null : fs.readFileSync(process.argv[patchAt + 1], 'utf8');
-  const flash = '["deepseek-official","deepseek-flash"]';
+  const provider = /^\s+provider: deepseek-account$/m.test(config || '') ? 'deepseek-account' : 'deepseek-official';
+  const flash = JSON.stringify([provider, 'deepseek-flash']);
   const legacyFlash = '["deepseek-official","deepseek-v4-flash"]';
   const hasVision = /^\s+model: deepseek-flash$/m.test(config || '');
   let session;
@@ -64,7 +65,7 @@ export function fakeAcp(engine) {
   const configOptions = () => engine !== 'dsh' ? [] : [
     {
       id: 'model', category: 'model', type: 'select', currentValue: session.model,
-      options: [{ group: 'deepseek-official', name: 'DeepSeek', options: [{ value: flash, name: 'DeepSeek-V4.1-Flash' }] }],
+      options: [{ group: provider, name: 'DeepSeek', options: [{ value: flash, name: 'DeepSeek-V4.1-Flash' }] }],
     },
     {
       id: 'reasoning_effort', category: 'thought_level', type: 'select', currentValue: session.effort,

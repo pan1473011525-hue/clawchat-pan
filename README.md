@@ -74,7 +74,7 @@ Sarasa 字体附带 SIL Open Font License。源码版也可在本机打包时提
 - **接力**：成员之间可以互相 @，对方会被叫醒接着干活。你不说话时，连续接力到设定的轮数就自动停下来，等你发话。
 - 点输入框旁的**附件**按钮，也可以粘贴或拖入图片和普通文件。待发送附件显示在输入框内的上沿，附件较多时可以横向滚动。图片仍支持预览，HEIC 和过大的图片可转成 JPG。普通文件保留原文件名，每份最多 25MB，Agent 按文件路径读取。系统具备相应工具时，PDF、DOCX、XLSX 和 PPTX 会附带提取的文字。
 - **ChatGPT 生图**。同一轮的成品放在一条图片消息里。右侧的缩略图可以上下滚动，点选后在左侧看大图。点大图打开预览，用触控板双指捏合，或按住 ⌘ Command（Windows 上是 Ctrl）滚动来缩放，放大后拖动可看细节。可以在预览里切换历史版本、修改当前图，也可以用聊天里的工具按钮继续出图。修订版会作为一条新的图片消息出现。
-- 建群时勾选 **DeepSeek Harness**，可用 `@DeepSeek Harness` 或 `@dsh` 点名。已建的群可以从「多开一位」加入。ClawChat 会查找 PATH 上的 `dsh`，也会识别 macOS 和 Windows 直装版自带的 CLI。Windows 使用自定义安装目录时，会从系统安装记录查找。登录在 Harness 内完成。ClawChat 可选 DeepSeek-V4.1-Flash，支持图片输入，思考强度可选低、高、最高。「订阅用量」会在 WorkBuddy 上方显示 Harness 当前账户的余额。
+- 建群时勾选 **DeepSeek Harness**，可用 `@DeepSeek Harness` 或 `@dsh` 点名。已建的群可以从「多开一位」加入。ClawChat 会查找 PATH 上的 `dsh`，也会识别 macOS 和 Windows 直装版自带的 CLI。Windows 使用自定义安装目录时，会从系统安装记录查找。可在 Harness 内登录账号，或在 Harness 的「模型」页配置 API Key。已配置用于该工作区的 Key 时，聊天沿用 API Key，否则使用 Harness 的账号登录。ClawChat 可选 DeepSeek-V4.1-Flash，支持图片输入，思考强度可选低、高、最高。「订阅用量」会在 WorkBuddy 上方显示 Harness 当前账户的余额。
 - 在群设置的「常规」选主工作目录，再用「+」选择授权目录，或手动输入路径。每个授权目录都有独立的输入框，可单独编辑或移除。选好后，可以给各成员指定其中一个作为工作目录。群聊公开消息会写入各成员工作区的 `.clawchat/chats/<群编号>.md`，共用工作区的成员共用一份。
 - **豆包**。在「设置 → 程序与模型」安装官方豆包 CLI 2.38 或更新版本，并使用豆包账号登录。Windows 上已通过 npm 安装豆包 CLI 时，ClawChat 也可以直接识别它的本地运行程序。把豆包加进聊天后，点输入栏的快捷 @ 或键入 `@豆包`。模型与思考强度来自当前 CLI。聊天支持原会话续聊及项目权限审批。
 - **WorkBuddy**。在「设置 → 程序与模型」安装 WorkBuddy Code CLI。打开的浏览器中用 WorkBuddy 账号授权，已有 CLI 的用户可以直接点 WorkBuddy 旁的「登录」。授权后 ClawChat 自动更新登录状态和模型列表。在新建聊天或群设置中加入 WorkBuddy，可点输入栏的快捷 @ 按钮或键入 `@WorkBuddy` 点名。WorkBuddy 单聊也有这个快捷按钮。模型和思考强度来自当前 CLI 账号。订阅用量会显示 CLI 回报的最近一轮积分消耗，账户总余额通过同一行的官方明细查看。
