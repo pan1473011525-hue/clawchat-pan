@@ -1,0 +1,11 @@
+#dlg-run-diagnostics { width: min(900px, 94vw); max-height: min(800px, 88vh); }
+#dlg-run-diagnostics .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.diag-content { overflow: auto; min-height: 0; padding: 0 20px 20px; }
+.diag-content .diag-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 8px 0 16px; }
+.diag-content article, .diag-content details { padding: 12px 2px; border-top: .5px solid var(--line); }
+.diag-content h3, .diag-content summary { font-size: 14px; font-weight: 600; margin: 0; }
+.diag-content summary { cursor: pointer; }
+.diag-content dl { display: grid; grid-template-columns: minmax(76px, auto) 1fr; gap: 5px 12px; font-size: 13px; margin: 10px 0 0; }
+.diag-content dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.diag-content dt, .diag-content small { color: var(--muted); }
+.diag-content select { max-width: 100%; }

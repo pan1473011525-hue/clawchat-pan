@@ -172,7 +172,7 @@
 :root[data-prism] .input-wrap.mirrored #input::selection { background: var(--accent-soft); }
 
 :root[data-prism] :is(.primary, .unread, .update-badge:not(.pending), .to-bottom-count, .mention-item.active),
-:root[data-prism] .avatar:is(.clone, .joint)::after {
+:root[data-prism] .avatar.clone::after {
   color: var(--on-accent);
 }
 

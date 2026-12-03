@@ -22,8 +22,9 @@ const CompanionSprites = (() => {
   const managerStyles = [
     { kind: 'manager-gpt', name: tr('ChatGPT · 管理者') },
     { kind: 'manager-claude', name: tr('Claude · 管理者') },
+    ...sharedStyles.map(({ kind, name }) => ({ kind: 'manager-' + kind, name })),
   ];
-  const managerBases = { 'manager-gpt': 'gpt', 'manager-claude': 'claude' };
+  const managerKinds = new Set(managerStyles.map(({ kind }) => kind));
   const kinds = new Set([...agents, ...apiStyles.map(({ kind }) => kind), ...sharedStyles.map(({ kind }) => kind)]);
   const sharedKinds = new Set(sharedStyles.map(({ kind }) => kind));
   const apiKinds = new Set(apiStyles.map(({ kind }) => kind));
@@ -37,12 +38,12 @@ const CompanionSprites = (() => {
     'grumpy-bird': [5, 5, 38],
   };
 
-  function isManager(kind) { return Object.hasOwn(managerBases, kind); }
+  function isManager(kind) { return managerKinds.has(kind); }
   function isShared(kind) { return sharedKinds.has(kind); }
   function isApi(kind) { return apiKinds.has(kind); }
 
   function base(kind) {
-    if (isManager(kind)) return managerBases[kind];
+    if (isManager(kind)) return kind.slice('manager-'.length);
     return kinds.has(kind) ? kind : 'api';
   }
 

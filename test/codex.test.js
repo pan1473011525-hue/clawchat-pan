@@ -22,7 +22,8 @@ process.env.PATH = `${fake}${path.delimiter}${process.env.PATH}`;
 process.env.FAKE_CODEX_RPC_LOG = path.join(root, 'rpc.jsonl');
 process.env.FAKE_CODEX_SECS = '0.25';
 fs.mkdirSync(process.env.CODEX_HOME, { recursive: true });
-fs.writeFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'service_tier = "priority"\n');
+const externalConfig = 'service_tier = "priority"\nmodel = "outside-model"\nmodel_reasoning_effort = "low"\n';
+fs.writeFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), externalConfig);
 const { runAgent, codexServerArgs, sessionUsage, windowsAgentPath } = await import('../lib/agents.js');
 const { Store } = await import('../lib/store.js');
 const { Hub } = await import('../lib/hub.js');
@@ -130,6 +131,19 @@ test('Codex app-server：同一回合接收多次插话和图片，最终只交�
   const resume = logs().find((m) => m.method === 'thread/resume').params;
   assert.equal(resume.threadId, res.session);
   assert.equal('developerInstructions' in resume, false);
+});
+
+test('Codex 从手动档切回工作台默认，同一会话下一轮明确请求 6.2 Sol 和高思考', async () => {
+  clearLog();
+  const first = await start({ room: { ...room, efforts: { gpt: 'low' } } }).done;
+  assert.equal(first.ok, true);
+  const turn = () => logs().findLast((m) => m.method === 'turn/start').params;
+  assert.deepEqual([turn().model, turn().effort], ['gpt-test', 'low']);
+  clearLog();
+  const next = await start({ room: { ...room, models: {}, efforts: {} }, session: first.session }).done;
+  assert.equal(next.ok, true);
+  assert.equal(next.session, first.session);
+  assert.deepEqual([turn().model, turn().effort], ['gpt-6.2-sol', 'high']);
 });
 
 test('Codex 桌面标题用实际点到它的群聊任务，续聊保留已命名的标题', async () => {
@@ -254,7 +268,7 @@ test('Codex app-server：标准档不继承用户快速档，完全开放和只�
     assert.equal(turn.approvalPolicy, 'never');
     assert.equal(turn.sandboxPolicy.type, permission === 'full' ? 'dangerFullAccess' : 'readOnly');
   }
-  assert.equal(fs.readFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'utf8'), 'service_tier = "priority"\n');
+  assert.equal(fs.readFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'utf8'), externalConfig);
 });
 
 test('Codex app-server：初始化期间收到补充，等回合就绪后插入同一轮，不另开一轮', async () => {
@@ -734,7 +748,7 @@ test('模型试用：用统一参数明确关闭快速档并保持只读，不�
     assert.ok(args.includes('approval_policy="never"'));
     assert.ok(args.includes('--ephemeral'));
     if (process.platform === 'win32') assert.ok(args.includes('windows.sandbox="unelevated"'));
-    assert.equal(fs.readFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'utf8'), 'service_tier = "priority"\n');
+    assert.equal(fs.readFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'utf8'), externalConfig);
   } finally { process.env.PATH = oldPath; }
 });
 
@@ -836,4 +850,45 @@ test('Windows 升级恢复：健康成功才清标记；失败时在隔离仓库
   assert.equal(success.ok, true);
   assert.equal(fs.existsSync(pending), false);
   assert.equal(git('rev-parse', 'HEAD'), from);
+});
+
+test('运行诊断：Codex 区分请求、线程配置和本轮回报，只使用本轮最近一次调用的缓存', async () => {
+  const { applyDiagnostic } = await import('../lib/run-diagnostics.js');
+  const first = {};
+  const one = await start({ onDiagnostic: event => applyDiagnostic(first, event) }).done;
+  assert.equal(one.ok, true);
+  assert.equal(first.session, 'new');
+  assert.equal(first.requestModel, 'gpt-test');
+  assert.equal(first.requestEffort, 'high');
+  assert.equal(first.configuredEffort, 'medium');
+  assert.equal(first.model, undefined);
+  assert.equal(first.cacheRead, undefined);
+  process.env.FAKE_CODEX_RPC_SCENARIO = 'diagnostics';
+  const next = {};
+  const two = await start({ session: one.session, onDiagnostic: event => applyDiagnostic(next, event) }).done;
+  assert.equal(two.ok, true);
+  assert.equal(next.session, 'resumed');
+  assert.equal(next.model, 'fixture-reported');
+  assert.equal(next.cacheRead, 0);
+  assert.equal(next.cacheWrite, null);
+  assert.equal(next.cacheScope, 'last-call');
+});
+
+test('群聊点名 Codex 后，原生生图协议事件只交付一张 4×4 测试图', async () => {
+  clearLog();
+  process.env.FAKE_CODEX_RPC_SCENARIO = 'native-grid';
+  const store = new Store();
+  const group = store.createRoom({ ...room, name: '原生图回群', members: ['gpt', 'claude'], defaultTarget: 'claude' });
+  const hub = new Hub(store);
+  hub.postUserMessage(group.id, '指定 Codex 出图，生成一张 4×4 十六宫格');
+  await until(() => store.getMessages(group.id).some(m => m.from === 'gpt' && m.text) && !hub.runs.size);
+  const records = store.getMessages(group.id);
+  assert.deepEqual(records.filter(m => m.generatedImage).map(m => [m.from, m.imageGroup.slot]), [['gpt', 1]]);
+  assert.ok(!records.some(m => m.from === 'claude' || m.text?.includes('尚未按要求交付')));
+  const image = records.find(m => m.generatedImage).images[0];
+  const bytes = fs.readFileSync(path.join(store.uploadsDir(group.id), image.id));
+  assert.equal(bytes.readUInt32BE(16), 4);
+  assert.equal(bytes.readUInt32BE(20), 4);
+  assert.match(logs().find(x => x.method === 'turn/start').params.input[0].text, /一次 Codex 内置 image_gen/);
+  hub.shutdown();
 });

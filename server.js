@@ -1,3 +1,10 @@
+import { engineCapabilities } from './lib/engine-capabilities.js';
+import { readReplyImage, replyImageSource } from './lib/reply-images.js';
+import { isProtectedMediaPath, samePath, underViewRoot, underProtectedRoot } from './lib/media-view-paths.js';
+import { guidanceView, harnessGuidance, projectReference } from './lib/harness-guidance.js';
+import { geminiKey } from './lib/gemini.js';
+import { isPlanRoom, RoomTaskPlans, taskPlanView } from './lib/task-plan.js';
+import { readTaskBrief, updateTaskBrief } from './lib/task-brief.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,28 +14,28 @@ import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, recovered } from './lib/store.js';
-import { Hub, dmRoom, EFFORT_ORDER } from './lib/hub.js';
+import { Hub, dmRoom } from './lib/hub.js';
 import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, setMemberName, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
 import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/providers.js';
 import { appInfo, bundledBuild, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
 import { discardInstaller, launchInstaller, prepareInstaller } from './lib/install-release.js';
 import { tr, setLang, getLang, dictScript } from './lib/i18n.js';
-import { requestAccess, remoteInfo, setRemote, initRemote, repairRemote, publicHost, decodeLogin } from './lib/remote.js';
+import { retireLegacyHosting } from './lib/retire-hosting.js';
 import { squareIcon } from './lib/icon-fix.js';
-import { setupJoint } from './lib/joint-server.js';
 import { getUsage, onUsageChange, seedCodexUsage } from './lib/usage.js';
 import { agyShown } from './lib/antigravity.js';
 import { HARNESS_MODEL } from './lib/acp.js';
 import { WeChatBridge } from './lib/wechat.js';
 import { ManagerBot } from './lib/manager-bot.js';
 import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readChatImage, saveAttachment } from './lib/attachments.js';
-import { agentWorkspace, archiveGroupMessage, workspaceRoots } from './lib/workspaces.js';
+import { agentWorkspace, archiveGroupMessage, roomForAgent, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
 import { imageGroupRecords } from './lib/image-groups.js';
+import { workbenchTest } from './lib/build-profile.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
-const PORT = Number(process.env.CLAWCHAT_PORT) || 7317;
+const PORT = Number(process.env.CLAWCHAT_PORT) || (workbenchTest ? 17317 : 7317);
 const HOST = '127.0.0.1';
 const ROOM_AVATAR_PRESETS = [
   ['film', '🎬', '影视', 3], ['story', '📖', '故事', 6], ['image', '🖼️', '图像', 0], ['code', '💻', '代码', 4],
@@ -42,44 +49,36 @@ const FOLDER_AVATAR_PRESETS = [
 // 新建群时项目文件夹留空：自动建在这里。测试、另起的实例（设了 CLAWCHAT_HOME）建在自己的数据目录里，
 // 不往老板的 ~/ClawChatProjects 里堆空的测试文件夹（以前留下过二十多个「甲群」「插话测试」这类）
 const PROJECTS_DIR = process.env.CLAWCHAT_PROJECTS
-  || (process.env.CLAWCHAT_HOME && path.resolve(process.env.CLAWCHAT_HOME) !== path.join(os.homedir(), '.clawchat')
+  || (workbenchTest || (process.env.CLAWCHAT_HOME && path.resolve(process.env.CLAWCHAT_HOME) !== path.join(os.homedir(), '.clawchat'))
     ? path.join(DATA_DIR, 'projects')
     : path.join(os.homedir(), 'ClawChatProjects'));
 
 setLang(readConfig().uiLang); // 界面上次用的语言（系统通知、群里的提示也用它）
 const store = new Store();
 const getApprovalMode = () => readConfig().approvalMode === 'auto' ? 'auto' : 'manual';
-// 联合群里对方的成员（remote）不在本机跑：交给联合群的任务队列，由对方的 ClawChat 来领
-// 联合群里本机的 AI 走 joint.guarded：按老板定的权限档跑，对方叫它动手前先问老板
 const hub = new Hub(store, {
-  tiers: (agent, room) => agentTiers(agent, room),
   approvalMode: getApprovalMode,
   retainCodex: true,
-  run: (id, opts) => (AGENTS[id]?.remote ? joint.host.run(id, opts) : opts.room?.joint ? joint.guarded(opts.room.id, id, opts, opts.messages) : runAgent(id, opts)),
+  run: runAgent,
 });
+const taskPlans = new RoomTaskPlans(store, hub);
 const manager = new ManagerBot({ hub, store });
+hub.on('manager-result-saved', (roomId) => manager.restoreTaskResults(roomId));
 const wechat = new WeChatBridge({ hub, store, manager, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
 const clients = new Set();
-const remoteClients = new Set(); // 其中从手机（经 Tailscale）连进来的：关掉手机访问时马上断开
-const joint = setupJoint({ store, hub, runAgent, port: PORT, appVersion: JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version, publicHost });
-// 联合群用不着项目文件夹（第一期只能讨论）：给一个空的专用目录
-function jointCwd() {
-  const dir = path.join(DATA_DIR, 'joint', 'workspace');
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return dir;
-}
 let engines = {}; // 启动后异步检测，检测完之前界面显示「检测中」
 
 const archiveWarnings = new Map();
 hub.on('event', (ev) => {
-  wechat.onHubEvent(ev);
+  // 微信的发送回执不能跨进程确认，本机补写记录时保留已发送状态。
+  if (!ev.recovered) wechat.onHubEvent(ev);
   if (ev.type === 'status' || ev.type === 'rooms' || (ev.type === 'message' && ev.message.from === 'system')) manager.schedule();
   const data = `data: ${JSON.stringify(ev)}\n\n`;
   for (const res of clients) res.write(data);
   if (ev.type !== 'message' || ev.message.from === 'system' || ev.message.dm || ev.message.pm) return;
   const room = store.getRoom(ev.roomId);
   const sessions = store.getState(ev.roomId).sessions;
-  const errors = archiveGroupMessage(room, ev.message, Object.fromEntries(Object.values(AGENTS).map((agent) => [agent.id, agent.name])), sessions);
+  const errors = archiveGroupMessage(room, ev.message, Object.fromEntries(Object.values(AGENTS).map((agent) => [agent.id, agent.name])), sessions, !!ev.recovered);
   const previous = archiveWarnings.get(ev.roomId);
   if (!errors.length) archiveWarnings.delete(ev.roomId);
   else archiveWarnings.set(ev.roomId, new Set(errors.map(({ cwd }) => cwd)));
@@ -91,6 +90,7 @@ hub.on('event', (ev) => {
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.cjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -204,16 +204,18 @@ function managerMessageAttachments(body) {
   return { images: images.map(({ id, type }) => ({ id, type })), files };
 }
 
-// 新建群时各位的起点（模型、思考强度）：本机配置 config.json 里的 roomStart（{ models: {...}, efforts: {...} }），
-// 没写就跟各家自己的默认。AI 会按活的难易从这里往上升、往下降，所以起点放低一点更省
+// 新群这三位跟随工作台默认模型。旧版模板和已有人为选择的群、私聊设置分别处理。
 function roomStartDefaults() {
   const s = readConfig().roomStart || {};
   const models = { ...ROOM_DEFAULTS.models };
   const efforts = { ...ROOM_DEFAULTS.efforts };
   // 配置写错的（模型不在列表里、这个模型没有这一档）先去掉，对话框里就显示「默认」，不用老板自己发现再改
-  for (const [a, m] of Object.entries(s.models || {})) if (AGENTS[a] && validModel(engineOf(a), m)) models[a] = String(m || '');
+  for (const [a, m] of Object.entries(s.models || {})) {
+    const engine = engineOf(a);
+    if (engine && !['codex', 'gemini', 'dsh'].includes(engine) && validModel(engine, m)) models[a] = String(m || '');
+  }
   for (const [a, e] of Object.entries(s.efforts || {})) {
-    if (!AGENTS[a]) continue;
+    if (!AGENTS[a] || engineOf(a) === 'codex') continue;
     if (validEffort(a, models[a], e)) efforts[a] = String(e || '');
   }
   return { ...ROOM_DEFAULTS, models, efforts };
@@ -242,7 +244,7 @@ function effortsFor(agent, modelId) {
 function selectedModel(agent, id) {
   const engine = engineOf(agent);
   const e = engines[engine] || {};
-  if (engine === 'gemini' && e.authMode === 'subscription' && id === 'auto') id = '';
+  if (engine === 'gemini' && id === 'auto') id = '';
   return e.models?.find((model) => model.id === (id || e.defaultModel));
 }
 
@@ -261,15 +263,6 @@ function fastFor(agent, modelId) {
   return e.models?.find((m) => m.id === (modelId || e.defaultModel))?.fast || '';
 }
 
-// AI 自己换档用：这一位能用的模型（程序的模型列表）和各自的思考强度，这一轮本来用的是哪个
-// Grok 先不让换：老板是免费档，申请换档多出来的那一轮光系统提示就约 3.6 万 token
-function agentTiers(agent, room) {
-  if (engineOf(agent) === 'grok') return null;
-  const e = engines[engineOf(agent)] || {};
-  const models = (e.models || []).filter((m) => m.id && m.id !== 'auto').map((m) => ({ id: m.id, name: m.name || m.id, efforts: effortsFor(agent, m.id).filter((effort) => EFFORT_ORDER.includes(effort)) }));
-  return { models, model: room.models?.[agent] || e.defaultModel || '', effort: room.efforts?.[agent] || '' };
-}
-
 function fastName(agent, on, modelId) {
   const speed = fastFor(agent, modelId).match(/([\d.]+)x speed/i)?.[1];
   if (!on) return tr('标准速度');
@@ -280,7 +273,7 @@ function effortName(agent, id, modelId) {
   if (id) return effortLabel(id);
   const engine = engineOf(agent);
   const info = engines[engine];
-  const customGeminiModel = engine === 'gemini' && modelId && modelId !== 'auto';
+  const customGeminiModel = engine === 'gemini' && modelId && modelId !== 'auto' && modelId !== info?.defaultModel;
   const def = engine === 'workbuddy' || customGeminiModel ? selectedModel(agent, modelId)?.defaultEffort : info?.defaultEffort;
   return def ? tr('默认（{label}）', { label: effortLabel(def) }) : tr('默认');
 }
@@ -331,7 +324,7 @@ function safeName(name) {
 }
 
 function normalizeWorkspaces(body, room, patch) {
-  if (room?.joint || !['extraDirs', 'agentWorkspaces', 'cwd', 'members'].some((key) => key in body)) return;
+  if (room?.archivedJoint || !['extraDirs', 'agentWorkspaces', 'cwd', 'members'].some((key) => key in body)) return;
   const primary = patch.cwd ?? room?.cwd;
   const roots = new Map([[primary, primary]]);
   if (primary) { try { roots.set(fs.realpathSync(primary), primary); } catch {} }
@@ -379,7 +372,7 @@ function pruneExtraMembers(before = null) {
     removeExtraMember(id);
   }
   // 成员表变了（开出了新的、清掉了旧的）就告诉界面
-  if (gone.length || (before !== null && before !== Object.keys(AGENTS).join())) hub.emit('event', { type: 'agents', agents: joint.agentsView() });
+  if (gone.length || (before !== null && before !== Object.keys(AGENTS).join())) hub.emit('event', { type: 'agents', agents: AGENTS });
 }
 
 function validateAvatarImage(image) {
@@ -463,7 +456,7 @@ function normalizeRoom(body, creating, room = null) {
   }
   if (body.models !== undefined) {
     out.models = {};
-    for (const a of Object.keys(AGENTS)) out.models[a] = String(body.models?.[a] || '').trim().slice(0, 80);
+    for (const a of Object.keys(AGENTS)) out.models[a] = String(body.models?.[a] ?? room?.models?.[a] ?? '').trim().slice(0, 80);
     // 列表外的模型只能走「自定义模型」：界面上先试过能用，才会带着 custom 标记提交
     const custom = Array.isArray(body.custom) ? body.custom : [];
     const keep = (agent) => (room?.models?.[agent] || '') === out.models[agent]; // 原来就在用的不重新校验
@@ -478,6 +471,7 @@ function normalizeRoom(body, creating, room = null) {
     const efforts = { ...ROOM_DEFAULTS.efforts, ...room?.efforts };
     for (const a of Object.keys(AGENTS)) {
       if (body.efforts?.[a] !== undefined) efforts[a] = String(body.efforts[a] || '').trim();
+      if (room && (!out.models || (room.models?.[a] || '') === out.models[a]) && (room.efforts?.[a] || '') === efforts[a]) continue;
       if (!validEffort(a, (out.models || room?.models || {})[a], efforts[a])) {
         // 换了模型、新模型不支持原来的强度：退回默认，而不是报错
         if (body.efforts?.[a] !== undefined) throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: AGENTS[a].name, effort: effortLabel(efforts[a]) }));
@@ -490,6 +484,7 @@ function normalizeRoom(body, creating, room = null) {
     const fast = { ...ROOM_DEFAULTS.fast, ...room?.fast };
     for (const a of Object.keys(ROOM_DEFAULTS.fast)) {
       if (body.fast?.[a] !== undefined) fast[a] = !!body.fast[a];
+      if (room && (!out.models || (room.models?.[a] || '') === out.models[a]) && !!room.fast?.[a] === !!fast[a]) continue;
       if (fast[a] && !fastFor(a, (out.models || room?.models || {})[a])) {
         // 换了个没有快速模式的模型：退回标准速度
         if (body.fast?.[a]) throw httpError(400, tr('{name} 现在的模型没有快速模式', { name: AGENTS[a].name }));
@@ -497,33 +492,6 @@ function normalizeRoom(body, creating, room = null) {
       }
     }
     out.fast = fast;
-  }
-  // AI 自己换档：mode 是 auto（自己换）| ask（先问老板）| off（不换）；limits 是每位能换的模型（null = 都行）和思考强度上限（'' = 不限）；
-  // briefEffort 是给换了新会话的同事交代情况时用的思考强度（'' = 跟平时一样）
-  if (body.autoSwitch !== undefined) {
-    const v = body.autoSwitch || {};
-    const cur = { ...ROOM_DEFAULTS.autoSwitch, ...room?.autoSwitch };
-    const next = { ...cur, limits: { ...cur.limits } };
-    if (v.mode !== undefined) {
-      if (!['auto', 'ask', 'off'].includes(v.mode)) throw httpError(400, tr('换档设置不对'));
-      next.mode = v.mode;
-    }
-    if (v.briefEffort !== undefined) {
-      if (!['', 'low', 'medium', 'high'].includes(v.briefEffort)) throw httpError(400, tr('换档设置不对'));
-      next.briefEffort = v.briefEffort;
-    }
-    for (const [a, lim] of Object.entries(v.limits || {})) {
-      if (!AGENTS[a]) continue;
-      if (!lim) {
-        delete next.limits[a];
-        continue;
-      }
-      const models = Array.isArray(lim.models) ? [...new Set(lim.models.map((m) => String(m).trim().slice(0, 80)).filter(Boolean))].slice(0, 100) : null;
-      const effort = String(lim.effort || '').trim();
-      if (effort && !EFFORT_ORDER.includes(effort)) throw httpError(400, tr('换档设置不对'));
-      next.limits[a] = { models, effort };
-    }
-    out.autoSwitch = next;
   }
   // 私聊里单独的设置：{ dmSettings: { gpt: { effort: 'low' } } } 只改这几项，{ gpt: null } 恢复成跟着群里
   if (body.dmSettings !== undefined) {
@@ -562,7 +530,8 @@ function normalizeRoom(body, creating, room = null) {
     // 群强度改动后，使用另一模型的 WorkBuddy 私聊也要重新检查继承的档位。
     const dmSettings = out.dmSettings || room?.dmSettings || {};
     for (const [agent, setting] of Object.entries(dmSettings)) {
-      if (engineOf(agent) !== 'workbuddy') continue;
+      if (engineOf(agent) !== 'workbuddy' || (room && (out.models?.[agent] ?? room.models?.[agent]) === room.models?.[agent]
+        && (out.efforts?.[agent] ?? room.efforts?.[agent]) === room.efforts?.[agent])) continue;
       const model = setting.model ?? (out.models || room?.models)?.[agent];
       const effort = setting.effort ?? (out.efforts || room?.efforts)?.[agent];
       if (validEffort(agent, model, effort)) continue;
@@ -583,36 +552,6 @@ $dialog = New-Object System.Windows.Forms.FolderBrowserDialog -Property @{ Descr
 if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath)) }
 $owner.Close()
 `;
-
-// Windows 选文件：和选文件夹同样的办法，只是换成系统的 OpenFileDialog
-const pickFilePs = (prompt) => `
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0; StartPosition = 'CenterScreen'; Size = New-Object System.Drawing.Size(1, 1) }
-$owner.Show(); $owner.Activate()
-$dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Title = '${prompt.replace(/'/g, "''")}'; CheckFileExists = $true; Multiselect = $false }
-if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.FileName)) }
-$owner.Close()
-`;
-
-function pickFile() {
-  if (IS_WIN) {
-    const encoded = Buffer.from(pickFilePs(tr('选择要发送的文件')), 'utf16le').toString('base64');
-    return new Promise((resolve) =>
-      execFile('powershell.exe', ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], { timeout: 10 * 60 * 1000 }, (err, stdout) => {
-        const b64 = String(stdout || '').trim();
-        resolve(err || !b64 ? null : Buffer.from(b64, 'base64').toString('utf8') || null);
-      }),
-    );
-  }
-  return new Promise((resolve) => {
-    execFile(
-      'osascript',
-      ['-e', 'activate', '-e', `POSIX path of (choose file with prompt "${tr('选择要发送的文件').replace(/[\\"]/g, '\\$&')}")`],
-      { timeout: 10 * 60 * 1000 },
-      (err, stdout) => resolve(err ? null : stdout.trim() || null),
-    );
-  });
-}
 
 function pickFolder(multiple = false) {
   if (IS_WIN) {
@@ -807,16 +746,13 @@ async function findInProject(root, rel) {
 // 鼠标移到文件名上时显示的缩略图：只给这几种浏览器能直接显示的图片
 const PREVIEW_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' };
 
-// ---- 在手机上看电脑里的文件（消息里提到的图片、PDF、音视频）----
+// ---- 桌面文件预览（消息里提到的图片、PDF、音视频）----
 // 只给看这几类：图片看不出密钥，文本、配置这类可能带账号密码的一律不给。
-// 手机浏览器显示不了的图片格式（HEIC、TIFF、PSD…）用 macOS 自带的 sips 转成 JPEG 再给。
+// 浏览器显示不了的图片格式（HEIC、TIFF、PSD…）用 macOS 自带的 sips 转成 JPEG 再给。
 const VIEW_WEB = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
   '.bmp': 'image/bmp', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
   '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
-  // 安卓安装包：AI 打好的 APK，老板在外面用手机点一下就下载安装（下载，不在页面里打开）
-  '.apk': 'application/vnd.android.package-archive' };
-const VIEW_DOWNLOAD = new Set(['application/vnd.android.package-archive']);
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.ogg': 'audio/ogg' };
 const VIEW_CONVERT = new Set(['.heic', '.heif', '.tif', '.tiff', '.psd', '.jp2', '.tga', '.dng', '.cr2', '.nef', '.arw']);
 const VIEW_MAX = 1024 * 1024 * 1024; // 音视频最大 1 GB；图片、PDF 另外限 100 MB
 let viewCache;
@@ -829,45 +765,19 @@ function viewCacheDir() {
 }
 const converting = new Map();
 
-function underViewRoot(file, root) {
-  const rel = path.relative(root, file);
-  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
-}
-
-// 两个路径是不是同一个：Windows 的盘符、文件夹名不分大小写（C:\\Users 和 c:\\users 是同一个），Mac 上也可能是忽略大小写的卷
-function samePath(a, b) {
-  if (process.platform === 'win32') return path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase();
-  return a === b;
-}
-
-// Mac 上也可能是忽略大小写的卷。目录拒绝规则保守比较，通行证允许的范围仍按真实路径判断。
-function underProtectedRoot(file, root) {
-  if (process.platform === 'darwin') return underViewRoot(file.normalize('NFD').toLowerCase(), root.normalize('NFD').toLowerCase());
-  return underViewRoot(file, root);
-}
-
-// 同时检查请求路径和实际文件，数据目录只开放本群真正上传的图片。
-function inspectViewPath(file, roomId) {
+// 数据目录只开放本群上传和本群已确认的项目图片。
+function inspectViewPath(file, roomId, checkedProjectImage) {
   let real;
   try { real = fs.realpathSync(file); } catch {
     throw httpError(404, tr('找不到这个文件，可能已经被移走或删掉了'));
   }
   const data = fs.realpathSync(DATA_DIR);
-  const denied = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config', '.claude', '.codex', '.grok', '.cursor', '.gemini', '.codebuddy', '.workbuddy', 'Library/Keychains', 'Library/Cookies']
-    .map((p) => path.join(os.homedir(), p)).concat(['/Library/Keychains', '/private/etc', '/private/var/db']);
-  const blocked = () => httpError(403, tr('这个位置的文件不能在手机上打开'));
-  for (const dir of denied) {
-    if (underProtectedRoot(file, dir)) throw blocked();
-    let base;
-    try { base = fs.realpathSync(dir); } catch (err) {
-      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') continue;
-      throw blocked();
-    }
-    if (underProtectedRoot(real, base)) throw blocked();
-  }
+  const blocked = () => httpError(403, tr('这个位置的文件无法预览'));
+  if (isProtectedMediaPath(file, real)) throw blocked();
   if (viewCache && underProtectedRoot(real, viewCache)) throw blocked();
   const name = path.basename(file);
-  if (underProtectedRoot(real, data) || underProtectedRoot(file, DATA_DIR)) {
+  const isProjectImage = checkedProjectImage && samePath(real, checkedProjectImage) && underViewRoot(real, path.join(data, 'projects'));
+  if (!isProjectImage && (underProtectedRoot(real, data) || underProtectedRoot(file, DATA_DIR))) {
     // 本群的上传目录里的文件才放行。除了老板发的图（编号命名），AI 截的图、导出的图也常常直接放在这里，文件名是人起的名字：
     // 只要是这个目录下的普通文件、不是隐藏文件就行（目录本身只放图片，群的设置、记忆、聊天记录都不在里面）
     if (!roomId || !/^[^/\\\0.][^/\\\0]*$/.test(name) || !samePath(real, path.join(data, 'rooms', roomId, 'uploads', name))) throw blocked();
@@ -914,7 +824,7 @@ async function viewableFile(file, roomId) {
   if (!type && (!VIEW_CONVERT.has(ext) || IS_WIN)) return null;
   if (!v.size) return { empty: true };
   if (type) {
-    const media = /^(video|audio)\//.test(type) || VIEW_DOWNLOAD.has(type);
+    const media = /^(video|audio)\//.test(type);
     if (v.size > (media ? VIEW_MAX : 100 * 1024 * 1024)) return { tooBig: true };
     return { ...v, type };
   }
@@ -935,7 +845,7 @@ async function cachedViewImage(v, pixels) {
   const stat = fs.lstatSync(out);
   return { file: out, type: 'image/jpeg', stat, size: stat.size };
 }
-// ---- 在手机上看 AI 做的网页（.html）----
+// ---- 预览 AI 做的网页（.html）----
 // 网页里常有脚本，还会引用同目录的 css、js、图片。做法：点开时发一张临时通行证，只认这个网页所在的文件夹，
 // 网页和它引用的文件都从 /site/<通行证>/相对路径 读。所有内容都放进浏览器沙盒（不给 allow-same-origin）：
 // 脚本能跑，但被当成「别的网站」，读不到、也调不动 ClawChat 的接口（/api 会按跨站请求拒绝）。
@@ -1005,7 +915,7 @@ function sendViewable(req, res, v, name, extra = null) {
     'content-security-policy': v.type === 'application/pdf'
       ? "default-src 'none'; script-src 'none'; object-src 'none'; connect-src 'none'; form-action 'none'"
       : "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
-    'content-disposition': `${VIEW_DOWNLOAD.has(v.type) ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(name)}`,
+    'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(name)}`,
   };
   let range;
   const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
@@ -1034,7 +944,7 @@ function sendViewable(req, res, v, name, extra = null) {
 
 const enginesUpdating = new Map(); // 程序 -> 正在进行的那次更新
 
-function events(req, res, access = 'local') {
+function events(req, res) {
   res.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-store',
@@ -1043,19 +953,20 @@ function events(req, res, access = 'local') {
   res.write('retry: 2000\n\n');
   res.write(`data: ${JSON.stringify({ type: 'status', runs: hub.status(), queued: hub.queued(), approvalMode: getApprovalMode() })}\n\n`);
   clients.add(res);
-  if (access === 'remote') remoteClients.add(res);
   const ping = setInterval(() => res.write(': ping\n\n'), 25000);
   req.on('close', () => {
     clearInterval(ping);
     clients.delete(res);
-    remoteClients.delete(res);
   });
 }
 
-async function api(req, res, url, access = 'local') {
+async function api(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean).slice(1);
   const method = req.method;
 
+  if (method === 'GET' && parts.length === 1 && parts[0] === 'engine-capabilities') {
+    return send(res, 200, { modes: engineCapabilities });
+  }
   // commit：跑的是哪个版本（升级后的重启脚本用它确认起来的是新版本，不是还没退出的旧服务）
   if (method === 'GET' && parts[0] === 'health') return send(res, 200, { ok: true, commit: await bootCommit, ...(bundledBuild && { bundledBuild }) });
   // 搜聊天内容：所有群、私聊里的消息，最新的在前；每条只带命中位置前后的一小段，再带上同一个会话里的上一条（看得出是在聊什么）。
@@ -1100,10 +1011,10 @@ async function api(req, res, url, access = 'local') {
     });
     return send(res, 200, { hits, total: found.length, more: found.length > hits.length, facets });
   }
-  if (method === 'GET' && parts[0] === 'events') return events(req, res, access);
+  if (method === 'GET' && parts[0] === 'events') return events(req, res);
   if (method === 'GET' && parts[0] === 'state') {
     return send(res, 200, {
-      rooms: store.listRooms().map(joint.roomView),
+      rooms: store.listRooms(),
       folders: store.listFolders(),
       runs: hub.status(true),
       permissions: hub.pendingPermissions(),
@@ -1111,13 +1022,14 @@ async function api(req, res, url, access = 'local') {
       usage: getUsage(),
       queued: hub.queued(),
       engines,
-      agents: joint.agentsView(),
+      agents: AGENTS,
       userProfile: store.userProfile(),
       roomAvatarPresets: ROOM_AVATAR_PRESETS,
       folderAvatarPresets: FOLDER_AVATAR_PRESETS,
       defaults: roomStartDefaults(),
       projectsDir: PROJECTS_DIR,
       platform: process.platform,
+      workbenchTest,
       inApp: process.env.CLAWCHAT_APP === '1',
       restartPending: pendingRestart,
       updateRollback, // 上次升级后新版本没能启动，已经退回原来的版本：{ from, to, fromVersion, toVersion }
@@ -1139,45 +1051,17 @@ async function api(req, res, url, access = 'local') {
     // 前端告诉服务端现在界面是什么语言：群里的提示、AI 的回复语言都跟着它
     const body = await readBody(req);
     const was = getLang();
-    // 手机（经 Tailscale 连进来的）打开页面时按手机自己的系统语言报上来，不能顺手把电脑上的语言改掉：
-    // 以前英文系统的安卓手机一连上，群里所有 AI 都被要求改说英文。手机上只有在设置里亲手换语言才算数
-    if (access === 'remote' && !body.manual) return send(res, 200, { lang: was });
     const lang = setLang(body.lang);
     if (readConfig().uiLang !== lang) saveConfig({ uiLang: lang });
     // 程序状态里的出错提示、模型说明是检测时按当时的语言写的，换了语言就重新检测一遍（有变化会推给界面）
     if (lang !== was) refreshEngines(true);
     return send(res, 200, { lang });
   }
-  // 选文件夹会在电脑上弹系统对话框：手机上点了只会把电脑那边卡住
+  // 在本机打开系统对话框。
   if (method === 'POST' && parts[0] === 'pick-folder') {
-    if (access !== 'local') return send(res, 400, { error: tr('手机上选不了文件夹，请直接填路径，或者回到电脑上操作') });
     const multiple = url.searchParams.get('multiple') === '1';
     const selection = await pickFolder(multiple);
     return send(res, 200, multiple ? { paths: selection } : { path: selection });
-  }
-  // 选要发给对方的文件：同样只在电脑上弹系统对话框
-  if (method === 'POST' && parts[0] === 'pick-file') {
-    if (access !== 'local') return send(res, 400, { error: tr('手机上选不了文件，请回到电脑上操作') });
-    return send(res, 200, { path: await pickFile() });
-  }
-  // 安卓 App：GET /api/android 看能不能打包、打好的是哪个版本；GET /api/android/apk 下载（没打过或版本旧了就先现打一个）
-  if (parts[0] === 'android' && method === 'GET' && !parts[2]) {
-    if (!parts[1]) return send(res, 200, androidInfo());
-    if (parts[1] === 'apk') {
-      try {
-        const file = await ensureApk();
-        res.writeHead(200, {
-          'content-type': 'application/vnd.android.package-archive',
-          'content-disposition': 'attachment; filename="ClawChat.apk"',
-          'content-length': fs.statSync(file).size,
-          'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff',
-        });
-        return fs.createReadStream(file).pipe(res);
-      } catch (err) {
-        return send(res, 500, { error: tr('安卓 App 打包失败：{error}', { error: String(err.message || err).slice(-300) }) });
-      }
-    }
   }
   // 订阅额度还剩多少（Claude、ChatGPT、Gemini、Grok）：最近一次跑的时候或打开设置时官方工具带回来的数
   // ?refresh=1（打开设置时）：顺便现读一次 ChatGPT、Gemini、Grok 的余量（只查询，不开聊天、不花额度），最多等 8 秒；Claude 的只能等它下次干活带回来
@@ -1190,29 +1074,7 @@ async function api(req, res, url, access = 'local') {
     }
     return send(res, 200, getUsage());
   }
-  // 手机远程访问（Tailscale）：看状态、开关。打开只能在电脑上点（手机这时还连不进来）
-  if (parts[0] === 'remote' && !parts[1]) {
-    if (method === 'GET') {
-      if (access === 'local') repairRemote(PORT); // 老板在电脑上打开设置：发现转发丢了就顺手在后台挂回去（不等它，Tailscale 慢时界面不转圈）
-      return send(res, 200, await remoteInfo());
-    }
-    if (method === 'POST') {
-      const { enabled } = await readBody(req);
-      if (enabled && access !== 'local') return send(res, 403, { error: 'forbidden' });
-      const info = await setRemote(!!enabled, PORT);
-      // 关掉了：已经连着的手机马上断开，不再收到新消息和进度
-      if (!info.enabled) {
-        for (const c of remoteClients) {
-          clients.delete(c);
-          c.destroy();
-        }
-        remoteClients.clear();
-      }
-      return send(res, 200, info);
-    }
-  }
   if (parts[0] === 'manager-bot') {
-    if (access !== 'local') return send(res, 403, { error: 'forbidden' });
     if (method === 'GET' && parts[1] === 'avatar' && parts.length === 2) {
       return sendPrivateAvatar(res, manager.avatarFile(url.searchParams.get('v')));
     }
@@ -1240,7 +1102,7 @@ async function api(req, res, url, access = 'local') {
           if ((gptModel !== undefined && typeof gptModel !== 'string')
             || (gptEffort !== undefined && typeof gptEffort !== 'string')
             || (model && !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(model))
-            || (effort && !EFFORT_ORDER.includes(effort))) throw httpError(400, tr('总管 Bot 设置无效。'));
+            || (effort && !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort))) throw httpError(400, tr('总管 Bot 设置无效。'));
           if (model !== (previous.gptModel || '') && !validModel('codex', model)) {
             throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: tr('当前的 Codex'), model }));
           }
@@ -1261,7 +1123,6 @@ async function api(req, res, url, access = 'local') {
     }
   }
   if (parts[0] === 'wechat' && parts.length === 1) {
-    if (access !== 'local') return send(res, 403, { error: 'forbidden' });
     if (method === 'GET') return send(res, 200, wechat.view());
     if (method === 'POST') {
       const { action, roomId, pin, enabled } = (await readBody(req)) || {};
@@ -1288,7 +1149,7 @@ async function api(req, res, url, access = 'local') {
       hub.emit('event', { type: 'approval-mode', mode });
       return send(res, 200, { mode });
     }
-    if (method === 'POST' && parts[1] === 'desktop-workspaces' && bundledBuild && process.platform === 'darwin' && access === 'local') {
+    if (method === 'POST' && parts[1] === 'desktop-workspaces' && bundledBuild && process.platform === 'darwin') {
       saveConfig({ codexDesktopIndex: true });
       const script = path.join(ROOT, 'scripts', 'connect-harness-desktop.mjs');
       const harness = await new Promise((resolve) =>
@@ -1299,9 +1160,9 @@ async function api(req, res, url, access = 'local') {
     // when：'idle' 等大家这一轮都干完再重启；不传就马上重启（正在干的活重启后自动接着做）
     // 等大家干完再更新的：先不拉新代码（免得页面先换成新的、服务还是旧的），干完了再拉、再重启
     if (method === 'POST' && parts[1] === 'update') {
+      if (workbenchTest) throw httpError(409, tr('测试版通过单独的测试安装包更新。'));
       const { when, version } = await readBody(req);
       if (bundledBuild) {
-        if (access !== 'local') return send(res, 403, { error: 'forbidden' });
         return send(res, 200, await installReleaseUpdate(when, version));
       }
       if (when === 'idle' && !allIdle()) return send(res, 200, { ok: true, waiting: waitForIdle('update') });
@@ -1321,7 +1182,6 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, { ok: true });
     }
     if (method === 'POST' && parts[1] === 'restart-cancel') {
-      if (pendingInstaller && access !== 'local') return send(res, 403, { error: 'forbidden' });
       clearPendingRestart();
       hub.emit('event', { type: 'restart-pending', waiting: false });
       return send(res, 200, { ok: true });
@@ -1350,9 +1210,9 @@ async function api(req, res, url, access = 'local') {
     hub.emit('event', { type: 'installing', engine, on: false });
     await refreshEngines(true);
     // 刚装好、还没登录：顺手自动打开一次登录页（只这一次；之后只有用户自己点「登录」才会打开）。
-    // 只在电脑本机上点的安装才这么做：手机上点的，浏览器会在电脑上打开，手机这边看不到
+    // 登录流程在本机打开浏览器。
     let login = null;
-    if (result.ok && LOGINS[engine] && engines[engine]?.loggedIn === false && access === 'local') {
+    if (result.ok && LOGINS[engine] && engines[engine]?.loggedIn === false) {
       login = await loginEngine(engine, engineLoginOptions(engine));
       if (engine === 'workbuddy' && login.ok && login.done) await refreshEngines(true);
     }
@@ -1362,7 +1222,6 @@ async function api(req, res, url, access = 'local') {
   if (method === 'POST' && parts[0] === 'engines' && parts[1] === 'login') {
     const { engine } = await readBody(req);
     if (!LOGINS[engine]) return send(res, 400, { error: tr('不认识这个程序') });
-    if (engine === 'workbuddy' && access !== 'local') return send(res, 403, { error: tr('请在运行 ClawChat 的电脑上登录 WorkBuddy') });
     const result = await loginEngine(engine, engineLoginOptions(engine));
     if (result.done) await refreshEngines(true);
     return send(res, 200, { ...result, engines });
@@ -1417,7 +1276,7 @@ async function api(req, res, url, access = 'local') {
     } catch (err) {
       return send(res, 400, { error: err.message });
     }
-    const agents = joint.agentsView();
+    const agents = AGENTS;
     hub.emit('event', { type: 'agents', agents });
     hub.emitRooms();
     return send(res, 200, { agents });
@@ -1433,17 +1292,17 @@ async function api(req, res, url, access = 'local') {
       } catch (err) {
         return send(res, 400, { error: err.message });
       }
-      hub.emit('event', { type: 'agents', agents: joint.agentsView() });
+      hub.emit('event', { type: 'agents', agents: AGENTS });
       return send(res, 200, { member });
     }
     if (method === 'DELETE' && AGENTS[parts[2]]?.base) {
       const id = parts[2];
       // 和它的单聊删不了成员（删了就没人了）：先让老板自己删掉那个单聊
-      const solo = store.listRooms().find((r) => r.members.length === 1 && r.members[0] === id);
+      const solo = store.listRooms().find((r) => !r.archivedJoint && r.members.length === 1 && r.members[0] === id);
       if (solo) return send(res, 400, { error: tr('还有和 {name} 的单聊「{room}」，先把那个单聊删掉再删 {name}', { name: AGENTS[id].name, room: solo.name }) });
       hub.forgetMember(id); // 从所有群里请出去，记忆和进度清掉，聊天记录留着
       removeExtraMember(id);
-      hub.emit('event', { type: 'agents', agents: joint.agentsView() });
+      hub.emit('event', { type: 'agents', agents: AGENTS });
       hub.emitRooms();
       return send(res, 200, { ok: true });
     }
@@ -1513,7 +1372,6 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, { ok: true });
     }
   }
-  if (parts[0] === 'joint') return joint.api(req, res, parts, method, { send, readBody, defaultCwd: jointCwd });
   if (parts[0] === 'rooms') {
     if (parts.length === 1 && method === 'POST') {
       const before = Object.keys(AGENTS).join();
@@ -1530,19 +1388,75 @@ async function api(req, res, url, access = 'local') {
     const room = store.getRoom(parts[1]);
     if (!room) return send(res, 404, { error: tr('群聊不存在') });
     const sub = parts[2];
+    // 历史归档只提供本机已经保存的内容，旧消息动作和恢复入口都在这里拦截。
+    if (room.archivedJoint && (method !== 'GET' || !['messages', 'uploads', 'attachments', 'avatar'].includes(sub))) {
+      return send(res, 409, { error: tr('历史联合群仅供查看') });
+    }
+    if (sub === 'guidance' && !room.archivedJoint) {
+      const memberView = (id) => {
+        const engine = AGENTS[id]?.engine;
+        return guidanceView(harnessGuidance(engine, roomForAgent(room, id), { skills: true, geminiApi: engine === 'gemini' && !!geminiKey() }));
+      };
+      if (method === 'GET' && parts.length === 3) {
+        return send(res, 200, { members: room.members.map(id => ({ id, ...memberView(id) })), references: room.ruleReferences || [] });
+      }
+      if (method === 'POST' && parts[3] === 'reveal') {
+        const { agent, id } = await readBody(req);
+        const rule = room.members.includes(agent) && memberView(agent).rules.find(r => r.id === id && r.mode !== 'missing');
+        if (!rule) throw httpError(404, tr('找不到这份规则文件'));
+        revealPath(rule.file);
+        return send(res, 200, { ok: true });
+      }
+      if (method === 'POST' && parts[3] === 'reference') {
+        const { path: input, remove } = await readBody(req);
+        // 文件选择期间可能已有人修改本群配置，所以在读完请求后重新取房间。
+        const currentRoom = store.getRoom(room.id);
+        if (!currentRoom || currentRoom.archivedAt || currentRoom.archivedJoint) throw httpError(409, tr('请先恢复聊天再发送消息'));
+        const references = new Set(currentRoom.ruleReferences || []);
+        if (remove === true) references.delete(input);
+        else {
+          const ref = projectReference(currentRoom, input);
+          if (!ref) throw httpError(400, tr('请填写本群项目目录内唯一可读的 Markdown 或 TXT 文件路径'));
+          references.add(ref.file);
+          if (references.size > 8) throw httpError(400, tr('每个群最多引用 8 份规则文件'));
+        }
+        store.updateRoom(room.id, { ruleReferences: [...references] });
+        hub.emitRooms();
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (sub === 'diagnostics' && parts.length === 3 && method === 'GET') {
+      const dm = url.searchParams.get('dm');
+      if (dm !== null && !room.members.includes(dm)) throw httpError(400, tr('聊天成员不存在'));
+      return send(res, 200, { records: hub.diagnostics.list(room.id, dm) });
+    }
     if ((sub === 'archive' || sub === 'pin') && parts.length === 3 && method === 'PATCH') {
       const { enabled } = await readBody(req) || {};
       if (typeof enabled !== 'boolean') throw httpError(400, tr('侧栏状态不正确'));
       const updated = store.setRoomSidebarMark(room.id, sub === 'archive' ? 'archivedAt' : 'pinnedAt', enabled);
       if (!updated) throw httpError(404, tr('群聊不存在'));
       hub.emitRooms();
-      return send(res, 200, { room: joint.roomView(updated) });
+      return send(res, 200, { room: updated });
     }
     const readRoomMessage = async () => {
       const body = await readBody(req);
       if (room.archivedAt) throw httpError(409, tr('请先恢复聊天再发送消息'));
       return body;
     };
+    if (sub === 'task-plan' && parts.length === 3) {
+      if (!isPlanRoom(room)) return send(res, 403, { error: tr('只能在当前普通群里安排任务步骤。') });
+      if (method === 'GET') return send(res, 200, taskPlanView(taskPlans.read(room.id)));
+      if (method === 'POST') return send(res, 200, taskPlanView(taskPlans.change(room, await readBody(req))));
+    }
+    if (sub === 'task-brief' && parts.length === 3) {
+      if (method === 'GET') return send(res, 200, { brief: readTaskBrief(store, room.id) });
+      if (method === 'PUT') return send(res, 200, { brief: updateTaskBrief(store, room, await readBody(req)) });
+    }
+    if (sub === 'retry-handoff' && parts.length === 3 && method === 'POST') {
+      const { id } = await readRoomMessage();
+      if (!hub.retryHandoff(room.id, id)) return send(res, 409, { error: tr('这项交接已结束') });
+      return send(res, 200, { ok: true });
+    }
     if (sub === 'avatar' && parts.length === 3 && method === 'GET') {
       const version = url.searchParams.get('v');
       const hit = version && version === room.avatar?.imageV && store.roomAvatarFile(room.id, version);
@@ -1550,31 +1464,12 @@ async function api(req, res, url, access = 'local') {
       res.writeHead(200, { 'content-type': hit.type, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
       return fs.createReadStream(hit.file).pipe(res);
     }
-    if (sub === 'joint' && room.joint) return joint.roomApi(req, res, room, parts[3], method, { send, readBody });
-    // 加入方的联合群是主持方那边的镜像：发言交给主持方，停止只停自己这边的 AI；别的操作（换会话、改成员…）都不在这里做
-    let guestPatch = null;
-    if (joint.isGuest(room)) {
-      if (sub === 'messages' && method === 'POST') {
-        await joint.guestMessage(room, await readRoomMessage());
-        return send(res, 200, { ok: true });
-      }
-      if (sub === 'stop' && method === 'POST') {
-        const { agent } = await readBody(req);
-        await joint.guestStop(room, agent);
-        return send(res, 200, { ok: true });
-      }
-      // 群设置里的保存：只收自己这边能定的（模型、思考强度、速度、收纳组、头像），群名、成员、文件夹、权限这些归主持方
-      if (!sub && method === 'PATCH') {
-        const body = await readBody(req);
-        guestPatch = Object.fromEntries(['models', 'efforts', 'fast', 'folder', 'avatar'].filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
-      } else if (method !== 'GET' && !(method === 'HEAD' && sub === 'view') && method !== 'DELETE' && !['read', 'draft'].includes(sub)) return send(res, 400, { error: tr('联合群里不能这样操作') });
-    }
     if (!sub && method === 'PATCH') {
       const before = Object.keys(AGENTS).join();
       let patch;
       let body;
       try {
-        body = guestPatch || (await readBody(req));
+        body = await readBody(req);
         patch = normalizeRoom(body, false, room);
       } catch (err) {
         pruneExtraMembers(before);
@@ -1614,23 +1509,8 @@ async function api(req, res, url, access = 'local') {
       // 什么时候生效（「，下一轮开始生效」这样的半句，拼在提示后面）
       const when = (a) => (hub.runs.has(hub.key(room.id, a)) ? tr('，它手上这一轮做完后开始生效') : tr('，下一轮开始生效'));
       for (const a of switched) hub.notice(room.id, tr('{name} 换成了 {model}{when}', { name: AGENTS[a].name, model: modelName(a, patch.models[a]), when: when(a) }));
-      // 老板手动改了谁的模型或思考强度：以老板选的为准，它自己选的档作废
-      // resetAiTier：老板在顶栏菜单里手动选了（哪怕选的就是原来那一档），或点了「恢复成我设的」，也清掉。
-      // 群设置窗口保存时不带这一项：它每次都带上所有人的模型，带了就清的话，改个群名都会把 AI 自选的档冲掉
-      const reset = Array.isArray(body.resetAiTier) ? body.resetAiTier.filter((a) => AGENTS[a]) : [];
-      for (const a of new Set([...switched, ...effortSwitched, ...reset])) hub.clearTier(room.id, a);
-      // 关掉「AI 自己选」：它们自己选的档一起作废，以后（包括重新打开时）都从老板设的档开始
-      if (patch.autoSwitch?.mode === 'off') for (const a of Object.keys(room.aiTiers || {})) hub.clearTier(room.id, a);
       for (const a of effortSwitched) hub.notice(room.id, tr('{name} 的思考强度换成了「{effort}」{when}', { name: AGENTS[a].name, effort: effortName(a, patch.efforts[a], room.models?.[a]), when: when(a) }));
       for (const a of fastSwitched) hub.notice(room.id, tr('{name} 换成了{speed}{when}', { name: AGENTS[a].name, speed: fastName(a, room.fast[a], room.models?.[a]), when: when(a) }));
-      // 私聊里手动改了谁的模型或思考强度：同样以老板选的为准
-      if (patch.dmSettings) {
-        for (const a of room.members) {
-          const was = dmBefore[a];
-          const now = dmRoom(room, a);
-          if (was && ((was.models[a] || '') !== (now.models?.[a] || '') || (was.efforts[a] || '') !== (now.efforts?.[a] || ''))) hub.clearTier(room.id, a);
-        }
-      }
       if (patch.dmSettings && room.members.length > 1) {
         for (const a of room.members) {
           const was = dmBefore[a];
@@ -1653,7 +1533,7 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, { room });
     }
     if (!sub && method === 'DELETE') {
-      const oldSessions = Object.values(store.getState(room.id).sessions);
+      const oldSessions = hub.roomSessionIds(room.id);
       hub.stop(room.id);
       store.deleteRoom(room.id);
       hub.disposeRoomCodexConnections(room.id);
@@ -1689,7 +1569,7 @@ async function api(req, res, url, access = 'local') {
         for (let i = start; i < messages.length; i++) {
           const m = messages[i];
           if (m.lost || m.from !== 'user' || convOf(m) !== conv) continue;
-          if (room.joint && m.node && m.node !== room.joint.selfNode) continue;
+          if (room.archivedJoint && m.node && m.node !== room.archivedJoint.selfNode) continue;
           const text = (String(m.text || '').trimStart() || m.files?.[0]?.name || '').slice(0, 240);
           entries.push({ seq: m.seq, ts: m.ts, text, ...(!text && m.images?.length && { image: true }) });
         }
@@ -1742,7 +1622,7 @@ async function api(req, res, url, access = 'local') {
         images.push({ id, type: MIME[path.extname(id)] });
       }
       const files = [...new Set(Array.isArray(body.files) ? body.files.slice(0, 20) : [])].map((id) => readAttachment(store.uploadsDir(room.id), id));
-      if (files.some((file) => !file) || (room.joint && files.length)) return send(res, 400, { error: tr('有附件没上传成功，请重新添加') });
+      if (files.some((file) => !file)) return send(res, 400, { error: tr('有附件没上传成功，请重新添加') });
       if (!text && !images.length && !files.length) return send(res, 400, { error: tr('消息是空的') });
       const dm = AGENTS[body.dm] && room.members.includes(body.dm) ? body.dm : null;
       // 回复：只能回复同一个会话里的消息（群里回群里的，私聊里回私聊的），存一段原话摘要
@@ -1758,7 +1638,7 @@ async function api(req, res, url, access = 'local') {
           ...(target.imageGroup ? { imageGroupId: target.imageGroup.id } : {}) };
       }
       const imageAction = body.imageAction ?? null;
-      if (imageAction !== null && (!['revise', 'extend'].includes(imageAction) || room.joint || !replyTarget?.imageGroup
+      if (imageAction !== null && (!['revise', 'extend'].includes(imageAction) ||  !replyTarget?.imageGroup
         || replyTarget.pm || !room.members.includes(replyTarget.from) || AGENTS[replyTarget.from]?.engine !== 'codex' || (dm && dm !== replyTarget.from)
         || (imageAction === 'revise' && (!UPLOAD_NAME_RE.test(replyTarget.images?.[0]?.id || '')
           || !fs.existsSync(path.join(store.uploadsDir(room.id), replyTarget.images[0].id)))))) {
@@ -1772,17 +1652,15 @@ async function api(req, res, url, access = 'local') {
         if (!target || target.from !== 'user' || !sameConv) return send(res, 400, { error: tr('要修改的消息找不到了') });
         editOf = { seq: target.seq, text: (target.text || (target.images?.length ? tr('[图片]') : '')).slice(0, 140) };
       }
-      // 联合群（主持方）：界面传来的完整成员 key 换成本机的成员 id（自己这边的是简单 id，对方的就是完整 key）
-      const mentions = room.joint && Array.isArray(body.mentions) ? body.mentions.map((k) => joint.localMember(room, k)).filter(Boolean) : null;
-      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, mentions, files, '', imageAction);
+      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, null, files, '', imageAction);
       return send(res, 200, { ok: true });
     }
     if (sub === 'uploads' && !parts[3] && method === 'POST') return send(res, 201, await saveUpload(store.uploadsDir(room.id), req));
-    if (sub === 'attachments' && !room.joint) {
+    if (sub === 'attachments') {
       if (!parts[3] && method === 'POST') return send(res, 201, await receiveAttachment(store.uploadsDir(room.id), req));
       if (parts[3] && method === 'GET') return sendAttachment(res, store.uploadsDir(room.id), parts[3]);
     }
-    if (sub === 'permissions' && !room.joint && parts[3] && method === 'POST') {
+    if (sub === 'permissions' && parts[3] && method === 'POST') {
       const { approve } = await readBody(req);
       if (typeof approve !== 'boolean') return send(res, 400, { error: tr('权限选择无效') });
       if (!hub.resolvePermission(room.id, parts[3], approve)) return send(res, 409, { error: tr('这条权限请求已经结束') });
@@ -1810,14 +1688,6 @@ async function api(req, res, url, access = 'local') {
       hub.stop(room.id, AGENTS[agent] ? agent : undefined, ['side', 'main'].includes(only) ? only : null);
       return send(res, 200, { ok: true });
     }
-    // 老板回 AI 的换档申请：ok 为真就按它要的档重开这一轮，否则按原来的档
-    if (sub === 'switch' && method === 'POST') {
-      const { agent, ok, seq } = await readBody(req);
-      if (typeof ok !== 'boolean') return send(res, 400, { error: tr('换档设置不对') }); // 只认真正的 true / false，别把别的值当成同意
-      // 必须带上点的是哪一条申请：旧页面（不带编号）一律当过期，免得答到别的申请头上
-      if (!Number.isInteger(seq) || !hub.answerSwitch(room.id, String(agent || ''), !!ok, seq)) return send(res, 409, { error: tr('这个换档申请已经过期了') });
-      return send(res, 200, { ok: true });
-    }
     // 换新会话：正在干活就把这一轮换个新会话重来；空着就直接换。by 是老板选的谁来交代情况（某位 AI、self 它自己看记录、boss 老板自己来）
     if (sub === 'fresh' && method === 'POST') {
       const { agent, by } = await readBody(req);
@@ -1835,20 +1705,19 @@ async function api(req, res, url, access = 'local') {
     if (sub === 'sessions' && method === 'GET') {
       const state = store.getState(room.id);
       const sessions = {};
-      const local = access === 'local' && !room.joint;
       for (const a of room.members) {
         const id = state.sessions[a] || null;
         const u = id ? await sessionUsage(a, id) : null;
         sessions[a] = { has: !!id, busy: hub.runs.has(hub.key(room.id, a)), images: u?.images || 0, used: u?.used || 0, window: u?.window || 0 };
-        if (local && AGENTS[a]?.engine === 'codex') {
+        if (AGENTS[a]?.engine === 'codex') {
           if (process.platform === 'darwin' && codexDesktopThreadUrl(id)) sessions[a].openCodex = true;
           if (hub.codexWriterHeld(room.id, a, id)) sessions[a].codexWriterHeld = true;
         }
       }
-      return send(res, 200, { sessions });
+      return send(res, 200, { sessions, handoffs: hub.handoffQueue(room.id) });
     }
     if (sub === 'open-codex' && method === 'POST') {
-      if (process.platform !== 'darwin' || access !== 'local' || room.joint) return send(res, 403, { error: tr('请在 Mac 本机打开 Codex') });
+      if (process.platform !== 'darwin') return send(res, 403, { error: tr('请在 Mac 本机打开 Codex') });
       const { agent } = await readBody(req);
       if (!room.members.includes(agent) || AGENTS[agent]?.engine !== 'codex') return send(res, 400, { error: tr('群里没有这位') });
       const link = codexDesktopThreadUrl(store.getState(room.id).sessions[agent]);
@@ -1857,7 +1726,6 @@ async function api(req, res, url, access = 'local') {
       return opened ? send(res, 200, { ok: true }) : send(res, 500, { error: tr('无法打开 Codex 桌面客户端') });
     }
     if (sub === 'release-codex' && method === 'POST') {
-      if (access !== 'local' || room.joint) return send(res, 403, { error: tr('请在本机释放 Codex 写锁') });
       const { agent } = await readBody(req);
       const current = store.getRoom(room.id);
       if (!current?.members.includes(agent) || AGENTS[agent]?.engine !== 'codex') return send(res, 400, { error: tr('群里没有这位') });
@@ -1907,14 +1775,14 @@ async function api(req, res, url, access = 'local') {
       else revealPath(file);
       return send(res, 200, { ok: true });
     }
-    // 手机上看 AI 做的网页：发一张只认这个网页所在文件夹的临时通行证
+    // 预览 AI 做的网页：发一张只认这个网页所在文件夹的临时通行证
     if (sub === 'site' && method === 'POST') {
       const body = await readBody(req);
       const file = await roomFile(room, body.path, Array.isArray(body.near) ? body.near : []);
       if (!file) return send(res, 404, { error: tr('找不到这个文件，可能已经被移走或删掉了') });
       const { file: real } = inspectViewPath(file, room.id);
       if (!/\.html?$/i.test(real) || !/\.html?$/i.test(file)) return send(res, 415, { error: tr('只有 .html 网页可以这样打开') });
-      if (hiddenFromHome(real)) return send(res, 403, { error: tr('这个位置的网页不能在手机上打开（它所在的文件夹太大，或者放着登录凭据）') });
+      if (hiddenFromHome(real)) return send(res, 403, { error: tr('无法预览此位置的网页（所在目录范围过大或存有登录凭据）') });
       // 同目录的 css、js、图片只在网页就放在这个群的项目文件夹里时一起开放；别处（桌面、临时目录…）只开放网页本身
       let cwd = '';
       try { cwd = fs.realpathSync(room.cwd); } catch {}
@@ -1924,12 +1792,20 @@ async function api(req, res, url, access = 'local') {
       const inProject = cwdOk && real.startsWith(cwd + path.sep) && !real.startsWith(path.join(home, 'Library') + path.sep);
       return send(res, 200, { url: siteGrant(real, !inProject || siteRootTooBroad(real)) });
     }
-    // 在手机上看消息里提到的文件：图片（各种格式）、PDF、音视频。别的类型、敏感目录一律不给
+    // 预览消息里提到的文件：图片（各种格式）、PDF、音视频。别的类型、敏感目录一律不给
+    if (sub === 'reply-image' && (method === 'GET' || method === 'HEAD')) {
+      const file = replyImageSource(roomForAgent(room, url.searchParams.get('agent')), url.searchParams.get('path'));
+      if (file) inspectViewPath(file, room.id, file);
+      const image = file && readReplyImage(file);
+      if (!image) throw httpError(404, tr('找不到这个文件，可能已经被移走或删掉了'));
+      res.writeHead(200, { 'content-type': image.type, 'content-length': image.bytes.length, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      return res.end(method === 'HEAD' ? undefined : image.bytes);
+    }
     if (sub === 'view' && (method === 'GET' || method === 'HEAD')) {
       const file = await roomFile(room, url.searchParams.get('path'), url.searchParams.getAll('near'));
       if (!file) return send(res, 404, { error: tr('找不到这个文件，可能已经被移走或删掉了') });
       const v = await viewableFile(file, room.id);
-      if (!v) return send(res, 415, { error: tr('手机上只能看图片、PDF、音视频和下载安卓安装包，这个文件请到电脑上打开') });
+      if (!v) return send(res, 415, { error: tr('仅支持预览图片、PDF、音频和视频') });
       if (v.empty) {
         res.setHeader('x-clawchat-error', 'empty_file');
         return send(res, 422, { error: tr('文件是空的'), code: 'empty_file' });
@@ -1959,39 +1835,6 @@ async function api(req, res, url, access = 'local') {
   return send(res, 404, { error: tr('没有这个接口') });
 }
 
-// ---------------- 安卓 App ----------------
-// 打包只用 Android SDK 自带的工具（scripts/build-apk.sh），APK 放在 ~/.clawchat/android/，签名证书在 ~/.clawchat/signing/，都不进仓库
-const APK_DIR = path.join(DATA_DIR, 'android');
-const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version; // APK 跟着 ClawChat 的版本号走
-function androidSdk() {
-  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(os.homedir(), 'Library', 'Android', 'sdk');
-  return fs.existsSync(path.join(sdk, 'build-tools')) && fs.existsSync(path.join(sdk, 'platforms')) ? sdk : null;
-}
-function apkVersion() {
-  try {
-    return fs.readFileSync(path.join(APK_DIR, 'version.txt'), 'utf8').trim();
-  } catch {
-    return null;
-  }
-}
-function androidInfo() {
-  const built = apkVersion();
-  return { canBuild: !IS_WIN && !!androidSdk(), built, current: built === APP_VERSION };
-}
-let apkBuilding = null;
-function ensureApk() {
-  const file = path.join(APK_DIR, 'ClawChat.apk');
-  if (apkVersion() === APP_VERSION && fs.existsSync(file)) return Promise.resolve(file);
-  if (IS_WIN || !androidSdk()) return Promise.reject(new Error(tr('这台电脑没装 Android SDK，打不了安卓 App')));
-  // 几台手机同时点下载：只打一次
-  apkBuilding ||= new Promise((resolve, reject) => {
-    execFile('bash', [path.join(ROOT, 'scripts', 'build-apk.sh')], { timeout: 5 * 60 * 1000, env: { ...process.env, CLAWCHAT_HOME: DATA_DIR } }, (err, stdout, stderr) =>
-      err ? reject(new Error(String(stderr || err.message).trim())) : resolve(file),
-    );
-  }).finally(() => (apkBuilding = null));
-  return apkBuilding;
-}
-
 function serveStatic(res, pathname) {
   let file = path.normalize(path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname));
   if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, { error: 'forbidden' });
@@ -2008,19 +1851,14 @@ const server = http.createServer(async (req, res) => {
   let url = null;
   try {
     url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`); // 放在 try 里：地址写坏的请求不能把整个服务弄崩
-    // 只接受本机地址访问，防止别的网页借浏览器调用这个服务；打开了手机访问的话，老板自己 Tailscale 账号的设备也能进来
-    const access = requestAccess(req, PORT);
-    if (!access) return send(res, 403, { error: 'forbidden' });
+    const host = req.headers.host;
+    const forwarded = Object.keys(req.headers).some((name) => name === 'forwarded' || name.startsWith('x-forwarded-') || name.startsWith('tailscale-'));
+    if (req.socket.remoteAddress !== '127.0.0.1' || ![HOST + ':' + PORT, 'localhost:' + PORT].includes(host) || forwarded) {
+      return send(res, 403, { error: 'forbidden' });
+    }
     if (releaseHandoff && req.method !== 'GET' && req.method !== 'HEAD') {
       return send(res, 409, { error: tr('ClawChat 正在安装更新，请稍候') });
     }
-    // 联合群：对方的 ClawChat 只能走 /joint/v1/；别的一律不给（老板本人的手机、本机照旧）
-    if (url.pathname.startsWith('/joint/v1/')) {
-      const login = joint.peerLogin(req, access, decodeLogin);
-      if (!login) return send(res, 403, { error: 'forbidden' });
-      return await joint.peer(req, res, url, login, { send, readBody });
-    }
-    if (access === 'peer') return send(res, 403, { error: 'forbidden' });
     // AI 做的网页（沙盒里跑，见 serveSite）：页面里引用的 css、js 是跨站请求，所以不走 /api 的同站检查
     if (url.pathname.startsWith('/site/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' });
@@ -2029,12 +1867,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) {
       const viewHead = req.method === 'HEAD' && /^\/api\/rooms\/[^/]+\/view$/.test(url.pathname);
       if (req.method !== 'GET' && !viewHead && req.headers['x-clawchat'] !== '1') return send(res, 403, { error: 'forbidden' });
-      // 读的接口也不让别的网站借浏览器来调（比如触发重新打包、刷新用量）：浏览器会标出跨站请求。
-      // 没有这个头的（安卓 App 的后台连接、命令行工具）照常放行。
+      // 读的接口也不让别的网站借浏览器来调（比如刷新用量）：浏览器会标出跨站请求。
+      // 没有这个头的（本机命令行工具）照常放行。
       // same-site 也要拦：端口不算在「站点」里，本机别的端口上的网页（随便哪个开发服务器）对我们来说就是 same-site
       const site = req.headers['sec-fetch-site'];
       if (site && !['same-origin', 'none'].includes(site)) return send(res, 403, { error: 'forbidden' });
-      return await api(req, res, url, access);
+      return await api(req, res, url);
     }
     if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' });
     if (url.pathname === '/i18n-dict.js') {
@@ -2084,7 +1922,7 @@ setupPath();
 ensureApiBridge().catch((err) => console.error('[clawchat] API 转接器没能启动', err.message));
 server.listen(PORT, HOST, () => {
   console.log(`[clawchat] 已启动：http://${HOST}:${PORT}  数据目录：${DATA_DIR}`);
-  initRemote(PORT);
+  retireLegacyHosting().catch((err) => console.error('[clawchat] 清理旧主持转发失败', err.message));
   wechat.start(readConfig().wechat);
   // 用量一变就推给网页；启动时先从最近的 Codex 会话里读一次 ChatGPT 的余量
   onUsageChange((usage) => hub.emit('event', { type: 'usage', usage }));
@@ -2099,13 +1937,18 @@ server.listen(PORT, HOST, () => {
     }
   }, 60 * 1000).unref();
   hub.noticeInterrupted();
+  taskPlans.start();
+  manager.restoreTaskResults();
   pruneExtraMembers(); // 以前在设置里开了、但哪个群都没用上的多开成员
   if (!bundledBuild) ensureIcons(); // 安装包自带头像，运行时保持已签名的资源目录
   refreshEngines().then(() => {
     console.log(`[clawchat] 程序：${engineSummary()}`);
     // 启动检测完在后台静默查一次 Gemini、Grok 的余量（不阻塞启动，拿到后推给前端）
-    readGrokRateLimits();
-    readGeminiRateLimits();
+    // 两个客户端可共用同一个订阅，测试版启动时不额外唤起用量查询。
+    if (!workbenchTest) {
+      readGrokRateLimits();
+      readGeminiRateLimits();
+    }
   });
   setInterval(refreshEngines, 5 * 60 * 1000); // 定时重新读模型目录：出了新模型不用重启就能看到
 });
@@ -2119,6 +1962,7 @@ function migrateGeminiModels() {
   if (engines.gemini?.cli !== 'agy') return;
   const geminiIds = Object.keys(AGENTS).filter((a) => engineOf(a) === 'gemini');
   for (const room of store.listRooms()) {
+    if (room.archivedJoint) continue;
     const patch = {};
     const nextModels = { ...room.models };
     const nextEfforts = { ...room.efforts };
@@ -2295,7 +2139,6 @@ function shutdown(exitCode) {
   clearPendingRestart();
   manager.close();
   wechat.close();
-  joint.close();
   const released = hub.shutdown();
   for (const res of clients) res.end();
   server.close();

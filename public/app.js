@@ -66,9 +66,6 @@ const S = {
   workBuddyLoginResults: new Map(), // 完成通知可能先于登录请求返回
   usage: {}, // 订阅额度最近一次的用量（Claude、ChatGPT）
   agents: {},
-  jointMembers: {}, // 联合群里对方成员：key -> { name, owner, base, online }
-  jointPolicy: null, // 当前打开的联合群设置：{ roomId, engines, agents }
-  jointApproval: null, // 正在等老板点的动手审批
   folders: [], // 侧栏的收纳组：[{ id, name }]，群对象上的 folder 字段记它在哪个组
   defaults: {},
   projectsDir: '',
@@ -122,24 +119,10 @@ function native(msg) {
   } catch {}
 }
 const hasNative = () => !!window.webkit?.messageHandlers?.clawchat;
-// 原生外壳会什么：旧版 Mac 外壳没有 pickFile，不能直接发消息等它（会一直没反应），
-// 新外壳收到 capabilities 会回一句，前端据此决定用原生面板还是走 /api/pick-file
-const nativeCaps = {};
-window.__clawchatCapabilities = (caps) => Object.assign(nativeCaps, caps || {});
-const biometricResolvers = new Map();
-window.__clawchatBiometric = (res) => {
-  if (!res?.id) return;
-  const done = biometricResolvers.get(res.id);
-  if (!done) return;
-  biometricResolvers.delete(res.id);
-  done(res);
-};
-
 // 界面语言告诉服务端（群里的提示、AI 回复用的语言跟着它）和原生外壳（菜单栏）
-// manual：老板在设置里亲手换的语言；页面打开时自动报的不带它（手机上自动报的服务端不认，免得把电脑的语言改掉）
-function syncLang(lang, manual = false) {
+function syncLang(lang) {
   native({ type: 'lang', value: lang });
-  return api('POST', '/api/lang', { lang, manual });
+  return api('POST', '/api/lang', { lang });
 }
 
 // ---------------- 外观 ----------------
@@ -308,20 +291,18 @@ async function revealFile(file, near = []) {
   }
 }
 
-// ---------------- 手机上看电脑里的文件 ----------------
-// 人不在这台电脑前（手机、平板，或者从别的电脑经 Tailscale 打开）时，点路径「在访达里显示」是在家里那台 Mac 上弹，
-// 这边什么也看不到：图片就地全屏看，PDF、音视频新开一页看。电脑上照旧在访达里显示。
+// 触屏窗口就地预览文件，鼠标窗口在文件管理器中显示文件。
 const VIEW_IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|heif|tiff?|psd|jp2|tga|dng|cr2|nef|arw)$/i;
-// 手机缩略图只走轻量的 /preview；它只认识这几种，别的格式要看就点路径，别在消息列表里拉几十 MB 原图
+// 触屏缩略图只走轻量的 /preview；它只认识这几种，别的格式要看就点路径，别在消息列表里拉几十 MB 原图
 const VIEW_THUMB_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const VIEW_MEDIA_RE = /\.(pdf|mp4|mov|m4v|webm|mp3|m4a|wav)$/i;
-const viewHere = () => !isLocalHost() || !finePointer();
+const viewHere = () => !finePointer();
 
 function viewUrl(roomId, file, near = []) {
   return `/api/rooms/${roomId}/view?path=${encodeURIComponent(file)}${near.map((p) => `&near=${encodeURIComponent(p)}`).join('')}`;
 }
 
-// 缩略图专用：只走轻量预览接口，别把手机流量花在几十 MB 的原图上
+// 缩略图专用：只走轻量预览接口，避免为缩略图读取几十 MB 的原图
 function previewUrl(roomId, file, near = []) {
   return `/api/rooms/${roomId}/preview?path=${encodeURIComponent(file)}${near.map((p) => `&near=${encodeURIComponent(p)}`).join('')}`;
 }
@@ -364,20 +345,6 @@ function openFileRef(ref) {
       });
     return;
   }
-  // 安卓安装包：确认能下载后直接下载，不开新页
-  if (/\.apk$/i.test(file)) {
-    viewError(url).then((err) => {
-      if (err) return toast(err, 5000);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      toast(tr('开始下载 {name}，下载完点开就能安装', { name }), 5000);
-    });
-    return;
-  }
   if (VIEW_MEDIA_RE.test(file)) {
     // 新页要在点的这一下就开（晚了会被浏览器当成弹窗拦掉），先确认能打开再跳过去，打不开就关掉、说原因
     const w = window.open('', '_blank');
@@ -392,7 +359,7 @@ function openFileRef(ref) {
     });
     return;
   }
-  toast(tr('这个文件在电脑上，手机上只能看图片、网页、PDF、音视频和下载安卓安装包'), 5000);
+  toast(tr('仅支持预览图片、网页、PDF、音频和视频'), 5000);
 }
 
 // 缩略图加载失败过：30 秒内别反复重试（并发预览失败、文件暂时读不到时，不要每 120ms 撞一次）
@@ -593,30 +560,12 @@ function firstLine(s) {
   return String(s || '').split('\n')[0].slice(0, 200);
 }
 
-function jointMemberDisplay(m) {
-  const name = m?.name || '';
-  return m?.owner ? `${name}·${m.owner}` : name;
-}
-
-function jointMemberOf(room, id) {
-  return (room?.jointMembers || []).find((m) => m.key === id || (m.mine && m.agentId === id)) || null;
-}
-
-function jointDisplayFor(room, id) {
-  const m = jointMemberOf(room, id);
-  return m ? jointMemberDisplay(m) : agentName(id);
-}
-
 function agentLabel(id) {
-  const j = S.jointMembers?.[id];
-  if (j) return jointMemberDisplay(j);
   const c = !S.agents[id] && cloneInfo(id);
   return S.agents[id]?.label || (c ? `${agentLabel(c.base)}${c.n}` : id);
 }
 
 function agentName(id) {
-  const j = S.jointMembers?.[id];
-  if (j) return jointMemberDisplay(j);
   const c = !S.agents[id] && cloneInfo(id);
   return S.agents[id]?.name || (c ? `${agentName(c.base)}${c.n}` : id);
 }
@@ -624,13 +573,13 @@ function agentName(id) {
 // 每位用哪个程序；多开的（gpt2）查不到就用本体的
 const byBase = (map) => new Proxy(map, { get: (t, k) => (k in t ? t[k] : t[baseOf(k)]) });
 const AGENT_ENGINE = byBase({ claude: 'claude', gpt: 'codex', deepseek: 'deepseek', dsh: 'dsh', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api', workbuddy: 'workbuddy' });
-const DEFAULT_HINT = byBase({ claude: tr('跟随 Claude Code 的设置'), gpt: tr('跟随 Codex 的设置'), deepseek: tr('又快又便宜，能看图'), glm: tr('智谱的 GLM'), gemini: tr('跟随当前 CLI 的设置'), grok: tr('跟随 Grok Build 的设置'), cursor: tr('跟随 Cursor CLI 的设置'), workbuddy: tr('跟随 WorkBuddy Code 的设置'), api: tr('跟随平台的默认模型') });
+const DEFAULT_HINT = byBase({ claude: tr('跟随 Claude Code 的设置'), deepseek: tr('又快又便宜，能看图'), glm: tr('智谱的 GLM'), grok: tr('跟随 Grok Build 的设置'), cursor: tr('跟随 Cursor CLI 的设置'), workbuddy: tr('跟随 WorkBuddy Code 的设置'), api: tr('跟随平台的默认模型') });
 // 这几位是自己填 API Key、借 Claude Code 干活的（不是本机装好的命令行）
 const BYOK = { deepseek: true, glm: true };
 // 设置里要填 API Key 的几位（Gemini 的 Key 是可选的：不填就用 Gemini CLI 自己的登录）
 const KEY_TARGETS = ['deepseek', 'glm', 'gemini'];
 
-// 某位可选的模型：第一项是「默认」（跟随 Claude Code / Codex 自己的设置；DeepSeek 默认用 Flash）
+// 第一项同时展示该成员的工作台默认型号。
 function modelOptions(agent) {
   const e = S.engines[AGENT_ENGINE[agent]] || {};
   const label = e.defaultLabel || (e.defaultModel ? modelLabel(e.defaultModel) : '');
@@ -662,7 +611,7 @@ const EFFORT_HINT = {
 };
 
 function modelChoice(agent, id) {
-  if (AGENT_ENGINE[agent] === 'gemini' && S.engines.gemini?.authMode === 'subscription' && id === 'auto') return '';
+  if (AGENT_ENGINE[agent] === 'gemini' && id === 'auto') return '';
   return id || '';
 }
 
@@ -676,9 +625,10 @@ function effortsFor(agent, modelId) {
 function defaultEffortForModel(agent, modelId) {
   const engine = AGENT_ENGINE[agent];
   const e = S.engines[engine] || {};
+  if (engine === 'codex') return e.defaultEffort || 'high';
   const choice = modelChoice(agent, modelId);
   const selected = choice || e.defaultModel;
-  const useEngineDefault = engine === 'gemini' ? !choice : selected === e.defaultModel;
+  const useEngineDefault = selected === e.defaultModel;
   return (useEngineDefault && e.defaultEffort) || e.models?.find((m) => m.id === selected)?.defaultEffort || '';
 }
 
@@ -687,6 +637,7 @@ function effortSelectHtml(agent, modelId, current, attrs = '') {
   const fallback = defaultEffortForModel(agent, modelId);
   const def = fallback ? tr('默认 · {label}', { label: EFFORT_LABEL[fallback] || fallback }) : tr('默认');
   const opts = [{ id: '', name: def, hint: tr('跟随自己的设置') }, ...list.map((id) => ({ id, name: EFFORT_LABEL[id] || id, hint: EFFORT_HINT[id] || '' }))];
+  if (current && !list.includes(current)) opts.push({ id: current, name: tr('{name}（当前不可用）', { name: EFFORT_LABEL[current] || current }), hint: '' });
   return `<select ${attrs} aria-label="${esc(tr('思考'))}">${opts
     .map((o) => `<option value="${esc(o.id)}"${o.id === (current || '') ? ' selected' : ''} title="${esc(o.hint)}">${esc(o.name)}</option>`)
     .join('')}</select>`;
@@ -694,275 +645,6 @@ function effortSelectHtml(agent, modelId, current, attrs = '') {
 
 const CUSTOM_MODEL = '__custom__';
 const allowsCustomModel = (agent) => !['dsh', 'workbuddy'].includes(baseOf(agent));
-
-// ---------------- AI 自己换档 ----------------
-// 群设置里每位能换的模型、思考强度上限。服务端用的是 lib/hub.js 的 EFFORT_ORDER；这里按同样的顺序排
-const TIER_EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-
-// 这位能选的思考强度（模型列表里各模型支持的合在一起）；Claude 的强度在程序级别，不在每个模型里
-function tierEfforts(agent) {
-  const e = S.engines[AGENT_ENGINE[agent]] || {};
-  const set = new Set(e.efforts || []);
-  for (const m of e.models || []) for (const x of m.efforts || []) set.add(x);
-  return TIER_EFFORT_ORDER.filter((x) => set.has(x));
-}
-
-// 这位能换的模型：程序模型列表 + 已经保存过、但这次没读到的（自定义模型）；不含「默认」的 auto
-function tierModels(agent, limit) {
-  const e = S.engines[AGENT_ENGINE[agent]] || {};
-  const known = (e.models || [])
-    .filter((m) => m.id && m.id !== 'auto')
-    .map((m) => ({ id: m.id, name: m.name || m.id, group: m.group || '', description: m.description || '' }));
-  if (!allowsCustomModel(agent)) return known;
-  const have = new Set(known.map((m) => m.id));
-  const extra = (Array.isArray(limit?.models) ? limit.models : [])
-    .filter((id) => !have.has(id))
-    .map((id) => ({ id, name: tr('{name}（自定义）', { name: id }), group: '', description: '' }));
-  return [...known, ...extra];
-}
-
-const tierUnsupported = (agent) => baseOf(agent) === 'grok';
-
-// 「能换的模型」按钮上的字：全部 / 已选几个
-function tierPickLabel(row) {
-  const btn = row.querySelector('[data-tier-pick]');
-  if (!btn) return;
-  const n = row.dataset.models ? row.dataset.models.split('\n').length : 0;
-  btn.textContent = row.dataset.all === '1' ? tr('全部模型') : n ? tr('{n} 个模型', { n }) : tr('只用现在的模型');
-}
-
-// 一行：头像和名字在左边，右边两个下拉框（能换的模型、思考强度最高到），和群设置里别的下拉框一个样子
-function autoTierRowHtml(agent, room) {
-  const name = agentName(agent);
-  const limit = room?.autoSwitch?.limits?.[agent] || null;
-  const head = `<span class="with-icon">${avatarHtml(agent)}<span>${esc(name)}</span></span>`;
-  if (tierUnsupported(agent)) {
-    return `<div class="form-row tier-row unsupported" data-agent="${esc(agent)}" title="${esc(tr('Grok 现在还不能自己换档：免费档多出来的那一轮很费额度。'))}">${head}<span class="tier-none">${tr('暂不支持')}</span></div>`;
-  }
-  const models = tierModels(agent, limit);
-  if (!models.length) {
-    return `<div class="form-row tier-row" data-agent="${esc(agent)}" title="${esc(tr('模型列表还没读到，先保留原来的设置。'))}">${head}<span class="tier-none">${tr('模型列表还没读到')}</span></div>`;
-  }
-  const all = !limit || limit.models == null;
-  const effort = limit?.effort || '';
-  const efforts = tierEfforts(agent);
-  // 已经存下的强度这次模型列表里没有（比如换了模型、程序暂时读不到）：也列出来，别把设置悄悄丢掉
-  if (effort && !efforts.includes(effort)) efforts.push(effort);
-  efforts.sort((x, y) => TIER_EFFORT_ORDER.indexOf(x) - TIER_EFFORT_ORDER.indexOf(y));
-  const effortSel = efforts.length
-    ? `<select data-tier-effort aria-label="${esc(tr('思考强度最高到'))}"><option value="">${tr('思考强度不限')}</option>${efforts
-        .map((id) => `<option value="${esc(id)}"${id === effort ? ' selected' : ''}>${esc(tr('最高到{label}', { label: EFFORT_LABEL[id] || id }))}</option>`)
-        .join('')}</select>`
-    : '';
-  return `<div class="form-row tier-row" data-agent="${esc(agent)}" data-all="${all ? 1 : 0}" data-models="${esc(all ? '' : (limit.models || []).join('\n'))}">${head}
-    <span class="tier-controls"><button type="button" class="tier-pick" data-tier-pick aria-haspopup="menu" aria-label="${esc(tr('能换的模型'))}"></button>${effortSel}</span></div>`;
-}
-
-// 「能换的模型」弹出菜单：和模型菜单一样的样式，打勾多选，点了不收起
-function closeTierMenu() {
-  const menu = $('#tier-menu');
-  if (!menu) return;
-  menu.remove();
-  document.querySelector('[data-tier-pick].open')?.classList.remove('open');
-}
-
-function renderTierMenu(menu, row) {
-  const agent = row.dataset.agent;
-  const room = S.editing ? roomById(S.editing) : null;
-  const models = tierModels(agent, room?.autoSwitch?.limits?.[agent]);
-  const all = row.dataset.all === '1';
-  const chosen = new Set(row.dataset.models ? row.dataset.models.split('\n') : []);
-  const item = (id, label, sub, on) => menuItemHtml(`type="button" data-tier-id="${esc(id)}"`, esc(label), sub, on, 'menuitemcheckbox');
-  const groups = [...new Set(models.map((m) => m.group || ''))];
-  let html = item('*', tr('全部模型'), tr('以后新出的也能换'), all) + '<div class="menu-sep"></div>';
-  for (const g of groups) {
-    if (g && groups.length > 1) html += `<div class="menu-section">${esc(g)}</div>`;
-    for (const m of models.filter((x) => (x.group || '') === g)) html += item(m.id, m.name, descForUi(m.description), all || chosen.has(m.id));
-  }
-  menu.innerHTML = html;
-}
-
-document.addEventListener('pointerdown', (e) => {
-  if ($('#tier-menu') && !e.target.closest?.('#tier-menu, [data-tier-pick]')) closeTierMenu();
-}, true);
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !$('#tier-menu')) return;
-  e.preventDefault(); // 只收起菜单，别把群设置也关了
-  e.stopPropagation();
-  const btn = document.querySelector('[data-tier-pick].open');
-  closeTierMenu();
-  btn?.focus();
-}, true);
-document.addEventListener('scroll', (e) => {
-  if ($('#tier-menu') && !(e.target instanceof Element && e.target.closest('#tier-menu'))) closeTierMenu();
-}, true);
-window.addEventListener('resize', () => closeTierMenu());
-
-function openTierMenu(btn) {
-  const open = btn.classList.contains('open');
-  closeTierMenu();
-  if (open) return;
-  const row = btn.closest('.tier-row');
-  const dlg = $('#dlg-room');
-  const menu = document.createElement('div');
-  menu.id = 'tier-menu';
-  menu.className = 'menu tier-menu';
-  menu.setAttribute('role', 'menu');
-  renderTierMenu(menu, row);
-  dlg.append(menu); // 放在弹窗里面：弹窗在最上层，放到外面会被盖住
-  btn.classList.add('open');
-  // 位置按弹窗的边来限（弹窗会裁掉伸出去的部分），上下左右各留 8px；量的时候先停掉入场动画（缩放会让量出来的位置偏几像素）
-  const box = dlg.getBoundingClientRect();
-  menu.style.animation = 'none';
-  menu.style.maxWidth = `${Math.max(180, box.width - 16)}px`;
-  menu.style.maxHeight = `${Math.max(160, box.height - 16)}px`;
-  const r = btn.getBoundingClientRect();
-  const w = menu.offsetWidth;
-  const h = menu.offsetHeight;
-  const x = Math.max(box.left + 8, Math.min(r.right - w, box.right - w - 8));
-  const below = r.bottom + 4 + h <= box.bottom - 8;
-  const y = below ? r.bottom + 4 : Math.max(box.top + 8, r.top - 4 - h);
-  menu.style.left = `${x}px`;
-  menu.style.top = `${y}px`;
-  // 弹窗带毛玻璃时 fixed 是相对弹窗算的：量一下实际位置，差多少补多少
-  const got = menu.getBoundingClientRect();
-  menu.style.left = `${x - (got.left - x)}px`;
-  menu.style.top = `${y - (got.top - y)}px`;
-  menu.style.animation = '';
-  menu.addEventListener('click', (e) => {
-    const it = e.target.closest('[data-tier-id]');
-    if (!it) return;
-    e.preventDefault();
-    const id = it.dataset.tierId;
-    const ids = [...menu.querySelectorAll('[data-tier-id]')].map((el) => el.dataset.tierId).filter((x) => x !== '*');
-    let chosen = new Set(row.dataset.models ? row.dataset.models.split('\n') : []);
-    if (id === '*') {
-      row.dataset.all = row.dataset.all === '1' ? '0' : '1';
-      chosen = new Set(ids); // 取消「全部」时先保留全部勾着，再一个个去掉
-    } else {
-      if (row.dataset.all === '1') chosen = new Set(ids);
-      row.dataset.all = '0';
-      if (chosen.has(id)) chosen.delete(id);
-      else chosen.add(id);
-      if (ids.every((x) => chosen.has(x))) row.dataset.all = '1'; // 全勾上了就等于「全部模型」
-    }
-    row.dataset.models = row.dataset.all === '1' ? '' : [...chosen].join('\n');
-    renderTierMenu(menu, row);
-    tierPickLabel(row);
-    menu.querySelector(`[data-tier-id="${CSS.escape(id)}"]`)?.focus();
-  });
-}
-
-// 按最新的成员表补行（多开一位时）；已经有的行保留老板刚改的值
-function ensureAutoSwitchRows(room) {
-  const list = $('#auto-tier-list');
-  if (!list || !room) return;
-  const have = new Set();
-  for (const a of AGENT_IDS) {
-    have.add(a);
-    if (![...list.children].some((el) => el.dataset.agent === a)) list.insertAdjacentHTML('beforeend', autoTierRowHtml(a, room));
-  }
-  for (const el of [...list.children]) if (!have.has(el.dataset.agent)) el.remove();
-}
-
-// 只显示这个群里勾上的成员；勾选框还没保存的新成员也先显示
-function syncAutoSwitchRows() {
-  const list = $('#auto-tier-list');
-  if (!list) return;
-  const section = $('#auto-switch-fields');
-  if (!section || section.hidden) return;
-  const members = AGENT_IDS.filter((a) => formField(fieldName('member', a))?.checked);
-  for (const el of list.children) el.hidden = !members.includes(el.dataset.agent);
-}
-
-// 打开群设置时重画整块（只在打开 / 换群时调用，成员勾选变化只切显隐，不重置老板输入）
-function renderAutoSwitch(room) {
-  closeTierMenu();
-  const section = $('#auto-switch-fields');
-  if (!section) return;
-  section.hidden = !room || !!room.joint;
-  if (section.hidden) {
-    section.innerHTML = '';
-    return;
-  }
-  const cfg = room.autoSwitch || {};
-  section.innerHTML = `<h3>${tr('AI 自己换档')} <small>${tr('按活的难易自己选模型和思考强度')}</small></h3>
-    <div class="group-box">
-      <label class="form-row"><span>${tr('AI 自己选模型和思考强度')}<small>${tr('关掉就一直用你在「模型」里设的')}</small></span>
-        <input type="checkbox" id="auto-on" name="autoOn" class="switch"></label>
-      <label class="form-row" id="auto-ask-row"><span>${tr('换之前先问我')}<small>${tr('群里出现「同意 / 不用换」按钮，你点了才换')}</small></span>
-        <input type="checkbox" id="auto-ask" name="autoAsk" class="switch"></label>
-      <label class="form-row"><span>${tr('交代情况时用')}<small>${tr('同事换了新会话，请它重新交代时；模型不变')}</small></span>
-        <select id="auto-brief-effort" name="autoBriefEffort">
-          <option value="">${tr('跟平时一样')}</option>
-          <option value="low">${esc(EFFORT_LABEL.low)}</option>
-          <option value="medium">${esc(EFFORT_LABEL.medium)}</option>
-          <option value="high">${esc(EFFORT_LABEL.high)}</option>
-        </select></label>
-    </div>
-    <p class="hint" id="auto-hint">${tr('每位 AI 按活的难易自己选档：简单的用便宜快的，难的用强的。选好后一直用，直到它再换；你在「模型」里手动改了，就从你选的开始。换档时群里会写明，每位能换到哪一档在下面限制。')}</p>
-    <div class="group-box auto-tier-list" id="auto-tier-list"></div>`;
-  // 开关：开 = AI 自己选（再看要不要先问我），关 = 一直用「模型」里设的；关着时下面的说明和每位的上限收起来
-  $('#auto-on').checked = (cfg.mode || 'auto') !== 'off';
-  $('#auto-ask').checked = cfg.mode === 'ask';
-  const syncAutoOn = () => {
-    const on = $('#auto-on').checked;
-    $('#auto-ask-row').hidden = !on;
-    $('#auto-hint').hidden = !on;
-    $('#auto-tier-list').hidden = !on;
-  };
-  $('#auto-on').onchange = syncAutoOn;
-  $('#auto-brief-effort').value = cfg.briefEffort ?? 'medium';
-  ensureAutoSwitchRows(room);
-  for (const row of $('#auto-tier-list').children) tierPickLabel(row);
-  syncAutoSwitchRows();
-  $('#auto-tier-list').onclick = (e) => {
-    const btn = e.target.closest('[data-tier-pick]');
-    if (btn) openTierMenu(btn);
-  };
-  syncAutoOn();
-}
-
-// 读取一行当前的值：undefined 表示这一行没有模型列表，保存时保持原样；null 表示这位不用记（Grok）
-function tierRowValue(row) {
-  if (row.classList.contains('unsupported')) return null;
-  if (!row.querySelector('[data-tier-pick]')) return undefined;
-  return {
-    models: row.dataset.all === '1' ? null : row.dataset.models ? row.dataset.models.split('\n') : [],
-    effort: row.querySelector('[data-tier-effort]')?.value || '',
-  };
-}
-
-function collectAutoSwitch(members) {
-  const room = S.editing ? roomById(S.editing) : null;
-  const limits = {};
-  for (const a of members) {
-    const row = [...document.querySelectorAll('#auto-tier-list .tier-row')].find((el) => el.dataset.agent === a);
-    if (!row) continue;
-    const value = tierRowValue(row);
-    if (value === null) continue; // Grok：服务端本来就不让它换，别写无用的限制
-    if (value === undefined) {
-      const old = room?.autoSwitch?.limits?.[a];
-      if (old) limits[a] = old;
-      continue;
-    }
-    limits[a] = value.models === null && !value.effort ? null : value; // 全都不限 = 不用记
-  }
-  const mode = !$('#auto-on') ? 'auto' : !$('#auto-on').checked ? 'off' : $('#auto-ask').checked ? 'ask' : 'auto';
-  return { mode, briefEffort: $('#auto-brief-effort')?.value ?? 'medium', limits };
-}
-
-function autoSwitchFormState() {
-  return [...document.querySelectorAll('#auto-tier-list .tier-row')].map((row) => {
-    const value = tierRowValue(row);
-    return {
-      agent: row.dataset.agent,
-      models: value && value !== null ? value.models : null,
-      effort: value && value !== null ? value.effort : '',
-      hidden: row.hidden,
-    };
-  });
-}
 
 // ---------------- GPT 快速模式 ----------------
 // Codex 的 Fast：官方文档（developers.openai.com/codex/speed）写的是按标准速度的 2.5 倍消耗订阅额度，另买的点数按 2 倍。
@@ -1077,7 +759,7 @@ function modelSelectHtml(agent, current, attrs = '', allowCustom = false) {
   const opts = modelOptions(agent);
   // 列表外的（手动填过的新模型）也显示出来
   const canCustomize = allowsCustomModel(agent);
-  const extra = canCustomize && current && !opts.some((o) => o.id === current) ? [{ id: current, name: tr('{name}（自定义）', { name: current }) }] : [];
+  const extra = current && !opts.some((o) => o.id === current) ? [{ id: current, name: canCustomize ? tr('{name}（自定义）', { name: current }) : tr('{name}（当前不可用）', { name: current }) }] : [];
   const custom = canCustomize && allowCustom ? `<option value="${CUSTOM_MODEL}">${tr('自定义模型…')}</option>` : '';
   const optHtml = (o) => `<option value="${esc(o.id)}"${o.id === (current || '') ? ' selected' : ''} title="${esc(o.description || '')}">${esc(o.name)}</option>`;
   const all = [...opts, ...extra];
@@ -1091,16 +773,10 @@ function modelSelectHtml(agent, current, attrs = '', allowCustom = false) {
 
 function avatarHtml(who, extra = '') {
   if (who === 'user') return `<span class="avatar av-user">${tr('我')}</span>`;
-  const joint = S.jointMembers?.[who];
-  // 协议里给的是 agentId / engine，base 是旧字段；Codex 的 engine 叫 codex，头像用 gpt。
-  const agent = joint ? joint.agentId || joint.base || (joint.engine === 'codex' ? 'gpt' : joint.engine) || 'claude' : who;
-  const skin = (!joint || joint.mine) && agentCompanionOverride(agent);
-  const css = skin ? 'av-companion' : 'av-' + esc(baseOf(agent));
-  if (joint && !joint.mine) {
-    return `<span class="avatar ${css} joint" data-owner="${esc(String(joint.owner || '?').slice(0, 1))}" ${extra}></span>`;
-  }
+  const skin = agentCompanionOverride(who);
+  const css = skin ? 'av-companion' : 'av-' + esc(baseOf(who));
   const portrait = skin ? CompanionSprites.portrait(skin) : '';
-  const n = !joint && cloneInfo(who)?.n;
+  const n = cloneInfo(who)?.n;
   return n
     ? `<span class="avatar ${css} clone" data-n="${n}" ${extra}>${portrait}</span>`
     : `<span class="avatar ${css}" ${extra}>${portrait}</span>`;
@@ -1145,21 +821,23 @@ function codeHtml(code) {
   return `<code>${esc(code)}</code>`;
 }
 
-function inline(s) {
+function inline(s, media) {
   // 行内代码先换成占位符，处理完别的再放回去：这样 **`文件名`** 这种粗体包着代码的也能认出来
   const codes = [];
   // 〔图片：/路径〕 是发给 AI 的聊天记录里的写法，AI 有时会照着写进回复里：当成文件路径，能点开、手机上也能看
   const withTags = String(s).replace(/〔图片：\s*([^〕\n`]+?)\s*〕/g, (_, p) => `\`${p}\``);
-  let h = esc(withTags.replace(/`[^`\n]+`/g, (m) => `\uE000${codes.push(m.slice(1, -1)) - 1}\uE001`));
-  // 指向本机文件的链接，比如 [中文版](/Users/…/海报.png)：显示成文件链接，点一下在访达中显示，图片悬停看缩略图
-  // （h 已经转义过：先还原成原文再解开 %20 这类编码，最后重新转义，免得 %22 解出来的引号跑进属性里）
-  h = h.replace(/\[([^\]\n]+)\]\((?:file:\/\/)?((?:~|\.{1,2})?\/[^\s)\uE000]+|[^\s:/)\uE000]+\/[^\s)\uE000]+)\)/g, (_, text, p) => {
-    let file = p.replace(/&(amp|lt|gt|quot|#39);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
-    try {
-      file = decodeURI(file);
-    } catch {}
-    return `<span class="file-ref" data-path="${esc(file)}" title="${tr('{label}：{file}', { label: REVEAL_LABEL, file: esc(file) })}">${text}</span>`;
+  const refs = [];
+  const tokenized = LocalLinks.replace(withTags, ({ file, label, image }) => {
+    const title = esc(label || file.split(/[/\\]/).pop());
+    const p = esc(file);
+    const saved = media?.saved.get(file);
+    const src = saved || (media && (image || media.embeds.has(file) || media.outputs?.has(file)) && media.project(file));
+    const html = src && (image || media.embeds.has(file))
+      ? `<button type="button" class="md-picture" data-view="${esc(src)}" data-path="${p}" title="${title}"><img loading="lazy" decoding="async" alt="${title}" src="${esc(src)}"><span hidden>${title} · ${p}</span></button>`
+      : `<span class="file-ref" data-path="${p}" ${saved ? 'data-checked="1"' : ''} ${src ? `data-view="${esc(src)}" role="button" tabindex="0"` : ''} title="${p}">${title}</span>`;
+    return '\uE002' + (refs.push(html) - 1) + '\uE003';
   });
+  let h = esc(tokenized.replace(/`[^`\n]+`/g, (m) => `\uE000${codes.push(m.slice(1, -1)) - 1}\uE001`));
   h = h.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)\uE000]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
   h = h.replace(/(^|[\s(（：:])(https?:\/\/[^\s<>()（）\uE000]*[^\s<>()（）.,;:!?。，；：！？'"\uE000])/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
   h = h.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -1176,10 +854,11 @@ function inline(s) {
           }),
     )
     .join('');
-  return h.replace(/\uE000(\d+)\uE001/g, (_, i) => codeHtml(codes[i]));
+  return h.replace(/\uE000(\d+)\uE001|\uE002(\d+)\uE003/g, (raw, code, ref) => ref !== undefined ? refs[ref] ?? raw : codes[code] !== undefined ? codeHtml(codes[code]) : raw);
 }
 
-function md(src) {
+function md(src, media) {
+  const renderInline = (value) => inline(value, media);
   const lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   const isFence = (l) => /^\s*```/.test(l);
@@ -1197,7 +876,8 @@ function md(src) {
       i++;
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) buf.push(lines[i++]);
       i++;
-      out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`);
+      const label = esc(tr('复制此文本块'));
+      out.push(`<div class="output-block"><pre><code>${esc(buf.join('\n'))}</code></pre><button type="button" class="act-btn" data-copy-block title="${label}" aria-label="${label}">${COPY_ICON}</button></div>`);
       continue;
     }
     if (!line.trim()) {
@@ -1207,7 +887,7 @@ function md(src) {
     const h = line.match(/^(#{1,6})\s+(.*)$/);
     if (h) {
       const lv = Math.min(h[1].length + 2, 6);
-      out.push(`<h${lv}>${inline(h[2])}</h${lv}>`);
+      out.push(`<h${lv}>${renderInline(h[2])}</h${lv}>`);
       i++;
       continue;
     }
@@ -1219,7 +899,7 @@ function md(src) {
     if (/^\s*>/.test(line)) {
       const buf = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push(`<blockquote>${md(buf.join('\n'))}</blockquote>`);
+      out.push(`<blockquote>${md(buf.join('\n'), media)}</blockquote>`);
       continue;
     }
     if (isTableRow(line) && isTableSep(lines[i + 1])) {
@@ -1229,8 +909,8 @@ function md(src) {
       i += 2;
       while (i < lines.length && isTableRow(lines[i])) body.push(cells(lines[i++]));
       out.push(
-        `<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body
-          .map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`)
+        `<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${renderInline(c)}</th>`).join('')}</tr></thead><tbody>${body
+          .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join('')}</tr>`)
           .join('')}</tbody></table></div>`,
       );
       continue;
@@ -1243,13 +923,13 @@ function md(src) {
         if (isList(l)) items.push(l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ''));
         else items[items.length - 1] += '\n' + l.trim();
       }
-      const lis = items.map((t) => `<li>${t.split('\n').map(inline).join('<br>')}</li>`).join('');
+      const lis = items.map((t) => `<li>${t.split('\n').map(renderInline).join('<br>')}</li>`).join('');
       out.push(num ? `<ol start="${Number(num[1])}">${lis}</ol>` : `<ul>${lis}</ul>`);
       continue;
     }
     const para = [];
     while (i < lines.length && lines[i].trim() && (!para.length || !isBlockStart(lines[i], lines[i + 1]))) para.push(lines[i++]);
-    out.push(`<p>${para.map(inline).join('<br>')}</p>`);
+    out.push(`<p>${para.map(renderInline).join('<br>')}</p>`);
   }
   return out.join('');
 }
@@ -1286,13 +966,13 @@ function currentConv() {
   const c = parseKey(S.current);
   const room = c && roomById(c.roomId);
   if (!room) return null;
-  if (c.dm && (!room.members.includes(c.dm) || room.members.length < 2)) return null;
+  if (c.dm && !(room.archivedJoint ? room.dmLast?.[c.dm] : room.members.includes(c.dm) && room.members.length > 1)) return null;
   return { ...c, room };
 }
 
 // WorkBuddy 单聊也有快捷 @，群里的私聊仍直接写给对方。
 function canMention(conv) {
-  if (!conv || conv.dm) return false;
+  if (!conv || conv.room.archivedAt || conv.dm) return false;
   const { members } = conv.room;
   return members.length > 1 || baseOf(members[0]) === 'workbuddy';
 }
@@ -1309,8 +989,8 @@ function groupedConversations(archived = false) {
   const groups = rooms.map((r) => {
     const group = { key: `g:${r.id}`, room: r, dm: null, last: r.last, ts: r.last?.ts || r.createdAt };
     const dms = [];
-    if (r.members.length > 1) {
-      for (const a of r.members) {
+    if (r.archivedJoint || r.members.length > 1) {
+      for (const a of r.archivedJoint ? Object.keys(r.dmLast || {}) : r.members) {
         const key = `d:${r.id}:${a}`;
         const last = r.dmLast?.[a];
         if (last || S.openedDms.has(key)) dms.push({ key, room: r, dm: a, last, ts: last?.ts || S.openedDms.get(key) });
@@ -1431,7 +1111,8 @@ function convTitle(c) {
 
 function updateBadge() {
   const n = [...S.unread.values()].reduce((a, b) => a + b, 0);
-  document.title = n ? `(${n}) ClawChat` : 'ClawChat';
+  const name = S.workbenchTest ? tr('ClawChat 测试版') : 'ClawChat';
+  document.title = n ? `(${n}) ${name}` : name;
   native({ type: 'badge', count: n });
 }
 
@@ -1449,7 +1130,7 @@ const ENGINE_INFO = [
 ];
 const MODEL_ORDER = new Map(ENGINE_INFO.map(({ agent }, position) => [agent, position]));
 function modelAgents(agents) {
-  const rank = (agent) => MODEL_ORDER.get(baseOf(S.jointMembers?.[agent]?.agentId || agent)) ?? MODEL_ORDER.size;
+  const rank = (agent) => MODEL_ORDER.get(baseOf(agent)) ?? MODEL_ORDER.size;
   return [...agents].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -1509,10 +1190,7 @@ const claudeMissing = () => !!S.engines.claude && !S.engines.claude.path;
 const INSTALL_NAMES = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI', workbuddy: 'WorkBuddy Code CLI' };
 const LOGIN_NAMES = { codex: 'ChatGPT', grok: 'Grok', cursor: 'Cursor', workbuddy: 'WorkBuddy' };
 const CAN_INSTALL = ['claude', 'codex', 'grok', 'cursor', 'workbuddy'];
-// 登录是在电脑上打开浏览器：手机上点了没用，所以只在电脑上显示登录按钮。
-// 判断的是「页面是不是在这台电脑上打开的」（127.0.0.1 / localhost），不按窗口宽度：
-// 手机横过来比 600 宽，但它是经 Tailscale 连进来的，地址不是本机，照样不显示。
-
+// 登录在本机浏览器完成。
 function installButtonHtml(cls, engine = 'claude') {
   const name = INSTALL_NAMES[engine] || engine;
   const busy = !!S.installing[engine];
@@ -1869,6 +1547,8 @@ async function saveUserProfile(field, value) {
   }
 }
 
+const savingMemberNames = new Set();
+
 function renderMemberNames() {
   const list = $('#agent-name-list');
   const ids = AGENT_IDS.filter((id) => S.agents[id] && (memberReady(id) || S.agents[id].customName));
@@ -1888,9 +1568,13 @@ function renderMemberNames() {
   if (html === list._html) return;
   setHtml(list, html);
   for (const form of list.querySelectorAll('form')) {
-    const draft = previous.get(form.dataset.memberName);
+    const id = form.dataset.memberName;
+    const draft = previous.get(id);
     const input = form.elements.memberName;
-    if (draft?.saved === input.defaultValue) input.value = draft.value;
+    form.querySelector('button').disabled = savingMemberNames.has(id);
+    if (draft && (savingMemberNames.has(id) || (draft.value !== draft.saved && draft.saved === input.defaultValue))) {
+      input.value = draft.value;
+    }
   }
 }
 
@@ -1908,22 +1592,26 @@ async function submitMemberName(event) {
   const form = event.target.closest('[data-member-name]');
   if (!form) return;
   event.preventDefault();
+  const id = form.dataset.memberName;
+  if (savingMemberNames.has(id)) return;
   const input = form.elements.memberName;
-  const button = form.querySelector('button');
-  if (button.disabled) return;
-  button.disabled = true;
+  const submitted = input.value;
+  const currentForm = () => $('#agent-name-list').querySelector(`[data-member-name="${CSS.escape(id)}"]`);
+  savingMemberNames.add(id);
+  form.querySelector('button').disabled = true;
   try {
-    const id = form.dataset.memberName;
-    const { agents } = await api('PATCH', `/api/members/${encodeURIComponent(id)}`, { name: input.value });
-    applyAgents(agents);
-    const current = $('#agent-name-list').querySelector(`[data-member-name="${CSS.escape(id)}"]`);
-    if (current) current.elements.memberName.value = agents[id].customName;
+    const { agents } = await api('PATCH', `/api/members/${encodeURIComponent(id)}`, { name: submitted });
+    applyAgents({ ...S.agents, [id]: agents[id] });
+    const field = currentForm()?.elements.memberName;
+    if (field && field.value === submitted) field.value = agents[id].customName ?? '';
     toast(tr('称呼已保存'));
   } catch (err) {
     toast(err.message);
-    input.focus();
+    currentForm()?.elements.memberName.focus();
   } finally {
-    button.disabled = false;
+    savingMemberNames.delete(id);
+    const current = currentForm();
+    if (current) current.querySelector('button').disabled = false;
   }
 }
 
@@ -2058,7 +1746,7 @@ async function refreshUsage() {
 
 function convAvatar(c) {
   if (c.dm) return `<span class="conv-avatar">${avatarHtml(c.dm)}</span>`;
-  if (!c.room.joint && c.room.members.length === 1) return `<span class="conv-avatar">${avatarHtml(c.room.members[0])}</span>`;
+  if (!c.room.archivedJoint && c.room.members.length === 1) return `<span class="conv-avatar">${avatarHtml(c.room.members[0])}</span>`;
   const group = esc(tr('群聊'));
   return `<span class="conv-avatar">${roomAvatarMark(c.room)}<span class="conv-group-mark" role="img" aria-label="${group}" title="${group}">${uiIcon('group-chat', 13)}</span></span>`;
 }
@@ -2566,6 +2254,10 @@ function toggleFolder(id) {
 // 群上：「移到收纳组 ▸」「新建收纳组…」，已经在组里的还有「移出收纳组」；组上：「重命名」「解散收纳组」。
 // 菜单沿用模型菜单那套 .menu 样式，子菜单在右边展开
 function closeMenus() {
+  if ($('#ctx-menu').dataset.for === 'model' && $('#model-menu').hidden) {
+    $('#model-trigger').setAttribute('aria-expanded', 'false');
+    $('#model-trigger').classList.remove('open');
+  }
   $('#ctx-menu').hidden = true;
   $('#ctx-sub').hidden = true;
 }
@@ -2590,6 +2282,7 @@ function ctxItemHtml(label, item) {
 function openCtxMenu(items, x, y, source) {
   const menu = $('#ctx-menu');
   menu.style.removeProperty('max-height');
+  closeMenus();
   if (source) menu.dataset.for = source;
   else delete menu.dataset.for;
   const sub = $('#ctx-sub');
@@ -2697,9 +2390,53 @@ async function setRoomSidebarMark(id, action, enabled) {
   }
 }
 
+async function openTaskBrief(roomId, source = null) {
+  const room = roomById(roomId);
+  if (!room || room.archivedAt || room.archivedJoint) return;
+  const url = '/api/rooms/' + encodeURIComponent(roomId) + '/task-brief';
+  const dlg = $('#dlg-task-brief');
+  try {
+    const { brief } = await api('GET', url);
+    if (dlg.open) return;
+    if (!source && !brief) return toast(tr('在自己发的群消息旁点「设为任务说明」即可创建'));
+    const replacing = source && brief && source.seq !== brief.sourceSeq && source.seq !== brief.latestSeq;
+    if (replacing && !await askConfirm({ title: tr('替换当前任务说明？'), text: tr('这条消息将作为新任务的原话，原任务说明会移除。'), ok: tr('替换') })) return;
+    const current = replacing ? null : brief;
+    const sourceSeq = current?.sourceSeq ?? source.seq;
+    const form = dlg.querySelector('form');
+    const field = (name) => form.elements.namedItem(name);
+    field('source').value = current?.sourceText ?? source.text;
+    const fields = ['correction', 'constraints', 'acceptance', 'progress', 'artifacts'];
+    for (const key of fields) field(key).value = current?.[key] || '';
+    const next = field('nextAgent');
+    next.replaceChildren(new Option(tr('未指定'), ''), ...room.members.map((a) => new Option(agentName(a), a)));
+    next.value = room.members.includes(current?.nextAgent) ? current.nextAgent : '';
+    const clear = dlg.querySelector('[data-brief-clear]');
+    clear.hidden = !brief;
+    const save = async (remove) => {
+      if (form.dataset.saving) return;
+      form.dataset.saving = '1';
+      try {
+        const values = Object.fromEntries(fields.map((key) => [key, field(key).value]));
+        await api('PUT', url, { revision: brief?.revision ?? null, sourceSeq, ...values, nextAgent: next.value, clear: remove });
+        dlg.close();
+        toast(remove ? tr('已移除任务说明') : tr('已保存任务说明'));
+      } catch (err) { toast(err.message); }
+      finally { delete form.dataset.saving; }
+    };
+    const steps = dlg.querySelector('[data-brief-plan]');
+    steps.hidden = room.members.length < 2;
+    steps.onclick = () => openRoomTaskPlan(roomId);
+    form.onsubmit = (e) => { e.preventDefault(); save(false); };
+    clear.onclick = () => save(true);
+    dlg.querySelector('[data-brief-cancel]').onclick = () => dlg.close();
+    dlg.showModal();
+  } catch (err) { toast(err.message); }
+}
+
 function openRoomMenu(roomId, x, y) {
   const room = roomById(roomId);
-  if (!room) return;
+  if (!room || room.archivedJoint) return;
   if (room.archivedAt) {
     openCtxMenu([{ label: tr('恢复到聊天列表'), icon: uiIcon('back', 15), act: () => setRoomSidebarMark(roomId, 'archive', false) }], x, y);
     return;
@@ -2708,7 +2445,7 @@ function openRoomMenu(roomId, x, y) {
     .filter((f) => f.id !== room.folder)
     .map((f) => ({ label: f.name, act: () => setRoomFolder(roomId, f.id) }));
   const items = [
-    { label: room.joint ? tr('联合群设置') : room.members.length > 1 ? tr('群设置') : tr('聊天设置'), act: () => openDialog(room) },
+    { label: room.members.length > 1 ? tr('群设置') : tr('聊天设置'), act: () => openDialog(room) },
     {
       label: tr('移到收纳组'),
       sub: [
@@ -2723,6 +2460,8 @@ function openRoomMenu(roomId, x, y) {
       ],
     },
   ];
+  items.splice(1, 0, { label: tr('当前任务说明'), act: () => openTaskBrief(roomId) });
+  if (room.members.length > 1 && !room.archivedJoint) items.splice(2, 0, { label: tr('任务步骤与验收'), act: () => openRoomTaskPlan(roomId) });
   if (room.folder) items.push({ label: tr('移出收纳组'), act: () => setRoomFolder(roomId, null) });
   items.push(
     { label: room.pinnedAt ? tr('取消置顶') : tr('置顶'), icon: uiIcon('pin', 15), act: () => setRoomSidebarMark(roomId, 'pin', !room.pinnedAt) },
@@ -2779,7 +2518,7 @@ function highlight(text, q) {
 const plainText = (t) => String(t).replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
 
 // 「谁说的」：AI 之间的私聊写成「Claude → DeepSeek」
-const speakerOf = (m) => (m.managerTaskId ? managerName() : m.from === 'user' ? tr('我') : m.pm ? `${agentName(m.from)} → ${agentName(m.pm)}` : agentName(m.from));
+const speakerOf = (m) => (m.taskStepId ? tr('任务步骤') : m.managerTaskId ? managerName() : m.from === 'user' ? tr('我') : m.pm ? `${agentName(m.from)} → ${agentName(m.pm)}` : agentName(m.from));
 
 const SP = { q: '', tab: 'all', from: '', room: '', res: null, active: 0, seq: 0, loading: false };
 const SHORT_CONVS = 4; // 「全部」里聊天只列几个，多的点「查看全部」
@@ -3061,7 +2800,7 @@ function fillCompanionPicker(group, choices, selected, choose, showPortraits = f
 
 function renderAgentCompanionSettings() {
   const owner = $('#agent-companion-owner');
-  const ids = modelAgents(AGENT_IDS.filter(id => !S.agents[id]?.remote));
+  const ids = modelAgents(AGENT_IDS);
   const id = ids.includes(owner.value) ? owner.value : 'api';
   setHtml(owner, ids.map(agent => `<option value="${esc(agent)}">${esc(agentLabel(agent))}</option>`).join(''));
   owner.value = id;
@@ -3091,6 +2830,8 @@ function renderShell() {
   const archived = !!conv?.room.archivedAt;
   $('#chat').classList.toggle('archived', archived);
   $('#archive-note').hidden = !archived;
+  $('#archive-note-label').textContent = conv?.room.archivedJoint ? tr('历史联合群仅供查看') : tr('已归档');
+  $('#btn-restore-archive').hidden = !!conv?.room.archivedJoint;
   $('#model-switch').hidden = $('#btn-settings').hidden = archived;
   syncChatEffects(conv);
   if (!conv) {
@@ -3108,23 +2849,28 @@ function renderShell() {
   // 顶部只显示文件夹名，完整路径放在提示里
   $('#room-folder').innerHTML = `${FOLDER_SVG}<span>${esc(room.cwd.split(/[\\/]/).filter(Boolean).pop() || room.cwd)}</span>`;
   $('#room-folder').title = tr('{label}：{file}', { label: IS_WIN ? tr('在资源管理器中打开') : tr('在访达中打开'), file: room.cwd });
-  $('#room-folder').hidden = !!room.joint; // 联合群的项目文件夹只是跑 AI 的临时工作区，不给老板看
+  $('#room-folder').hidden = !!room.archivedJoint;
   const perm = $('#room-perm');
   perm.textContent = PERM_LABEL[room.permission] || room.permission;
   perm.className = `badge ${room.permission}`;
-  perm.hidden = !!room.joint; // 联合群只有讨论档，顶栏那条已经写着，不再重复普通群的三档
-  // 顶部的模型按钮：群里显示所有成员，私聊只显示对方
-  if (!$('#model-menu').hidden && (archived || !room.members.includes($('#model-menu').dataset.agent))) closeModelMenu();
-  $('#model-switch').classList.toggle('many', !dm && room.members.length > 2);
+  perm.hidden = !!room.archivedJoint;
   const modelOrder = dm ? [dm] : modelAgents(room.members);
-  setHtml(
-    $('#model-switch'),
-    modelOrder.map((a) => modelChipHtml(a, convRoom(conv, a))).join('') +
-      // 顶栏一行放不下时（窄窗口 + 成员多）只显示这一个按钮，点开是成员和各自的模型
-      (!dm && group ? `<button class="model-chip model-more" data-model-more aria-haspopup="menu" title="${esc(tr('成员和模型'))}"><span class="chip-stack">${modelOrder.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="chip-model">${tr('模型')}</span>${CHEVRON_SVG}</button>` : ''),
-  );
+  const trigger = $('#model-trigger');
+  const memberKey = JSON.stringify([conv.key, ...modelOrder]);
+  if (archived || memberKey !== trigger.dataset.members) {
+    if ($('#ctx-menu').dataset.for === 'model') closeMenus();
+    closeModelMenu();
+    trigger.dataset.members = memberKey;
+  }
+  setHtml(trigger.querySelector('.chip-stack'), modelOrder.slice(0, 3).map((a) => avatarHtml(a)).join(''));
+  const largest = Math.max(0, ...modelOrder.map((a) => sessionImages(room.id, a)));
+  const warning = trigger.querySelector('.chip-warn');
+  const level = heavyLevel(largest);
+  warning.hidden = !level;
+  warning.classList.toggle('bad', level > 1);
+  warning.title = level ? tr('会话里存了约 {size}MB 图片，越来越慢，点开换新会话', { size: (largest / 1048576).toFixed(1) }) : '';
   const entry = $('#dm-entry');
-  entry.hidden = dm || !group;
+  entry.hidden = dm || !group || !!room.archivedJoint;
   // 窄窗口下这些头像收进一个按钮里（CSS 换），顶栏才不会被挤成两行
   entry.innerHTML = group && !dm
     ? `<span class="muted">${tr('私聊')}</span>${modelOrder.map((a) => `<button class="dm-btn" data-dm="${esc(a)}" title="${esc(tr('私聊 {name}', { name: agentLabel(a) }))}">${avatarHtml(a)}</button>`).join('')}<button class="dm-btn dm-more" data-dm-menu title="${tr('私聊')}" aria-label="${tr('私聊')}"><span class="dm-stack">${modelOrder.slice(0, 3).map((a) => avatarHtml(a)).join('')}</span><span class="dm-label">${tr('私聊')}</span>${CHEVRON_SVG}${uiIcon('chat', 18, 'dm-icon')}</button>`
@@ -3149,57 +2895,9 @@ function renderShell() {
     : '';
 
   renderInputMirror(); // 换了群、改了成员，@ 谁有头像跟着变
-  syncJointMembers();
-  buildMentionRes(); // 对方成员的名字要能认成 @
-  syncJointMentionChips(room);
   syncQuickMentions(room);
-  renderJointBar(); // 联合群：对方成员、在线状态、讨论档
   renderVisionHint(); // 换了聊天、换了模型：图片提醒跟着更新
-  fitHead();
   requestAnimationFrame(reportDragRegions);
-}
-
-// 顶部的几个模型按钮一样宽（按最宽的那个来），看起来整齐
-function equalizeChips() {
-  const chips = [...$('#model-switch').children].filter((c) => c.dataset.menu);
-  chips.forEach((c) => (c.style.width = ''));
-  if (chips.length < 2) return;
-  const w = Math.ceil(Math.max(...chips.map((c) => c.getBoundingClientRect().width)));
-  chips.forEach((c) => (c.style.width = `${w}px`));
-}
-
-// 窗口窄、成员多，顶栏一行放不下时，把模型切换挪到第二行，别把群名挤没了。
-// 量的是每个下拉框本来的宽度，两种排法下都一样，所以不会来回跳
-function fitHead() {
-  const head = $('#room-head');
-  if ($('#chat').hidden) return;
-  const conv = currentConv();
-  // 换了聊天、改了成员：重新按普通按钮量一次
-  const sig = conv ? `${conv.key}|${conv.room.members.join(',')}` : '';
-  if (head._sig !== sig) {
-    head._sig = sig;
-    head._need = null;
-    head.classList.remove('compact');
-  }
-  const compact = head.classList.contains('compact');
-  // 只有普通按钮才量：收成头像以后按钮宽度不一样了，沿用上次量到的数字，免得来回跳
-  if (!compact) {
-    equalizeChips();
-    const width = (el) => (el.hidden ? 0 : el.offsetWidth + 10); // 10 是顶栏各块之间的间距
-    const chips = [...$('#model-switch').children].filter((c) => c.dataset.menu).reduce((w, el) => w + el.offsetWidth + 6, 0);
-    head._need = 32 + 150 + chips + width($('#dm-entry')) + width($('#btn-find')) + width($('#btn-settings')); // 32 是左右留白，150 留给群名
-  }
-  const need = head._need || 0;
-  // 群聊一行放不下时，成员按钮收成一个「模型」按钮（点开是成员和各自的模型），顶栏不再变成两行；私聊只有一位，照旧
-  const canIcon = !!conv && !conv.dm && conv.room.members.length > 1;
-  const want = canIcon && need > head.clientWidth;
-  if (want !== compact) {
-    head.classList.toggle('compact', want);
-    [...$('#model-switch').children].forEach((c) => (c.style.width = ''));
-    if (!want) requestAnimationFrame(fitHead); // 展开以后重新按普通按钮量一次
-    requestAnimationFrame(reportDragRegions);
-  }
-  head.classList.toggle('stacked', !want && need > head.clientWidth);
 }
 
 const stepsListHtml = (steps) => `<ol>${steps.map(stepHtml).join('')}</ol>`;
@@ -3293,7 +2991,7 @@ function savedGroupImages(roomId, id) {
     .sort((a, b) => a.imageGroup.slot - b.imageGroup.slot || a.imageGroup.version - b.imageGroup.version);
 }
 
-const canActOnImage = (conv, m) => conv && !conv.room.archivedAt && !conv.room.joint && !m.pm && conv.room.members.includes(m.from)
+const canActOnImage = (conv, m) => conv && !conv.room.archivedAt && !m.pm && conv.room.members.includes(m.from)
   && inConv(conv, m) && (!conv.dm || m.from === conv.dm);
 
 function imageRailHtml(roomId, images, selected) {
@@ -3396,14 +3094,11 @@ function messageHtml(roomId, m, prev, conv) {
       ? `<button class="notice-action" data-fresh="${esc(m.action.agent)}">${esc(tr('给 {name} 换新会话', { name: agentName(m.action.agent) }))}</button>`
       : m.action?.type === 'forward'
         ? `<button class="notice-action" data-forward="${m.action.seq}"${forwarded ? ' disabled' : ''}>${forwarded ? tr('已发到群里') : tr('发到群里')}</button>`
-        : m.action?.type === 'switch'
-          ? switchActionHtml(m, conv)
-          : m.action?.type === 'resume'
-            ? resumeButton(roomId, m)
-            : m.action?.type === 'install'
-              ? installButtonHtml('notice-action')
-              : '';
-    return `${sep}<div class="notice"${m.action?.type === 'switch' ? ` data-switch-ask="${m.seq}"` : ''}><span>${esc(m.text)}</span>${act}</div>`;
+        : m.action?.type === 'resume'
+          ? resumeButton(roomId, m)
+          : m.action?.type === 'retry-handoff' ? `<button class="notice-action" data-retry-handoff="${esc(m.action.id)}">${tr('重试这项交接')}</button>`
+          : m.action?.type === 'install' ? installButtonHtml('notice-action') : '';
+    return `${sep}<div class="notice"><span>${esc(m.text)}</span>${act}</div>`;
   }
   const d = new Date(m.ts);
   const full = `${fmtDate(d, true)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -3413,13 +3108,13 @@ function messageHtml(roomId, m, prev, conv) {
   const replyBtn = archived ? '' : act(`data-reply="${m.seq}"`, tr('回复这条'), REPLY_ICON);
   if (m.from === 'user') {
     const jroom = roomById(roomId);
-    const remoteUser = jroom?.joint && m.node && m.node !== jroom.joint.selfNode;
+    const remoteUser = jroom?.archivedJoint && m.node && m.node !== jroom.archivedJoint.selfNode;
     if (remoteUser) {
       // 对方老板发的消息：靠左、标上是谁说的，不给自己这边的编辑按钮
       const text = m.text ? `<div class="bubble">${mdCached(m.text)}</div>` : '';
       const quote = m.replyTo ? quoteHtml(m.replyTo) : '';
       const actions = `<div class="msg-actions">${copyBtn}${replyBtn}${time}</div>`;
-      return `${sep}<div class="msg user peer-user" data-seq="${m.seq}">${jointPeerAvatar({ peerName: jroom.joint.peerName })}<div class="msg-body"><div class="msg-name">${esc(jroom.joint.peerName || '')}<span class="side-tag joint-tag">${tr('远程')}</span></div>${quote}${imagesHtml(attachmentRoot, m.images)}${text}${actions}</div></div>`;
+      return `${sep}<div class="msg user peer-user" data-seq="${m.seq}"><span class="avatar av-peer">${esc((jroom.archivedJoint.peerName || '？')[0])}</span><div class="msg-body"><div class="msg-name">${esc(m.fromName || jroom.archivedJoint.peerName || tr('对方'))}<span class="side-tag">${tr('远程')}</span></div>${quote}${imagesHtml(attachmentRoot, m.images)}${text}${actions}</div></div>`;
     }
     if (!archived && S.editMsg?.roomId === roomId && S.editMsg.seq === m.seq) {
       return `${sep}<div class="msg user editing" data-seq="${m.seq}">${userAvatarHtml()}<div class="msg-body"><div class="edit-box">
@@ -3434,11 +3129,13 @@ function messageHtml(roomId, m, prev, conv) {
       ? `<button class="quote edit-quote" data-jump="${m.editOf.seq}" title="${tr('跳到原消息')}"><b>${tr('修改了')}</b><span>${esc(String(m.editOf.text || '').replace(/\s+/g, ' '))}</span></button>`
       : '';
     const editBtn = archived || m.managerTaskId ? '' : act(`data-edit="${m.seq}"`, tr('编辑'), EDIT_ICON);
-    const actions = `<div class="msg-actions">${time}${copyBtn}${editBtn}${replyBtn}</div>`;
-    // 联合群里把自己发的标成「你」，和对方老板的消息区分开
-    const mineName = m.managerTaskId ? `<div class="msg-name">${esc(tr('{name} · 代你派单', { name: managerName() }))}</div>`
-      : jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
-    const avatar = m.managerTaskId ? managerAvatar() : userAvatarHtml();
+    const briefBtn = !archived && !jroom?.archivedJoint && !m.dm && !m.pm && !m.managerTaskId && m.text?.trim()
+      ? act(`data-task-brief="${m.seq}"`, tr('设为任务说明'), uiIcon('pin', 14)) : '';
+    const actions = `<div class="msg-actions">${time}${copyBtn}${briefBtn}${editBtn}${replyBtn}</div>`;
+    // 旧记录里把自己发的标成「你」，和对方老板的消息区分开
+    const mineName = m.taskStepId ? '<div class="msg-name">' + esc(tr('任务步骤')) + '</div>' : m.managerTaskId ? `<div class="msg-name">${esc(tr('{name} · 代你派单', { name: managerName() }))}</div>`
+      : jroom?.archivedJoint ? `<div class="msg-name">${tr('你')}</div>` : '';
+    const avatar = m.managerTaskId && !m.taskStepId ? managerAvatar() : userAvatarHtml();
     return `${sep}<div class="msg user" data-seq="${m.seq}">${avatar}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(attachmentRoot, m.images)}${filesHtml(attachmentRoot, m.files)}${text}${actions}</div></div>`;
   }
   const dur = m.durationMs ? tr('用时 {time}', { time: fmtDur(m.durationMs) }) : '';
@@ -3450,8 +3147,8 @@ function messageHtml(roomId, m, prev, conv) {
   const foot = stepCount
     ? `<details class="steps" data-steps="${m.seq}"${m.steps?.length ? '' : ' data-steps-lazy'}${stepsOpen ? ' open' : ''}><summary>${tr('过程 · {n} 步', { n: stepCount })}${dur ? ` · ${dur}` : ''}${autoApproval}</summary>${stepsOpen ? (m.steps?.length ? stepsListHtml(m.steps) : loadingStepsHtml()) : ''}</details>`
     : `${dur}${autoApproval}`;
-  const remoteAgent = S.jointMembers?.[m.from] && !S.jointMembers[m.from].mine;
-  const canDm = !conv.dm && conv.room.members.length > 1 && !remoteAgent; // 第一期不能和对方的 AI 私聊
+  const remoteAgent = !!conv.room.archivedJoint && !conv.room.members.includes(m.from);
+  const canDm = !conv.dm && !archived && conv.room.members.length > 1;
   const avatar = canDm ? `<button class="dm-btn" data-dm="${esc(m.from)}" title="${esc(tr('私聊 {name}', { name: agentLabel(m.from) }))}">${avatarHtml(m.from)}</button>` : avatarHtml(m.from);
   const reportedModel = S.engines[AGENT_ENGINE[m.from]]?.models?.find((model) => model.id === m.model)?.name;
   const modelText = [m.model ? reportedModel || modelLabel(m.model) : '', m.effort ? tr('思考 {level}', { level: EFFORT_LABEL[m.effort] || m.effort }) : ''].filter(Boolean).join(' · ');
@@ -3468,12 +3165,19 @@ function messageHtml(roomId, m, prev, conv) {
     ? act('data-image-edit', tr('修改这张'), EDIT_ICON) + act('data-image-extend', tr('继续出图'), uiIcon('plus', 16)) : '';
   const actions = `<div class="msg-actions">${copyBtn}${speakBtn}${forwardBtn}${replyBtn}${imageActions}${time}</div>`;
   // AI 之间的私聊：标明谁私下发给谁、什么时候发的
-  const jr = roomById(roomId);
-  const shownFrom = jr?.joint ? m.fromName || jointDisplayFor(jr, m.from) : agentLabel(m.from);
+  const archive = conv.room.archivedJoint;
+  const shownFrom = archive ? m.fromName || archive.names?.[m.from] || [agentLabel(m.from), remoteAgent ? archive.peerName : archive.selfName].filter(Boolean).join('·') : agentLabel(m.from);
   const who = m.pm
     ? `${esc(agentLabel(m.from))}<span class="pm-arrow">→</span>${esc(agentLabel(m.pm))}<span class="side-tag pm-tag" title="${tr('它们之间的私聊，群里其他成员看不到')}">${tr('AI 私聊')}</span><span class="pm-time">${esc(fmtPmTime(m.ts))}</span>`
-    : `${esc(shownFrom)}${S.jointMembers?.[m.from] && !S.jointMembers[m.from].mine ? `<span class="side-tag joint-tag">${tr('远程')}</span>` : ''}`;
-  const bubble = m.text ? `<div class="bubble">${mdCached(m.text)}</div>` : '';
+    : `${esc(shownFrom)}${remoteAgent ? `<span class="side-tag">${tr('远程')}</span>` : ''}`;
+  let body;
+  if (m.text?.includes('](') && !conv.room.archivedJoint) {
+    const base = '/api/rooms/' + encodeURIComponent(roomId);
+    const saved = new Map((m.inlineImages || []).map((item) => [item.path, base + '/uploads/' + encodeURIComponent(item.id)]));
+    const { embedded, outputs } = LocalLinks.artifacts(m.text);
+    body = md(m.text, { saved, embeds: new Set(embedded.length ? embedded : outputs), outputs: new Set(outputs), project: (file) => base + '/reply-image?agent=' + encodeURIComponent(m.from) + '&path=' + encodeURIComponent(file) });
+  } else if (m.text) body = mdCached(m.text);
+  const bubble = body ? `<div class="bubble">${body}</div>` : '';
   const generated = m.generatedImage && m.images?.length;
   const visuals = generated ? imageGroupHtml(conv, m) : imagesHtml(attachmentRoot, m.images);
   return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${visuals}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
@@ -3636,17 +3340,6 @@ function resumeButton(roomId, m) {
   return `<button class="notice-action" data-resume="${esc(m.action.agents.join(','))}"${done ? ' disabled' : ''}>${done ? tr('已经接着做了') : esc(tr('让 {names} 接着做', { names }))}</button>`;
 }
 
-// 「先问我」模式：AI 想换档，群里发一条带「同意 / 不用换」的提示。
-// 后面有一条消息的 switchOf 等于这条的 seq，说明已经处理过（同意、不换、申请作废），按钮灰掉
-function switchActionHtml(m, conv) {
-  const answered = (S.messages.get(conv.key) || []).some((x) => x.switchOf === m.seq);
-  const agent = m.action.agent;
-  return `<div class="notice-actions">
-    <button class="notice-action" data-switch-agent="${esc(agent)}" data-switch-ok="1"${answered ? ' disabled' : ''}>${tr('同意')}</button>
-    <button class="notice-action" data-switch-agent="${esc(agent)}" data-switch-ok="0"${answered ? ' disabled' : ''}>${tr('不用换')}</button>
-  </div>`;
-}
-
 // 上次退出时被打断的活：点一下让它们接着做
 async function resumeAgents(btn) {
   const conv = currentConv();
@@ -3659,22 +3352,6 @@ async function resumeAgents(btn) {
   } catch (err) {
     btn.disabled = false;
     toast(err.message);
-  }
-}
-
-// 「先问我」的换档申请：同意就按新档重开这一轮，不同意就按原来的档。申请过期（409）时按钮也灰掉
-async function answerSwitch(agent, ok, btn) {
-  const conv = currentConv();
-  if (!conv) return;
-  const box = btn.closest('.notice') || btn.parentElement;
-  const buttons = [...(box?.querySelectorAll('[data-switch-agent]') || [])];
-  for (const b of buttons) b.disabled = true;
-  try {
-    const seq = Number(btn.closest('[data-switch-ask]')?.dataset.switchAsk);
-    await api('POST', `/api/rooms/${conv.roomId}/switch`, { agent, ok, ...(Number.isInteger(seq) ? { seq } : {}) });
-  } catch (err) {
-    toast(err.message);
-    if (err.status !== 409) for (const b of buttons) b.disabled = false;
   }
 }
 
@@ -3761,7 +3438,7 @@ function cleanCopyHtml(range) {
 }
 
 // 复制一条消息：带格式的那份（粘到备忘录、飞书、Word 里是加粗、列表的样子）+ 去掉记号的纯文字
-async function copyMessage(seq, btn) {
+function copyMessage(seq, btn) {
   const raw = cleanMentions(findMessage(seq)?.text || '');
   const text = mdToPlain(raw);
   const bubble = document.querySelector(`#messages .msg[data-seq="${seq}"] .bubble`);
@@ -3771,6 +3448,16 @@ async function copyMessage(seq, btn) {
     box.querySelectorAll('button, .avatar, img').forEach((el) => el.remove()); // 代码块上的按钮、@ 标签里的头像、图片（地址是本机的，粘到别处会裂）不要
     html = box.innerHTML;
   }
+  return copyToClipboard(btn, text, html);
+}
+
+async function copyToClipboard(btn, text, html = '') {
+  const reset = () => {
+    btn.classList.remove('on');
+    btn.innerHTML = COPY_ICON;
+    btn.title = btn.hasAttribute('data-copy-block') ? tr('复制此文本块') : tr('复制');
+    btn.setAttribute('aria-label', btn.title);
+  };
   try {
     if (html && window.ClipboardItem) {
       await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
@@ -3779,20 +3466,30 @@ async function copyMessage(seq, btn) {
     }
   } catch {
     // 老系统不让用剪贴板接口：退回到选中再复制
+    const previousFocus = document.activeElement;
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
     document.body.append(ta);
-    ta.select();
-    document.execCommand('copy');
-    ta.remove();
+    try {
+      ta.select();
+      if (!document.execCommand('copy')) throw new Error();
+    } catch {
+      clearTimeout(btn._copyTimer);
+      reset();
+      toast(tr('复制失败，请选中文字手动复制'));
+      return;
+    } finally {
+      ta.remove();
+      previousFocus?.focus({ preventScroll: true });
+    }
   }
+  clearTimeout(btn._copyTimer);
+  btn.classList.add('on');
   btn.innerHTML = COPIED_ICON;
   btn.title = tr('已复制');
-  setTimeout(() => {
-    btn.innerHTML = COPY_ICON;
-    btn.title = tr('复制');
-  }, 1500);
+  btn.setAttribute('aria-label', btn.title);
+  btn._copyTimer = setTimeout(reset, 1500);
 }
 
 function fitEditor(ta) {
@@ -3954,10 +3651,8 @@ function companionPose(task) {
 }
 
 function agentCompanionKind(id) {
-  const joint = S.jointMembers?.[id];
-  const owner = joint?.agentId || id;
-  const base = baseOf(owner);
-  const custom = (!joint || joint.mine) && agentCompanionOverride(owner);
+  const base = baseOf(id);
+  const custom = agentCompanionOverride(id);
   return custom || (base === 'api' ? apiCompanionStyle : base);
 }
 
@@ -3988,12 +3683,12 @@ function syncChatEffects(conv = currentConv(), runs = conv ? convRuns(conv) : []
     return {
       id,
       kind: agentCompanionKind(id),
-      name: jointDisplayFor(conv.room, id),
+      name: agentName(id),
       model: task?.run.model ? modelLabel(task.run.model) : '',
       pose: companionPose(task),
     };
   });
-  if (!conv.dm && (conv.room.joint || conv.room.members.length > 1)) {
+  if (!conv.dm && conv.room.members.length > 1) {
     const partner = managerCompanion(false);
     if (partner) roster.push(partner);
   }
@@ -4306,7 +4001,6 @@ function bindScrollbar() {
   ro.observe($('#messages'));
   ro.observe($('#live'));
   ro.observe($('#permission-cards'));
-  ro.observe($('#joint-bar'));
   $('#btn-to-bottom').onclick = jumpToBottom;
 }
 
@@ -4335,13 +4029,19 @@ function setApprovalMode(mode) {
 }
 
 function applyState(st) {
+  S.workbenchTest = !!st.workbenchTest;
+  document.documentElement.classList.toggle('workbench-test', S.workbenchTest);
+  if (S.workbenchTest) {
+    $('#side-brand-name').textContent = tr('ClawChat 测试版');
+    $('#btn-check-update').hidden = true;
+    $('#release-update-hint').hidden = true;
+    updateBadge();
+  }
   S.permissions = new Map((st.permissions || []).map((item) => [item.id, item]));
   S.rooms = st.rooms || [];
   S.agents = st.agents || {};
   S.roomAvatarPresets = st.roomAvatarPresets || [];
   S.folderAvatarPresets = st.folderAvatarPresets || [];
-  S.jointMembers = {};
-  syncJointMembers(); // 先把对方成员的名字/头像备好，消息先画也能对上名字
   S.folders = st.folders || [];
   rebuildMembers();
   S.defaults = st.defaults || {};
@@ -4660,6 +4360,8 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   if (c?.dm && !S.openedDms.has(key)) S.openedDms.set(key, Date.now());
   const switching = S.current !== key;
   if (switching) {
+    closeModelMenu();
+    closeMenus();
     messageJump++;
     messageHistory.setConversation(null);
     // 要打开的聊天在收起的收纳组里（比如从搜索里点过来）：先展开收纳组。私聊列表只由自己的箭头控制。
@@ -4680,7 +4382,7 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
     S.newBelow = 0;
     loadDraft(key);
     restoreAttachments(key);
-    refreshSessionImages(c.roomId);
+    if (!room.archivedJoint) refreshSessionImages(c.roomId);
   }
   storeSet('clawchat.current', key);
   S.unread.delete(key);
@@ -4750,23 +4452,23 @@ function replyAgentOf(conv) {
   if (!conv || !S.replyTo) return null;
   const from = S.replyTo.from;
   if (!from || from === 'user' || from === conv.dm) return null; // 私聊里、回复自己的消息：不影响收件人
-  return conv.room.members.includes(from) || (conv.room.jointMembers || []).some((m) => m.key === from) ? from : null;
+  return conv.room.members.includes(from) ? from : null;
 }
 
 // 回复期间输入框里 @ 了谁：@所有人算 all，其余按成员列出来
 function replyMentions(conv) {
-  if (!conv || conv.dm || S.replyTo?.imageAction || (conv.room.members.length < 2 && !conv.room.joint)) return { all: false, named: [] };
+  if (!conv || conv.dm || S.replyTo?.imageAction || conv.room.members.length < 2) return { all: false, named: [] };
   const tokens = mentionTokens($('#input').value || '');
   return {
     all: tokens.some((t) => t.who === 'all'),
-    named: [...new Set(tokens.map((t) => t.who).filter((a) => a !== 'all' && (conv.room.members.includes(a) || (conv.room.jointMembers || []).some((m) => m.key === a))))],
+    named: [...new Set(tokens.map((t) => t.who).filter((a) => a !== 'all' && conv.room.members.includes(a)))],
   };
 }
 
 // 输入框的占位提示：回复某位时写成「回复 X，只有它会回答」；又 @ 了别人就按 @ 的写
 function placeholderFor(room, dm) {
   const narrow = isNarrow();
-  const dn = (a) => jointDisplayFor(room, a);
+  const dn = agentName;
   if (dm) return tr('私聊 {name}', { name: agentName(dm) });
   const conv = currentConv();
   const reply = replyAgentOf(conv);
@@ -4800,7 +4502,7 @@ function syncReplyTargets() {
     note.hidden = !reply;
     if (reply) {
       const { all, named } = replyMentions(conv);
-      const replyName = jointDisplayFor(room, reply);
+      const replyName = agentName(reply);
       note.textContent = all
         ? tr('发给所有人（回复 {name}）', { name: replyName })
         : named.length
@@ -4816,7 +4518,7 @@ function syncReplyTargets() {
 function renderTargets(room, dm) {
   const many = room.members.length > 2;
   const last = lastSpeakerOf(room);
-  const dn = (a) => jointDisplayFor(room, a);
+  const dn = agentName;
   // 手机的 @ 面板里用更短的成员名称。
   const narrow = isNarrow();
   const targets = [
@@ -4845,10 +4547,16 @@ function onMessage(roomId, m) {
   const list = S.messages.get(key);
   if (list) {
     if (list.some((x) => x.seq === m.seq)) return;
+    if (list.length && m.seq < list.at(-1).seq) {
+      S.messages.set(key, mergeMessages(key, [m]));
+      if (S.current === key) renderMessages();
+      return;
+    }
     list.push(m);
     touchBounds(key, m);
   } else {
     if (!S.early.has(key)) S.early.set(key, []);
+    if (S.early.get(key).some((x) => x.seq === m.seq)) return;
     S.early.get(key).push(m);
   }
   if (conv && conv.roomId === roomId && !m.dm && !m.pm && conv.room.members.includes(m.from)) renderTargets(conv.room, conv.dm);
@@ -4862,12 +4570,6 @@ function onMessage(roomId, m) {
     $('#messages').appendChild(tpl.content);
     if (near) scrollToBottom();
     updateToBottom();
-  }
-  // 换档申请已经有答复了（同意 / 不用换 / 作废）：把那条提示里的按钮灰掉
-  if (m.switchOf) {
-    document.querySelectorAll(`#messages [data-switch-ask="${m.switchOf}"] [data-switch-agent]`).forEach((b) => {
-      b.disabled = true;
-    });
   }
   if (m.from !== 'user' && m.from !== 'system') {
     const focused = document.hasFocus();
@@ -4888,35 +4590,11 @@ function handleEvent(ev) {
     case 'message':
       onMessage(ev.roomId, ev.message);
       break;
-    case 'joint-pair':
-      // 有人拿邀请码来加入：弹给老板确认（对方在场，不能自动同意）
-      openJointApprove(ev);
+    case 'task-plan':
+      roomTaskPlanChanged(ev.roomId);
       break;
-    case 'joint-approval':
-      // 对方请我这边 AI 动手：先让老板点头
-      openJointApproval(ev);
-      break;
-    case 'joint-approval-done':
-      if (S.jointApproval?.approvalId === ev.approvalId) {
-        S.jointApproval = null;
-        closeDialog($('#dlg-joint-action'));
-        toast(ev.approved ? tr('对方已经开始动手') : tr('这次动手请求已经结束，只讨论'));
-      }
-      break;
-    case 'joint-biometric-enrolled':
-      // Mac 外壳刚登记了这台电脑的 Touch ID：让老板知道以后私钥类文件要按指纹
-      toast(tr('这台电脑的 Touch ID 已登记，之后发私钥类文件需要按指纹'), 6000);
-      break;
-    case 'joint-file-request':
-      // 对方想要一个文件：先让本机老板选文件，选完再显示确认框
-      openJointFileRequest(ev);
-      break;
-    case 'joint-file-arrived':
-      toast(tr('文件已收到：{name}，在联合群收件箱里', { name: ev.name || tr('文件') }), 6000);
-      if ($('#dlg-joint-inbox')?.open) openJointInbox();
-      break;
-    case 'joint-file-failed':
-      toast(tr('文件没收到：{name}', { name: ev.name || tr('文件') }), 6000);
+    case 'handoffs':
+      if ($('#dlg-room').open && ev.roomId === S.editing) renderHandoffs(ev.handoffs);
       break;
     case 'step': {
       const k = liveKey(ev);
@@ -4962,8 +4640,6 @@ function handleEvent(ev) {
     case 'rooms': {
       const wasArchived = !!currentConv()?.room.archivedAt;
       S.rooms = ev.rooms || [];
-      S.jointMembers = {};
-      syncJointMembers();
       buildMentionRes();
       buildMentionItems();
       if (S.current && !currentConv() && !managerChatActive()) S.current = null;
@@ -5146,13 +4822,12 @@ function composeTargets(conv) {
   const room = conv.room;
   if (conv.dm) return [conv.dm];
   if (S.replyTo?.imageAction) return [S.replyTo.from];
-  const remote = (room.jointMembers || []).filter((m) => !m.mine).map((m) => m.key);
-  if (room.members.length === 1 && !room.joint) return [...room.members];
+  if (room.members.length === 1) return [...room.members];
   const tokens = mentionTokens($('#input').value || '');
-  if (tokens.some((t) => t.who === 'all')) return [...room.members, ...remote];
-  const named = [...new Set(tokens.map((t) => t.who).filter((a) => a !== 'all' && (room.members.includes(a) || remote.includes(a))))];
+  if (tokens.some((t) => t.who === 'all')) return [...room.members];
+  const named = [...new Set(tokens.map((t) => t.who).filter((a) => a !== 'all' && room.members.includes(a)))];
   if (named.length) return named;
-  if (S.replyTo && (room.members.includes(S.replyTo.from) || remote.includes(S.replyTo.from))) return [S.replyTo.from];
+  if (S.replyTo && room.members.includes(S.replyTo.from)) return [S.replyTo.from];
   if (room.defaultTarget === 'last') {
     const last = lastSpeakerOf(room); // 还没人说过话：服务端会发给所有人
     return last ? [last] : [...room.members];
@@ -5226,9 +4901,7 @@ function renderVisionHint() {
 
 // 点「换成能看图的模型」：从顶栏打开这一位的模型菜单。
 function openModelMenuFor(agent) {
-  const chip = document.querySelector(`#model-switch [data-menu="${agent}"]`);
-  const anchor = chip?.offsetParent ? chip : document.querySelector('#model-switch [data-model-more]');
-  if (anchor) openModelMenu(agent, anchor);
+  openModelMenu(agent, $('#model-trigger'));
 }
 
 
@@ -5298,8 +4971,7 @@ function addFiles(files) {
   const conv = currentConv();
   if (!conv || conv.room.archivedAt) return;
   const incoming = [...files];
-  if (conv.room.joint && incoming.some((file) => !imageType(file))) toast(tr('联合群请用「发文件」发送普通附件'));
-  uploadChatAttachments(incoming.filter((file) => !conv.room.joint || imageType(file)), S.attachments,
+  uploadChatAttachments(incoming, S.attachments,
     `/api/rooms/${encodeURIComponent(conv.roomId)}`, renderAttachments, conv.roomId);
   $('#input').focus();
 }
@@ -5341,11 +5013,6 @@ let MENTION_SHOW_RE, MENTION_TAIL_RE, MENTION_MSG_RE, MENTION_TAG_RE;
 function buildMentionRes() {
   MENTION_WHO = Object.create(null);
   for (const a of AGENT_IDS) for (const w of S.agents?.[a]?.aliases || BASE_ALIASES[a] || [a]) MENTION_WHO[w.toLowerCase()] = a;
-  // 联合群里对方的成员：@Claude·小王 这种写法认到成员 key
-  for (const room of S.rooms || []) for (const m of room.jointMembers || []) {
-    if (!m?.key || m.mine) continue;
-    MENTION_WHO[jointMemberDisplay(m).toLowerCase()] = m.key;
-  }
   const names = Object.keys(MENTION_WHO).sort((x, y) => y.length - x.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const end = '(?![A-Za-z0-9_-])';
   MENTION_SHOW_RE = new RegExp(`@(\\s?)(${names}|${ALL_WORDS})${end}`, 'gi');
@@ -5359,7 +5026,7 @@ function mentionTokens(text) {
   const conv = currentConv();
   if (!canMention(conv)) return [];
   const { room } = conv;
-  const members = [...room.members, ...(room.jointMembers || []).map((m) => m.key)];
+  const members = room.members;
   const out = [];
   for (const m of text.matchAll(MENTION_SHOW_RE)) {
     if (m.index > 0 && /[A-Za-z0-9_.]/.test(text[m.index - 1])) continue; // me@all 这种不算
@@ -5421,19 +5088,11 @@ async function sendMessage() {
   cancelReply();
   autoGrow();
   saveDraft(draftKey); // 发出去了，这个会话的草稿清掉
-  const mentionKeys = conv.room?.joint
-    ? [...new Set(mentionTokens(text).filter((t) => t.who !== 'all').map((t) => jointMemberOf(conv.room, t.who)?.key || t.who))]
-    : [];
-  // 回复某位 AI 时也把它的完整 key 带上（加入方以 mentions 为准；主持方目前从正文里解析）
-  if (reply && reply.from !== 'user' && conv.room?.joint) {
-    const k = jointMemberOf(conv.room, reply.from)?.key || reply.from;
-    if (!mentionKeys.includes(k)) mentionKeys.push(k);
-  }
   try {
     await api('POST', `/api/rooms/${conv.roomId}/messages`, {
       text, images: sent.filter((a) => a.kind !== 'file').map((a) => a.id),
       files: sent.filter((a) => a.kind === 'file').map((a) => a.id), dm: conv.dm || undefined,
-      replyTo: reply?.seq, imageAction: reply?.imageAction, ...(mentionKeys.length ? { mentions: mentionKeys } : {}),
+      replyTo: reply?.seq, imageAction: reply?.imageAction,
     });
     for (const a of kept) URL.revokeObjectURL(a.url);
   } catch (err) {
@@ -5485,12 +5144,6 @@ function buildMentionItems() {
       out.push({ id: a, label: ag.name, sub: tr('{name} 的 {n} 号', { name: S.agents[it.id]?.name || it.label, n: ag.n }), insert: ag.name, keys: ag.aliases || [a] });
     }
   }
-  // 联合群里对方的成员：@Claude·小王
-  for (const room of S.rooms || []) for (const m of room.jointMembers || []) {
-    if (!m?.key || m.mine) continue;
-    const disp = jointMemberDisplay(m);
-    out.push({ id: m.key, label: disp, sub: `${m.name} · ${m.owner}`, insert: disp, keys: [disp.toLowerCase()] });
-  }
   MENTION_ITEMS = out;
 }
 
@@ -5520,7 +5173,7 @@ function updateMentionMenu(from) {
   const mq = canMention(conv) ? mentionQuery() : null;
   if (!mq) return hideMentionMenu();
   const { room } = conv;
-  const allowed = new Set([...room.members, ...(room.jointMembers || []).map((m) => m.key)]);
+  const allowed = new Set(room.members);
   const items = MENTION_ITEMS.filter(
     (it) => (it.id === 'all' ? room.members.length > 1 : allowed.has(it.id)) && (!mq.q || [it.label.toLowerCase(), ...it.keys].some((k) => k.startsWith(mq.q))),
   );
@@ -5999,8 +5652,8 @@ function atPanelHtml() {
   const conv = currentConv();
   if (!canMention(conv)) return '';
   const { room } = conv;
-  const people = [...modelAgents(room.members), ...(room.jointMembers || []).filter((m) => !m.mine).map((m) => m.key)]
-    .map((a) => `<button type="button" class="at-person" data-at-insert="${esc(jointDisplayFor(room, a))}">${avatarHtml(a)}<span>${esc(jointDisplayFor(room, a))}</span></button>`)
+  const people = modelAgents(room.members)
+    .map((a) => `<button type="button" class="at-person" data-at-insert="${esc(agentName(a))}">${avatarHtml(a)}<span>${esc(agentName(a))}</span></button>`)
     .join('');
   const title = `<div class="at-title">${tr('提到谁')}</div>`;
   if (room.members.length < 2) return `${title}<div class="at-people">${people}</div>`;
@@ -6071,29 +5724,6 @@ async function pickFolder(multiple = false) {
   return multiple ? result.paths : result.path;
 }
 
-// 选一个要发给对方的文件：Mac 外壳用原生面板，浏览器里让本机服务弹系统对话框
-async function pickFile() {
-  if (hasNative() && nativeCaps.pickFile) {
-    return new Promise((resolve) => {
-      const id = Math.random().toString(36).slice(2);
-      pickResolvers.set(id, resolve);
-      native({ type: 'pickFile', id });
-    });
-  }
-  const { path } = await api('POST', '/api/pick-file');
-  return path;
-}
-
-// 让 Mac 外壳用 Touch ID（Secure Enclave 私钥）给服务端出的确认串签名；旧外壳没有这个能力
-async function biometricSign(payload) {
-  if (!hasNative() || !nativeCaps.biometric) throw new Error(tr('这台电脑用不了 Touch ID 确认'));
-  return new Promise((resolve) => {
-    const id = Math.random().toString(36).slice(2);
-    biometricResolvers.set(id, resolve);
-    native({ type: 'biometricSign', id, payload });
-  });
-}
-
 // 私聊里单独的设置（和 lib/hub.js 的 dmRoom 一样）：没单独设置的跟着群里
 function dmView(room, agent) {
   const o = room.dmSettings?.[agent];
@@ -6102,38 +5732,7 @@ function dmView(room, agent) {
   return { ...room, models: pick(room.models, o.model), efforts: pick(room.efforts, o.effort), fast: pick(room.fast, o.fast) };
 }
 
-// AI 自己选的档（room.aiTiers）：老板手动改过、模式关掉、或者超出老板设的范围，就不算数
-// ownerRoom 是老板设的档（私聊里是 dmSettings 那份），用来判断 AI 选的型号是不是当前模型
-function aiTierFor(room, agent, ownerRoom = room) {
-  const t = room?.aiTiers?.[agent];
-  if (!t?.model || (room.autoSwitch?.mode || 'auto') === 'off') return null;
-  const lim = room.autoSwitch?.limits?.[agent] || {};
-  const owner = ownerRoom.models?.[agent] || '';
-  const models = (S.engines[AGENT_ENGINE[agent]]?.models || []).filter((m) => m.id && m.id !== 'auto');
-  const m = models.find((x) => x.id === t.model);
-  if (!m) return null;
-  if (Array.isArray(lim.models) && !lim.models.includes(m.id) && m.id !== owner) return null;
-  const cap = TIER_EFFORT_ORDER.indexOf(lim.effort || '');
-  let effort = t.effort || '';
-  if (effort) {
-    const allowed = effortsFor(agent, m.id);
-    if (!allowed.length) effort = ''; // 这个模型没有思考强度，服务端也会按空处理
-    else if (!allowed.includes(effort) || (cap >= 0 && TIER_EFFORT_ORDER.indexOf(effort) > cap)) return null;
-  }
-  return { model: m.id, effort, name: t.name || m.name || m.id };
-}
-
-function withAiTier(room, agent, ownerRoom = room) {
-  const t = aiTierFor(room, agent, ownerRoom);
-  if (!t) return room;
-  return { ...room, models: { ...room.models, [agent]: t.model }, efforts: { ...room.efforts, [agent]: t.effort } };
-}
-
-// 当前会话里这一位实际用的设置：私聊里看私聊的，群里看群的；AI 自己选了档就用它
-const convRoom = (conv, agent) => {
-  const owner = conv.dm ? dmView(conv.room, agent) : conv.room;
-  return withAiTier(owner, agent, owner);
-};
+const convRoom = (conv, agent) => conv.dm ? dmView(conv.room, agent) : conv.room;
 
 // 改设置：在私聊里只改私聊那份（群里不变），在群里改群的
 function settingsPatch(conv, agent, field, value) {
@@ -6158,21 +5757,6 @@ async function resetDmSettings(agent) {
   } catch (err) {
     toast(err.message);
   }
-  $('#model-switch')._html = null;
-  renderShell();
-}
-
-// 菜单里的「恢复成我设的」：不动模型和思考强度，只叫服务端把 AI 自选档清掉
-async function resetAiTier(agent) {
-  const conv = currentConv();
-  if (!conv) return;
-  try {
-    await patchSettings(conv, { resetAiTier: [agent] });
-    toast(tr('{name} 恢复成你设的档', { name: agentName(agent) }));
-  } catch (err) {
-    toast(err.message);
-  }
-  $('#model-switch')._html = null;
   renderShell();
 }
 
@@ -6180,18 +5764,16 @@ async function switchEffort(agent, id) {
   const conv = currentConv();
   if (!conv) return;
   try {
-    // 从顶栏菜单手动选的：即使选的正好是老板原来那档，也要清掉 AI 自选档
-    await patchSettings(conv, { ...settingsPatch(conv, agent, 'effort', id), resetAiTier: [agent] });
+    await patchSettings(conv, settingsPatch(conv, agent, 'effort', id));
     toast(tr('{name} 的思考强度换成了「{level}」，下一轮生效{scope}', { name: agentName(agent), level: id ? EFFORT_LABEL[id] || id : tr('默认'), scope: scopeText(conv) }));
   } catch (err) {
     toast(err.message);
   }
-  $('#model-switch')._html = null;
   renderShell();
 }
 
 // ---------------- 顶部的模型按钮和弹出菜单 ----------------
-// 每位一个小按钮：头像 + 模型 + 思考强度（GPT 开了快速模式再多一个闪电）；点开是菜单，分「模型」「思考强度」「速度」三组
+// 顶栏保留一个模型按钮，点击后按成员选择模型、思考强度和速度。
 
 const FOLDER_SVG = uiIcon('folder', 14);
 const CHEVRON_SVG = uiIcon('chevron-down', 13, 'chip-chevron');
@@ -6212,7 +5794,7 @@ function modelShortName(agent, id) {
 
 function effortShortName(agent, modelId, id) {
   if (id) return EFFORT_LABEL[id] || id;
-  if (!effortsFor(agent, modelId).length) return '';
+  if (!effortsFor(agent, modelId).length && AGENT_ENGINE[agent] !== 'codex' && !(AGENT_ENGINE[agent] === 'gemini' && S.engines.gemini?.authMode === 'subscription')) return '';
   const def = defaultEffortForModel(agent, modelId);
   return def ? EFFORT_LABEL[def] || def : '';
 }
@@ -6222,24 +5804,6 @@ function tierLabelFor(agent, room) {
   const model = room.models?.[agent] || '';
   const effort = effortShortName(agent, model, room.efforts?.[agent]);
   return `${modelShortName(agent, model)}${effort ? ` · ${tr('思考 {level}', { level: effort })}` : ''}`;
-}
-
-function modelChipHtml(a, room) {
-  const ai = aiTierFor(room, a, room);
-  const model = room.models?.[a] || '';
-  const effort = effortShortName(a, model, room.efforts?.[a]);
-  const fast = !!room.fast?.[a] && fastSpeed(a, model) !== null;
-  const level = heavyLevel(sessionImages(room.id, a));
-  const warn = level
-    ? `<span class="chip-warn${level > 1 ? ' bad' : ''}" title="${esc(tr('会话里存了约 {size}MB 图片，越来越慢，点开换新会话', { size: (sessionImages(room.id, a) / 1048576).toFixed(1) }))}"></span>`
-    : '';
-  // 提示里写清楚现在用的是哪个模型（窄窗口下按钮只剩头像，靠这个也知道是谁、什么模型）
-  const tip = ai
-    ? tr('{name}：{model}，AI 自选，现在在用', { name: agentName(a), model: tierLabelFor(a, room) })
-    : tr('{name}：{model}，下一轮生效', { name: agentName(a), model: tierLabelFor(a, room) });
-  return `<button class="model-chip" data-menu="${esc(a)}" aria-haspopup="menu" title="${esc(tip)}">${avatarHtml(a)}<span class="chip-model">${esc(modelShortName(a, model))}</span>${
-    effort ? `<span class="chip-effort">${esc(effort)}</span>` : ''}${ai ? `<span class="chip-ai">${tr('AI 自选')}</span>` : ''}${
-    fast ? `<span class="chip-fast">${BOLT_SVG}${tr('快速')}</span>` : ''}${warn}${CHEVRON_SVG}</button>`;
 }
 
 // 模型能不能看图的小标记：true 能看（眼睛）、false 看不了（眼睛划掉）、null 还不确定（淡一点的眼睛）。
@@ -6265,9 +5829,9 @@ const descForUi = (s) => (I18N.lang === 'zh' ? hasCjk(s) : s && !hasCjk(s)) ? s 
 function openModelMenu(agent, chip) {
   const conv = currentConv();
   if (!conv) return;
-  const owner = conv.dm ? dmView(conv.room, agent) : conv.room;
-  const ai = aiTierFor(conv.room, agent, owner);
-  const room = withAiTier(owner, agent, owner);
+  if (conv.room.archivedAt || !conv.room.members.includes(agent) || (conv.dm && conv.dm !== agent)) return;
+  closeMenus();
+  const room = convRoom(conv, agent);
   const opts = modelOptions(agent);
   let cur = modelChoice(agent, room.models?.[agent]);
   const canCustomize = allowsCustomModel(agent);
@@ -6284,13 +5848,6 @@ function openModelMenu(agent, chip) {
   if (conv.dm) {
     html += `<div class="menu-note">${SCOPE_ICON}${tr('在这里切换只改私聊，群里的设置不变')}</div>`;
     if (conv.room.dmSettings?.[agent]) html += menuItemHtml('data-pick-reset', tr('恢复成和群聊一样'), '', false) + '<div class="menu-sep"></div>';
-  }
-  if (ai) {
-    html += `<div class="menu-note">${SCOPE_ICON}${tr('AI 自选：现在实际用 {tier}（你设的是 {own}）。手动选一个，就恢复成你设的。', {
-      tier: tierLabelFor(agent, room),
-      own: tierLabelFor(agent, owner),
-    })}</div>`;
-    html += menuItemHtml('data-pick-owner', tr('恢复成我设的（{tier}）', { tier: tierLabelFor(agent, owner) }), '', false) + '<div class="menu-sep"></div>';
   }
   html += `<div class="menu-section">${tr('模型')}</div>`;
   // 有分组的（Gemini 订阅里的 Gemini、Claude…）：每组前面加个小标题
@@ -6324,6 +5881,7 @@ function openModelMenu(agent, chip) {
   menu.style.maxHeight = `${Math.max(0, window.innerHeight - r.bottom - 18)}px`;
   menu.style.top = `${r.bottom + 6}px`;
   menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+  chip.setAttribute('aria-expanded', 'true');
   chip.classList.add('open');
   (menu.querySelector('[aria-checked="true"]') || menu.querySelector('.menu-item'))?.focus();
   reportDragRegions();
@@ -6333,7 +5891,8 @@ function closeModelMenu() {
   const menu = $('#model-menu');
   if (menu.hidden) return;
   menu.hidden = true;
-  document.querySelectorAll('.model-chip.open').forEach((c) => c.classList.remove('open'));
+  $('#model-trigger').setAttribute('aria-expanded', 'false');
+  $('#model-trigger').classList.remove('open');
   reportDragRegions();
 }
 
@@ -6342,7 +5901,6 @@ function pickFromMenu(item) {
   closeModelMenu();
   if (item.dataset.pickModel !== undefined) switchModel(agent, item.dataset.pickModel);
   else if (item.dataset.pickEffort !== undefined) switchEffort(agent, item.dataset.pickEffort);
-  else if (item.dataset.pickOwner !== undefined) resetAiTier(agent);
   else if (item.dataset.pickReset !== undefined) resetDmSettings(agent);
   else if (item.dataset.pickFresh !== undefined) freshAgent(agent, null);
   else if (item.dataset.pickFast !== undefined) {
@@ -6363,7 +5921,6 @@ async function switchFast(agent, on) {
   } catch (err) {
     toast(err.message);
   }
-  $('#model-switch')._html = null;
   renderShell();
 }
 
@@ -6462,7 +6019,7 @@ function renderWeChatSettings(info) {
   WECHAT.info = info;
   const pending = WECHAT_PENDING.has(info.status);
   const room = $('#wechat-room');
-  const rooms = S.rooms.filter((r) => !r.joint && !r.archivedAt);
+  const rooms = S.rooms.filter((r) => !r.archivedAt);
   if (info.managerTarget) rooms.unshift({ id: info.managerTarget, name: info.managerName || tr('总管 Bot') });
   const requestedRoom = info.bound || pending ? info.roomId : room.value || currentConv()?.roomId || (rooms.length === 1 ? rooms[0].id : '');
   room.replaceChildren(new Option(tr('选择一个聊天'), ''), ...rooms.map((r) => new Option(r.name, r.id)));
@@ -6545,7 +6102,6 @@ async function openSettings(tab = 'general') {
   const dlg = $('#dlg-settings');
   $('#quit-section').hidden = hasNative(); // Mac 应用按 ⌘Q 退出；Windows 和浏览器里在这里退出
   if (!dlg.open) {
-    $('#android-connection').hidden = !/ClawChatAndroid/i.test(navigator.userAgent);
     dlg.showModal();
     refreshWeChatSettings();
   }
@@ -6570,10 +6126,13 @@ async function openSettings(tab = 'general') {
     $('#set-data-dir').title = info.dataDir;
     $('#set-projects-dir').textContent = tilde(info.projectsDir);
     $('#set-projects-dir').title = info.projectsDir;
-    const ver = info.commit ? tr('{version}（{commit}）', { version: info.version, commit: info.commit }) : info.version;
+    const version = info.testBuild ? `${info.version} · Test ${info.testBuild}` : info.version;
+    const ver = info.commit ? tr('{version}（{commit}）', { version, commit: info.commit }) : version;
     $('#set-version').textContent = ver;
     $('#about-version').textContent = tr('版本 {version}', { version: ver });
-    $('#upd-title').textContent = `ClawChat ${info.version}`;
+    const appName = info.workbenchTest ? tr('ClawChat 测试版') : 'ClawChat';
+    $('#upd-title').textContent = `${appName} ${version}`;
+    $('[data-panel="about"] h3').textContent = appName;
     const repo = info.repo ? `<a href="${esc(info.repo)}" target="_blank" rel="noopener">${esc(info.repo.replace(/^https:\/\//, ''))}</a>` : tr('还没关联 GitHub 仓库');
     $('#set-repo').innerHTML = repo;
     $('#about-repo').textContent = info.repo ? info.repo.replace(/^https:\/\//, '') : '';
@@ -6593,7 +6152,9 @@ async function connectDesktopWorkspaces() {
   try {
     if ((await askConfirm({
       title: tr('连接桌面工作区…'),
-      text: tr('为当前 ClawChat 的群会话启用 Codex 项目登记，并连接 DeepSeek Harness 桌面。'),
+      text: S.workbenchTest
+        ? tr('允许测试群向本机的 Codex、Antigravity 和 DeepSeek Harness 桌面登记工作区。')
+        : tr('为当前 ClawChat 的群会话启用 Codex 项目登记，并连接 DeepSeek Harness 桌面。'),
       ok: tr('连接'),
     })) !== true) return;
     status.hidden = false;
@@ -6766,6 +6327,10 @@ async function checkForUpdate(show = false) {
   }
   setUpdateDot(res.ok && (res.behind > 0 || res.needsRestart), res);
   if (!show) return;
+  if (res.manualOnly) {
+    status.textContent = tr('测试版通过单独的测试安装包更新。');
+    return;
+  }
   if (!res.ok) {
     status.innerHTML = `<span class="error">${esc(res.error)}</span>`;
     return;
@@ -7019,7 +6584,6 @@ async function refreshSessionImages(roomId) {
     const before = sessionImages(roomId, 'gpt');
     S.sessionImages.set(roomId, Object.fromEntries(Object.entries(sessions).map(([a, s]) => [a, s.images || 0])));
     if (heavyLevel(before) !== heavyLevel(sessionImages(roomId, 'gpt')) && currentConv()?.roomId === roomId) {
-      $('#model-switch')._html = null;
       renderShell();
     }
   } catch {}
@@ -7042,6 +6606,15 @@ function fmtTokens(n) {
 }
 
 // 群设置里的「会话（记忆）」：每位记了多少（上下文用了多少、上限多少，ChatGPT 还有存着的图片）、什么时候该换，随时可以手动换
+function renderHandoffs(queue) {
+  const section = $('#session-handoffs');
+  section.hidden = !queue.length;
+  section.querySelector('ol').innerHTML = queue.map(({ from, to, status }) => {
+    const label = status === 'running' ? tr('正在交接') : status === 'paused' ? tr('等待重试') : tr('等待交接');
+    return `<li>${esc(tr('{from} 交给 {to}', { from: agentName(from), to: agentName(to) }))} · ${esc(label)}</li>`;
+  }).join('');
+}
+
 let sessionListRequest = 0;
 async function loadSessions(room) {
   const box = $('#session-list');
@@ -7049,8 +6622,9 @@ async function loadSessions(room) {
   const request = ++sessionListRequest;
   const current = () => request === sessionListRequest && S.editing === room.id;
   try {
-    const { sessions } = await api('GET', `/api/rooms/${room.id}/sessions`);
+    const { sessions, handoffs = [] } = await api('GET', `/api/rooms/${room.id}/sessions`);
     if (!current()) return;
+    renderHandoffs(handoffs);
     box.innerHTML = room.members
       .map((a) => {
         const s = sessions[a] || {};
@@ -7113,7 +6687,6 @@ async function saveProviderKey(id) {
     btn.textContent = tr('保存');
   }
   renderEngines();
-  $('#model-switch')._html = null; // 模型列表可能变了
   renderShell();
 }
 
@@ -7148,7 +6721,6 @@ async function saveApiKey() {
     btn.textContent = tr('保存');
   }
   renderEngines();
-  $('#model-switch')._html = null; // 模型列表可能变了
   renderShell();
 }
 
@@ -7200,8 +6772,7 @@ function fillModelOptions(room) {
 // 群设置里单独的「速度」分区：ChatGPT 在群里、当前模型支持快速模式才显示
 function refreshSpeedField() {
   const speed = fastSpeed('gpt', formField('modelGpt').value);
-  // 联合群里 ChatGPT 一律标准速度，这一栏选了也不生效，不显示
-  $('#speed-fields').hidden = speed === null || !formField('memberGpt').checked || !!roomById(S.editing)?.joint;
+  $('#speed-fields').hidden = speed === null || !formField('memberGpt').checked;
   if (speed === null) formField('fastGpt').value = '';
   formField('fastGpt').options[1].textContent = speed ? tr('快速 · 约 {speed} 倍速', { speed }) : tr('快速 · 更快');
   $('#speed-hint').textContent = speed
@@ -7222,20 +6793,17 @@ async function switchModel(agent, id, custom = false) {
   const conv = currentConv();
   if (!conv) return;
   if (id === CUSTOM_MODEL) {
-    $('#model-switch')._html = null;
     renderShell(); // 下拉框先退回当前模型，等自定义的试用通过再换
     openCustomModel(agent);
     return;
   }
   try {
-    // 从顶栏菜单手动选的：即使选的正好是老板原来那档，也要清掉 AI 自选档
-    await patchSettings(conv, { ...settingsPatch(conv, agent, 'model', id), custom: custom ? [agent] : [], resetAiTier: [agent] });
+    await patchSettings(conv, { ...settingsPatch(conv, agent, 'model', id), custom: custom ? [agent] : [] });
     const name = modelOptions(agent).find((o) => o.id === id)?.name || id;
     toast(tr('{name} 已切换到 {model}，下一轮生效{scope}', { name: agentName(agent), model: name, scope: scopeText(conv) }));
   } catch (err) {
     toast(err.message);
   }
-  $('#model-switch')._html = null; // 切换失败时让下拉框退回原来的选项
   renderShell();
 }
 
@@ -7245,10 +6813,9 @@ function syncMemberFields() {
   const members = AGENT_IDS.filter((a) => formField(fieldName('member', a)).checked && (!creating || configuredRoomMember(a)));
   updateMemberStates();
   if (!$('#clone-picker').hidden) renderClonePicker();
-  $('#btn-clone-add').hidden = noConfiguredMember || !!roomById(S.editing)?.joint;
-  // 加入方的「协作」归主持方管，不显示
-  $('#group-fields').hidden = members.length < 2 || roomById(S.editing)?.joint?.role === 'guest';
-  $('#room-avatar-fields').hidden = members.length < 2 && !roomById(S.editing)?.joint;
+  $('#btn-clone-add').hidden = noConfiguredMember;
+  $('#group-fields').hidden = members.length < 2;
+  $('#room-avatar-fields').hidden = members.length < 2;
 
   for (const a of AGENT_IDS) $(`#field-model-${a}`).hidden = !members.includes(a);
   refreshSpeedField();
@@ -7257,11 +6824,6 @@ function syncMemberFields() {
   hint.innerHTML = noConfiguredMember
     ? esc(tr('请先在「设置 → 程序与模型」连接成员。')) : compactRoomMembers() ? '' : memberHintHtml(members);
   hint.hidden = !hint.textContent.trim();
-  // 自己换档那一块：多开了成员就补一行；勾选变化只切显隐，不重置已经填的值
-  if (S.editing && !$('#auto-switch-fields')?.hidden) {
-    ensureAutoSwitchRows(roomById(S.editing));
-    syncAutoSwitchRows();
-  }
   return members;
 }
 
@@ -7298,7 +6860,7 @@ function memberHintHtml(members) {
 // 不然每建一个群都会多出一位同账号的 AI，不 @ 的时候容易和本体一起开工
 const configuredRoomMember = (a) => !!S.engines[AGENT_ENGINE[baseOf(a)]] && memberReady(a);
 
-const compactRoomMembers = () => !!S.editing && !roomById(S.editing)?.joint;
+const compactRoomMembers = () => !!S.editing;
 
 // 这位现在用不了的原因，供建群时的程序状态提示使用。
 function memberIssue(a) {
@@ -7392,15 +6954,14 @@ function fillModelRow(a) {
   if (baseOf(a) === 'gpt') refreshSpeedField();
 }
 
-// 群设置分页：成员 / 常规 / 模型 / 记忆 / 联合群。只是把已有的段落分页显示，保存时整张表单一起提交
-const ROOM_TAB_LABEL = { members: tr('成员'), general: tr('常规'), model: tr('模型'), memory: tr('记忆'), joint: tr('联合群') };
+// 群设置分页：成员 / 常规 / 模型 / 记忆。只是把已有的段落分页显示，保存时整张表单一起提交
+const ROOM_TAB_LABEL = { members: tr('成员'), general: tr('常规'), model: tr('模型'), memory: tr('记忆') };
 let roomTab = 'members';
 let roomTabsResize = null;
 
 function roomTabPages(room) {
   const pages = ['members', 'general', 'model'];
   if (room) pages.push('memory');
-  if (room?.joint) pages.push('joint');
   return pages;
 }
 
@@ -7572,15 +7133,15 @@ async function uploadRoomAvatar(event) {
 }
 
 function openDialog(room, preset = null) {
+  if (room?.archivedJoint) return;
   roomDialogVersion++;
   $('#btn-pick').disabled = $('#btn-pick-extra').disabled = false;
   S.editing = room ? room.id : null;
   roomTab = 'members';
   const d = room || { ...S.defaults, name: '', cwd: '', members: (preset || BASE_IDS).filter(configuredRoomMember) };
-  // 联合群里的成员一般用「节点:成员」的 key 存，自己这边的 id 从 jointMembers 里取
-  const ownMembers = room?.joint && room.jointMembers?.length ? room.jointMembers.filter((m) => m.mine).map((m) => m.agentId) : d.members;
-  const solo = !room?.joint && d.members.length === 1;
-  $('#dlg-title').textContent = room?.joint ? tr('联合群设置') : room ? (solo ? tr('聊天设置') : tr('群设置')) : tr('新建聊天');
+  const ownMembers = d.members;
+  const solo = d.members.length === 1;
+  $('#dlg-title').textContent = room ? (solo ? tr('聊天设置') : tr('群设置')) : tr('新建聊天');
   $('#btn-save').textContent = room ? tr('保存') : tr('创建');
   $('#btn-save').disabled = false;
   const del = $('#btn-delete');
@@ -7593,11 +7154,11 @@ function openDialog(room, preset = null) {
   $('#clone-picker').hidden = true;
   rebuildMembers();
   for (const a of AGENT_IDS) formField(fieldName('member', a)).checked = ownMembers.includes(a);
-  syncJointFields(room);
   $('#perm-win-hint').hidden = !IS_WIN;
   $('#session-fields').hidden = !room;
   if (room) {
     $('#session-list').innerHTML = `<div class="list-row"><span class="row-text"><small>${tr('读取中…')}</small></span></div>`;
+    renderHandoffs([]);
     loadSessions(room);
   }
   formField('name').value = d.name || '';
@@ -7619,12 +7180,10 @@ function openDialog(room, preset = null) {
   folderSel.value = room?.folder && S.folders.some((f) => f.id === room.folder) ? room.folder : '';
   fillModelOptions(room);
   syncMemberFields();
-  renderAutoSwitch(room);
   renderRoomTabs(room);
   $('#form-error').hidden = true;
   roomFormSnapshot.saved = roomFormSnapshot(); // 记下打开时的样子：换新会话后，没改过别的就顺手把窗口关掉
   $('#dlg-room').showModal();
-  if (room?.joint) checkPendingJointPairs(); // 设置打开时补查一下有没有等你同意的加入申请
   $('#dlg-room .sheet-body').scrollTop = 0; // 上次滚到底下关掉的：再打开（尤其是新建）从头显示成员和名字
   reportDragRegions();
   // 手机上不自动聚焦名字：一打开群设置就弹键盘，挡住大半个窗口；窗口自己拿焦点（showModal 会把焦点给第一个输入框）
@@ -7644,7 +7203,7 @@ function blurInDialog(dlg) {
 // 表单里带 name 的控件 FormData 会自动带上；不带 name 的（比如收纳组下拉框）要在这里手动补，以后加控件别漏了
 function roomFormSnapshot() {
   return JSON.stringify([...new FormData($('#room-form')), ['folder', $('#set-folder').value], ['extraDirs', extraWorkspacePaths()],
-    ['autoSwitch', autoSwitchFormState()], ['avatar', roomAvatarDraft]]);
+    ['avatar', roomAvatarDraft]]);
 }
 
 async function submitDialog(e) {
@@ -7669,28 +7228,13 @@ async function submitDialog(e) {
     fast: { gpt: !$('#speed-fields').hidden && formField('fastGpt').value === '1' },
   };
   body.folder = $('#set-folder').value || null; // 传 null 就是移出收纳组
-  if (S.editing && roomById(S.editing)?.joint) {
-    // 联合群没有项目文件夹和动手权限：别让服务端顺手建一个文件夹
-    delete body.cwd;
-    delete body.extraDirs;
-    delete body.agentWorkspaces;
-    delete body.permission;
-  }
   const btn = $('#btn-save');
   // 保存前先记下原来有哪些成员：改个群名、换个设置不该反复问「要不要装 Claude Code」
   const before = S.editing ? roomById(S.editing)?.members || [] : [];
-  const jointRoom = S.editing ? roomById(S.editing) : null;
-  if (!$('#room-avatar-fields').hidden && JSON.stringify(roomAvatarDraft) !== JSON.stringify(jointRoom?.avatar || null)) body.avatar = roomAvatarDraft;
-  if (jointRoom && !jointRoom.joint) body.autoSwitch = collectAutoSwitch(members);
+  const editingRoom = S.editing ? roomById(S.editing) : null;
+  if (!$('#room-avatar-fields').hidden && JSON.stringify(roomAvatarDraft) !== JSON.stringify(editingRoom?.avatar || null)) body.avatar = roomAvatarDraft;
   btn.disabled = true;
   try {
-    if (jointRoom?.joint) {
-      // 权限先存（服务端会核对文件夹）；改群名、成员这些再走普通 PATCH
-      if (!S.jointPolicy || S.jointPolicy.roomId !== S.editing) await loadJointPolicy(jointRoom);
-      const agents = collectJointPolicy();
-      if (!agents) throw new Error(tr('权限还没读取出来，请重新打开设置'));
-      await api('PUT', `/api/rooms/${S.editing}/joint/policy`, { agents });
-    }
     if (S.editing) {
       const { room } = await api('PATCH', `/api/rooms/${S.editing}`, body);
       S.rooms = S.rooms.map((r) => (r.id === room.id ? room : r));
@@ -8068,53 +7612,13 @@ function closeLightbox(restoreFocus = true) {
 }
 
 function bind() {
+  for (const history of [$('#messages'), $('#manager-history')]) {
+    history.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-copy-block]');
+      if (button) copyToClipboard(button, button.closest('.output-block').querySelector('pre > code').textContent);
+    });
+  }
   $('#btn-new').onclick = () => openDialog(null);
-  // 联合群（第一期）
-  $('#btn-joint-create-open').onclick = () => {
-    closeDialog($('#dlg-room'));
-    openJointCreate();
-  };
-  $('#btn-joint-create-cancel').onclick = () => closeDialog($('#dlg-joint-create'));
-  $('#btn-joint-create-ok').onclick = submitJointCreate;
-  $('#btn-joint-join-open').onclick = () => {
-    closeDialog($('#dlg-room'));
-    openJointJoin();
-  };
-  $('#btn-joint-join-cancel').onclick = () => closeDialog($('#dlg-joint-join'));
-  $('#btn-joint-join-ok').onclick = submitJointJoin;
-  $('#dlg-joint-join').addEventListener('close', () => {
-    clearTimeout(jointJoinPoll);
-    jointJoinPairId = '';
-  });
-  $('#btn-joint-copy').onclick = copyJointInvite;
-  $('#btn-joint-invite-close').onclick = () => closeDialog($('#dlg-joint-invite'));
-  $('#dlg-joint-invite').addEventListener('close', () => clearInterval(jointInviteTimer));
-  $('#btn-joint-invite').onclick = requestJointInvite;
-  $('#btn-joint-want-cancel').onclick = () => closeDialog($('#dlg-joint-want-file'));
-  $('#btn-joint-want-send').onclick = submitJointWantFile;
-  $('#btn-joint-action-no').onclick = () => answerJointApproval(false);
-  $('#btn-joint-action-yes').onclick = () => answerJointApproval(true);
-  $('#dlg-joint-action').addEventListener('cancel', (e) => e.preventDefault()); // 必须明确选同意或拒绝
-  $('#joint-confirm-all').onchange = () => {
-    const on = $('#joint-confirm-all').checked;
-    if (S.jointPolicy) for (const p of Object.values(S.jointPolicy.agents)) p.confirm = on;
-  };
-  $('#btn-joint-inbox').onclick = openJointInbox;
-  $('#btn-joint-leave').onclick = leaveJointRoom;
-  $('#btn-joint-approve-no').onclick = () => answerJointApprove(false);
-  $('#btn-joint-approve-yes').onclick = () => answerJointApprove(true);
-  $('#btn-joint-file-no').onclick = () => closeDialog($('#dlg-joint-file'));
-  $('#btn-joint-file-yes').onclick = approveJointFile;
-  $('#btn-joint-inbox-close').onclick = () => closeDialog($('#dlg-joint-inbox'));
-  document.addEventListener('click', (e) => {
-    if (e.target.closest('#btn-joint-invite-bar')) requestJointInvite();
-    if (e.target.closest('#btn-joint-want-file-bar')) openJointWantFile();
-    const rev = e.target.closest('[data-inbox-reveal]');
-    if (rev) {
-      const room = jointRoom();
-      if (room) api('POST', '/api/joint/files/inbox/reveal', { roomId: room.id, transferId: rev.dataset.inboxReveal }).catch((err) => toast(err.message));
-    }
-  });
   $('#btn-welcome-new').onclick = () => openDialog(null);
   document.querySelectorAll('[data-solo]').forEach((b) => (b.onclick = () => openDialog(null, [b.dataset.solo])));
   $('#btn-settings').onclick = () => currentConv() && openDialog(currentConv().room);
@@ -8363,7 +7867,7 @@ function bind() {
   }, { passive: false });
   list.addEventListener('touchend', () => endTouchDrag(true));
   list.addEventListener('touchcancel', () => endTouchDrag(false));
-  // 长按拖动时别弹菜单（安卓长按会触发右键菜单）：在捕获阶段拦下，群的右键菜单也不出来
+  // 长按拖动时别弹菜单（长按会触发右键菜单）：在捕获阶段拦下，群的右键菜单也不出来
   list.addEventListener('contextmenu', (e) => {
     if (!touch?.on) return;
     e.preventDefault();
@@ -8429,6 +7933,7 @@ function bind() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (!$('#ctx-menu').hidden && $('#ctx-menu').dataset.for === 'model') $('#model-trigger').focus();
       closeMenus();
       closeAtPanel();
     }
@@ -8455,12 +7960,16 @@ function bind() {
       // 菜单开着、又点了这个按钮：收起来（第二层的模型菜单开着也一样，别在上面再叠一层）
       if (!$('#model-menu').hidden) return void closeModelMenu();
       if (!$('#ctx-menu').hidden && $('#ctx-menu').dataset.for === 'model') return void closeMenus();
-      if (conv && !conv.dm) {
+      if (conv && !conv.room.archivedAt) {
+        if (conv.dm || conv.room.members.length === 1) {
+          openModelMenu(conv.dm || conv.room.members[0], modelMore);
+          return;
+        }
         const r = modelMore.getBoundingClientRect();
         const room = conv.room;
         openCtxMenu(
           modelAgents(room.members).map((a) => ({
-            label: `${agentLabel(a)} · ${tierLabelFor(a, convRoom(conv, a))}${aiTierFor(room, a, room) ? ` · ${tr('AI 自选')}` : ''}`,
+            label: `${agentLabel(a)} · ${tierLabelFor(a, room)}${room.fast?.[a] && fastSpeed(a, room.models?.[a]) !== null ? ` · ${tr('快速')}` : ''}`,
             icon: avatarHtml(a),
             act: () => openModelMenu(a, modelMore),
           })),
@@ -8468,6 +7977,9 @@ function bind() {
           Math.round(r.bottom + 6),
           'model',
         );
+        modelMore.setAttribute('aria-expanded', 'true');
+        modelMore.classList.add('open');
+        $('#ctx-menu .menu-item')?.focus();
       }
       return;
     }
@@ -8522,6 +8034,14 @@ function bind() {
     if (reply) startReply(Number(reply.dataset.reply));
     const copy = e.target.closest('[data-copy]');
     if (copy) copyMessage(Number(copy.dataset.copy), copy);
+    const brief = e.target.closest('[data-task-brief]');
+    if (brief && conv) openTaskBrief(conv.roomId, findMessage(Number(brief.dataset.taskBrief)));
+    const handoff = e.target.closest('[data-retry-handoff]');
+    if (handoff && conv) {
+      handoff.disabled = true;
+      api('POST', '/api/rooms/' + conv.roomId + '/retry-handoff', { id: handoff.dataset.retryHandoff })
+        .catch((err) => { toast(err.message); handoff.disabled = err.status === 409; });
+    }
     const edit = e.target.closest('[data-edit]');
     if (edit) startEdit(Number(edit.dataset.edit));
     if (e.target.closest('[data-edit-cancel]')) cancelEdit();
@@ -8535,8 +8055,6 @@ function bind() {
     else if (jump) jumpTo(Number(jump.dataset.jump));
     const resume = e.target.closest('[data-resume]');
     if (resume && !resume.disabled) resumeAgents(resume);
-    const sw = e.target.closest('[data-switch-agent]');
-    if (sw && !sw.disabled) answerSwitch(sw.dataset.switchAgent, sw.dataset.switchOk === '1', sw);
     const fresh = e.target.closest('[data-fresh]');
     if (fresh) freshAgent(fresh.dataset.fresh, fresh, $('#dlg-room').open ? S.editing : currentConv()?.roomId);
   });
@@ -8649,9 +8167,7 @@ function bind() {
   langSel.onchange = async () => {
     I18N.setPref(langSel.value);
     const next = langSel.value === 'system' ? I18N.systemLang() : langSel.value;
-    // 亲手选的就要告诉服务端：手机上界面语言和电脑上的语言可能不一样（手机按自己的系统语言显示），
-    // 所以哪怕界面上已经是这门语言，也要把「AI 回复用什么语言」改过来
-    await syncLang(next, true).catch(() => {});
+    await syncLang(next).catch(() => {});
     if (next === I18N.lang) return;
     location.reload(); // 整个界面按新语言重画
   };
@@ -8676,7 +8192,6 @@ function bind() {
     if (e.target.checked) askNotifyPermission();
   };
   $('#dlg-room').addEventListener('close', reportDragRegions);
-  $('#dlg-room').addEventListener('close', closeTierMenu);
   $('#session-list').addEventListener('click', async (e) => {
     const button = e.target.closest('[data-open-codex], [data-release-codex]');
     const roomId = S.editing;
@@ -8721,11 +8236,9 @@ function bind() {
     const picker = $('#clone-picker');
     if (!picker.hidden && !e.target.closest('#clone-picker, #btn-clone-add')) picker.hidden = true;
   });
-  // 窗口宽度变了、模型列表加载完下拉框变宽了，都要重新看看顶栏放不放得下
-  const headObserver = new ResizeObserver(() => requestAnimationFrame(fitHead));
-  headObserver.observe($('#room-head'));
-  headObserver.observe($('#model-switch'));
   window.addEventListener('resize', () => {
+    if ($('#ctx-menu').dataset.for === 'model') closeMenus();
+    closeModelMenu();
     clearTimeout(reportDragRegions.timer);
     reportDragRegions.timer = setTimeout(reportDragRegions, 100);
   });
@@ -8750,7 +8263,7 @@ function bind() {
   };
   $('#btn-restore-archive').onclick = () => {
     const conv = currentConv();
-    if (conv?.room.archivedAt) setRoomSidebarMark(conv.roomId, 'archive', false);
+    if (conv?.room.archivedAt && !conv.room.archivedJoint) setRoomSidebarMark(conv.roomId, 'archive', false);
   };
   $('#usage-mode').addEventListener('click', (event) => {
     const choice = event.target.closest('button')?.dataset.usageMode;
@@ -8834,13 +8347,6 @@ function bind() {
   $('#custom-model-form').addEventListener('submit', submitCustomModel);
   $('#btn-custom-cancel').onclick = () => closeDialog($('#dlg-model'));
   $('#dlg-model').addEventListener('close', reportDragRegions);
-  $('#model-switch').addEventListener('click', (e) => {
-    const chip = e.target.closest('[data-menu]');
-    if (!chip) return;
-    const again = chip.classList.contains('open');
-    closeModelMenu();
-    if (!again) openModelMenu(chip.dataset.menu, chip);
-  });
   // 「过程」展开时才把步骤画出来，并记住展开着（重画后保持展开）
   $('#messages').addEventListener(
     'toggle',
@@ -8921,6 +8427,11 @@ function bind() {
     if (ref && !ref.contains(e.relatedTarget)) hideFilePreview();
   });
   $('#scroller').addEventListener('click', (e) => {
+    const picture = e.target.closest('.md-picture, .file-ref[data-view]');
+    if (picture && !getSelection().toString()) {
+      openLightbox(picture.dataset.view, { name: picture.title, check: true });
+      return;
+    }
     const thumb = e.target.closest('.ref-thumbs img');
     if (thumb) return openLightbox(thumb.dataset.view, { name: thumb.alt, check: true });
     const ref = e.target.closest('.file-ref');
@@ -8930,6 +8441,15 @@ function bind() {
     openFileRef(ref);
   });
   $('#scroller').addEventListener('scroll', hideFilePreview, { passive: true });
+  $('#chat').addEventListener('error', (event) => {
+    const box = event.target.closest?.('.md-picture');
+    if (box) { event.target.hidden = true; box.querySelector('span').hidden = false; }
+  }, true);
+  $('#chat').addEventListener('keydown', (event) => {
+    if (event.target.matches('.file-ref[data-view]') && ['Enter', ' '].includes(event.key)) {
+      event.preventDefault(); event.target.click();
+    }
+  });
   new MutationObserver(checkFileRefs).observe($('#chat'), { childList: true, subtree: true });
   // 往上翻快到顶了：接上更早的一段；也可以点最上面的「更早的 N 条消息」
   $('#scroller').addEventListener('scroll', () => S.rendered?.from && $('#scroller').scrollTop < 400 && !$('#scrollbar').dragging?.() && loadEarlier(), { passive: true });
@@ -8977,17 +8497,19 @@ function bind() {
     const item = e.target.closest('.menu-item');
     if (item) pickFromMenu(item);
   });
-  $('#model-menu').addEventListener('keydown', (e) => {
-    const items = [...$('#model-menu').querySelectorAll('.menu-item')];
+  document.addEventListener('keydown', (e) => {
+    const menu = e.target.closest?.('#model-menu, #ctx-menu[data-for="model"]');
+    if (!menu || menu.hidden) return;
+    const items = [...menu.querySelectorAll('.menu-item')];
     const i = items.indexOf(document.activeElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
     } else if (e.key === 'Escape') {
       e.stopPropagation();
-      const anchor = $('#model-switch .model-chip.open');
       closeModelMenu();
-      anchor?.focus();
+      closeMenus();
+      $('#model-trigger').focus();
     }
   });
   document.addEventListener('pointerdown', (e) => {
@@ -9225,27 +8747,6 @@ function hideBoot() {
 setTimeout(hideBoot, 10000); // 兜底：十秒还没画好也不挡着
 
 
-// ---------------- 联合群（第一期界面） ----------------
-// 服务端数据形状（暂定，等主持方接口落地后对齐）：
-//   room.joint = { role:'host'|'guest', peerName, peerLogin, peerOnline, permission:'discuss' }
-//   room.jointMembers = [{ key, name, owner, base, online }]
-//   S.jointMembers[key] 由 state 里的 room.jointMembers 汇总而来，消息的 from 就是 key
-// 接口（约定）：POST /api/joint/join、GET /api/joint/join/:pairId、POST /api/rooms/:id/joint/invite、
-//   POST /api/joint/pair/:pairId/approve|reject、GET /api/joint/files/inbox、POST /api/joint/files/approve、POST /api/rooms/:id/joint/leave
-let jointInviteTimer = 0;
-let jointJoinPoll = 0;
-let jointJoinPairId = '';
-let jointFileReq = null;
-
-function jointRoom() {
-  const conv = currentConv();
-  return conv && !conv.dm ? conv.room : null;
-}
-
-function syncJointMembers() {
-  for (const room of S.rooms || []) for (const m of room.jointMembers || []) if (m?.key) S.jointMembers[m.key] = m;
-}
-
 // 输入框底部的快捷 @ 可横向滚动。右侧还有内容时才淡出。
 (() => {
   const tools = $('#group-tools');
@@ -9257,45 +8758,18 @@ function syncJointMembers() {
   fit();
 })();
 
-// 群标题下面那一条：对方老板在线状态、对方成员、讨论档、邀请入口
-// 快捷 @ 也显示联合群里对方的成员。
-function syncJointMentionChips(room) {
-  const tools = $('#group-tools');
-  if (!tools) return;
-  const want = new Map((room?.jointMembers || []).filter((m) => !m.mine && m.key).map((m) => [m.key, m]));
-  tools.querySelectorAll('[data-joint-chip]').forEach((el) => { if (!want.has(el.dataset.jointChip)) el.remove(); });
-  const all = tools.querySelector('.mention-chip[data-mention="所有人"]');
-  for (const [key, m] of want) {
-    if (tools.querySelector(`[data-joint-chip="${CSS.escape(key)}"]`)) continue;
-    const name = jointMemberDisplay(m);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'chip mention-chip';
-    btn.dataset.jointChip = key;
-    btn.dataset.who = key;
-    btn.title = `@${name}`;
-    btn.innerHTML = `${avatarHtml(key)}<span class="chip-name">@${esc(name)}</span>`;
-    btn.onclick = () => insertMention(name);
-    tools.insertBefore(btn, all || null);
-  }
-}
-
-// 底部 @ 快捷按钮同步头像和称呼，联合群保留「成员·主人」全名。
 function syncQuickMentions(room) {
   const tools = $('#group-tools');
   if (!tools) return;
-  for (const btn of tools.querySelectorAll('.mention-chip[data-who]:not([data-joint-chip])')) {
+  for (const btn of tools.querySelectorAll('.mention-chip[data-who]')) {
     const id = btn.dataset.who;
-    const m = room?.joint ? jointMemberOf(room, id) : null;
-    // 联合群里成员必须能在 jointMembers 里找到；数据没齐时宁可不显示，也不要露出没带主人的名字
-    btn.hidden = room?.joint ? !m : !(room?.members || []).includes(id);
-    if (!m && room?.joint) continue;
-    const label = m ? jointMemberDisplay(m) : agentName(id);
+    btn.hidden = !room?.members.includes(id);
+    const label = agentName(id);
     btn.dataset.mention = label;
     btn.title = `@${label}`;
     const name = btn.querySelector('.chip-name');
     if (name) name.textContent = `@${label}`;
-    const portrait = avatarHtml(m?.key || id);
+    const portrait = avatarHtml(id);
     if (btn._mentionAvatar !== portrait) {
       btn.querySelector('.avatar').outerHTML = portrait;
       btn._mentionAvatar = portrait;
@@ -9303,644 +8777,6 @@ function syncQuickMentions(room) {
   }
 }
 
-function renderJointBar() {
-  const bar = $('#joint-bar');
-  if (!bar) return;
-  const room = jointRoom();
-  const joint = room?.joint;
-  $('#chat').classList.toggle('joint', !!joint);
-  if (!joint || room.archivedAt) return void (bar.hidden = true);
-  const chip = (m) => `<span class="joint-chip${m.online === false ? ' off' : ''}" title="${esc(agentName(m.key))}">${avatarHtml(m.key)}<span class="joint-chip-name">${esc(agentName(m.key))}</span></span>`;
-  const list = room.jointMembers || [];
-  const mine = list.filter((m) => m.mine).map(chip).join('');
-  const theirs = list.filter((m) => !m.mine).map(chip).join('');
-  const line = (label, chips) => (chips ? `<span class="joint-line"><span class="joint-group">${label}</span>${chips}</span>` : '');
-  const peerText = joint.peerName ? `${esc(joint.peerName)}${joint.peerOnline === false ? ` · ${tr('离线')}` : ` · ${tr('在线')}`}` : tr('等对方加入…');
-  bar.innerHTML = `<span class="joint-badge">${tr('联合群')}</span><span class="joint-peer">${peerText}</span><span class="joint-perm">${tr('讨论档')}</span>${line(tr('我的'), mine)}${line(esc(joint.peerName || ''), theirs)}<span class="spacer"></span>${
-    joint.role === 'host' && !joint.peerNode ? `<button type="button" class="joint-link" id="btn-joint-invite-bar">${tr('邀请同事…')}</button>` : ''
-  }${joint.role === 'host' && joint.peerNode ? `<button type="button" class="joint-link" id="btn-joint-want-file-bar">${tr('向对方要文件…')}</button>` : ''}`;
-  bar.hidden = false;
-  document.documentElement.style.setProperty('--joint-bar-h', `${bar.offsetHeight}px`);
-}
-
-function openJointWantFile() {
-  const room = jointRoom();
-  const dlg = $('#dlg-joint-want-file');
-  if (!dlg || !room?.joint || room.joint.role !== 'host' || !room.joint.peerNode) return;
-  $('#joint-want-purpose').value = '';
-  $('#btn-joint-want-send').disabled = false;
-  dlg.showModal();
-  reportDragRegions();
-  setTimeout(() => $('#joint-want-purpose').focus(), 60);
-}
-
-async function submitJointWantFile() {
-  const room = jointRoom();
-  if (!room?.joint || room.joint.role !== 'host') return;
-  const purpose = $('#joint-want-purpose').value.trim();
-  const btn = $('#btn-joint-want-send');
-  btn.disabled = true;
-  try {
-    await api('POST', '/api/joint/files/request-to-peer', { roomId: room.id, purpose });
-    closeDialog($('#dlg-joint-want-file'));
-    toast(tr('已经向对方发出文件请求'));
-  } catch (err) {
-    toast(err.message, 5000);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-function openJointInvite({ code = '', expiresAt = 0, roomName = '' } = {}) {
-  const dlg = $('#dlg-joint-invite');
-  if (!dlg) return;
-  $('#joint-invite-code').textContent = code || '—';
-  $('#joint-invite-exp').textContent = '';
-  clearInterval(jointInviteTimer);
-  const tick = () => {
-    const left = Math.max(0, expiresAt - Date.now());
-    $('#joint-invite-exp').textContent = left ? tr('{n} 分钟后失效', { n: Math.max(1, Math.ceil(left / 60000)) }) : expiresAt ? tr('已失效，重新生成一个') : '';
-  };
-  tick();
-  if (expiresAt) jointInviteTimer = setInterval(tick, 30000);
-  dlg.dataset.room = roomName || '';
-  dlg.showModal();
-  reportDragRegions();
-}
-
-async function copyJointInvite() {
-  const text = $('#joint-invite-code').textContent.trim();
-  if (!text || text === '—') return;
-  try {
-    await navigator.clipboard.writeText(text);
-    toast(tr('邀请码已复制'));
-  } catch {
-    const el = $('#joint-invite-code');
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-    toast(tr('复制不了，已经选中，按 ⌘C 复制'));
-  }
-}
-
-async function requestJointInvite() {
-  const room = jointRoom();
-  if (!room) return;
-  try {
-    const res = await api('POST', `/api/rooms/${room.id}/joint/invite`);
-    openJointInvite({ code: res.code, expiresAt: res.expiresAt, roomName: room.name });
-  } catch (err) {
-    toast(err.message);
-  }
-}
-
-function jointOwnerName() {
-  return storeGet('clawchat.jointOwner') || '';
-}
-
-function jointMemberPickHtml(selected = null, idPrefix = 'joint-member') {
-  const ready = selected || BASE_IDS.filter(memberReady);
-  return BASE_IDS.map((a) => `
-    <label class="joint-pick-row">
-      <input type="checkbox" name="${idPrefix}" value="${esc(a)}"${ready.includes(a) ? ' checked' : ''}>
-      ${avatarHtml(a)}<span>${esc(agentName(a))}</span>
-      <small>${esc(memberIssue(a) || (a === 'api' ? tr('OpenAI 兼容平台') : ''))}</small>
-    </label>`).join('');
-}
-
-function openJointCreate() {
-  const dlg = $('#dlg-joint-create');
-  if (!dlg) return;
-  $('#joint-create-name').value = '';
-  $('#joint-create-owner').value = jointOwnerName();
-  $('#joint-create-members').innerHTML = jointMemberPickHtml(null, 'joint-create-member');
-  $('#btn-joint-create-ok').disabled = false;
-  dlg.showModal();
-  reportDragRegions();
-  setTimeout(() => $('#joint-create-name').focus(), 60);
-}
-
-async function submitJointCreate() {
-  const name = $('#joint-create-name').value.trim();
-  const ownerName = $('#joint-create-owner').value.trim();
-  const members = [...document.querySelectorAll('input[name="joint-create-member"]:checked')].map((x) => x.value);
-  if (!name) return toast(tr('先给联合群起个名字'));
-  if (!ownerName) return toast(tr('先填一下同事怎么称呼你'));
-  if (!members.length) return toast(tr('至少选一位自己的 AI 进去'));
-  storeSet('clawchat.jointOwner', ownerName);
-  const btn = $('#btn-joint-create-ok');
-  btn.disabled = true;
-  try {
-    const res = await api('POST', '/api/joint/rooms', { name, members, ownerName });
-    const room = res.room || res;
-    if (!room?.id) throw new Error(tr('没有建成功，请再试一次'));
-    if (!roomById(room.id)) S.rooms.unshift(room);
-    closeDialog($('#dlg-joint-create'));
-    closeDialog($('#dlg-room'));
-    if (room) await openConv(`g:${room.id}`);
-    try {
-      const inv = await api('POST', `/api/rooms/${room.id}/joint/invite`);
-      openJointInvite({ code: inv.code, expiresAt: inv.expiresAt, roomName: room.name });
-    } catch (err) {
-      toast(err.message);
-    }
-  } catch (err) {
-    toast(err.message, 5000);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-function openJointJoin() {
-  const dlg = $('#dlg-joint-join');
-  if (!dlg) return;
-  clearTimeout(jointJoinPoll);
-  jointJoinPairId = '';
-  $('#joint-join-code').value = '';
-  $('#joint-join-owner').value = jointOwnerName();
-  $('#joint-join-members').innerHTML = jointMemberPickHtml(null, 'joint-join-member');
-  $('#joint-join-status').hidden = true;
-  $('#joint-join-verify').hidden = true;
-  $('#btn-joint-join-ok').disabled = false;
-  dlg.showModal();
-  reportDragRegions();
-  setTimeout(() => $('#joint-join-code').focus(), 60);
-}
-
-function jointJoinStatus(text, bad = false) {
-  const el = $('#joint-join-status');
-  el.hidden = !text;
-  el.className = `hint${bad ? ' error' : ''}`;
-  el.textContent = text || '';
-}
-
-function showJointJoinVerify(code, pairId) {
-  jointJoinPairId = pairId || '';
-  const el = $('#joint-verify-code');
-  const s = String(code || '').replace(/\s+/g, '');
-  el.textContent = s.length === 6 ? `${s.slice(0, 3)} ${s.slice(3)}` : String(code || '—');
-  $('#joint-join-verify').hidden = false;
-  jointJoinStatus('');
-  clearTimeout(jointJoinPoll);
-  const poll = async () => {
-    if (!$('#dlg-joint-join').open || !jointJoinPairId) return;
-    try {
-      const res = await api('GET', `/api/joint/join/${encodeURIComponent(jointJoinPairId)}`);
-      if (res.status === 'approved' && res.roomId) {
-        closeDialog($('#dlg-joint-join'));
-        toast(tr('已经加入联合群'));
-        try {
-          applyState(await api('GET', '/api/state'));
-          if (roomById(res.roomId)) openConv(`g:${res.roomId}`);
-        } catch {}
-        return;
-      }
-      if (res.status === 'rejected') return jointJoinStatus(tr('对方拒绝了这个邀请'), true);
-      if (res.status === 'expired') return jointJoinStatus(tr('邀请码过期了，请对方重新生成一个'), true);
-    } catch (err) {
-      jointJoinStatus(err.message, true);
-      return;
-    }
-    jointJoinPoll = setTimeout(poll, 2000);
-  };
-  jointJoinPoll = setTimeout(poll, 1500);
-}
-
-async function submitJointJoin() {
-  const code = $('#joint-join-code').value.trim();
-  if (!/^clawchat-join:/.test(code)) return jointJoinStatus(tr('邀请码不对：应该是一串以 clawchat-join: 开头的文字'), true);
-  const ownerName = $('#joint-join-owner').value.trim();
-  const members = [...document.querySelectorAll('input[name="joint-join-member"]:checked')].map((x) => x.value);
-  if (!ownerName) return jointJoinStatus(tr('先填一下你在对方那里的称呼'), true);
-  if (!members.length) return jointJoinStatus(tr('至少选一位自己的 AI 进去'), true);
-  storeSet('clawchat.jointOwner', ownerName);
-  const btn = $('#btn-joint-join-ok');
-  btn.disabled = true;
-  jointJoinStatus(tr('正在联系对方…'));
-  try {
-    const res = await api('POST', '/api/joint/join', { code, ownerName, members });
-    showJointJoinVerify(res.check, res.pairId);
-  } catch (err) {
-    jointJoinStatus(err.message, true);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function checkPendingJointPairs() {
-  if ($('#dlg-joint-approve')?.open) return;
-  try {
-    const res = await api('GET', '/api/joint/pairs');
-    const p = (res.pairs || [])[0];
-    if (p) openJointApprove(p);
-  } catch {}
-}
-
-function openJointApproval(info = {}) {
-  const dlg = $('#dlg-joint-action');
-  if (!dlg || !info.approvalId) return;
-  S.jointApproval = info;
-  const room = roomById(info.roomId);
-  const from = info.from || room?.joint?.peerName || tr('对方');
-  const name = jointDisplayFor(room, info.agentId) || info.name || info.agentId;
-  $('#joint-action-title').textContent = tr('{from} 请 {name} 动手', { from, name });
-  const folder = info.folder || '';
-  $('#joint-action-body').innerHTML = `
-    ${info.text ? `<div class="joint-quote joint-action-quote">“${esc(info.text)}”<br><b>—— ${esc(from)}</b></div>` : ''}
-    ${folder ? `<div class="joint-folder-card"><span class="joint-file-icon">DIR</span><div><b>${esc(folder)}</b><small>${tr('对方只能在这个文件夹里改文件和跑命令')}</small></div></div>` : ''}
-    <p class="hint">${tr('这是对方 AI 发来的请求，只有你点「允许这一次」它才开始。停止按钮仍然只停你自己的 AI。')}</p>
-    <div class="joint-action-meta"><span>${tr('谁在等')}</span><b>${esc(from)}</b><small>${tr('对方的电脑')}</small></div>
-    <p class="hint">${tr('对方看不到这次操作之外的文件，也不会自动继续下一步；10 分钟不点会自动拒绝。')}</p>`;
-  if (!dlg.open) dlg.showModal();
-  reportDragRegions();
-}
-
-async function answerJointApproval(ok) {
-  const info = S.jointApproval;
-  if (!info) return;
-  S.jointApproval = null;
-  const no = $('#btn-joint-action-no');
-  const yes = $('#btn-joint-action-yes');
-  no.disabled = yes.disabled = true;
-  try {
-    await api('POST', `/api/joint/approvals/${encodeURIComponent(info.approvalId)}`, { approve: !!ok });
-    closeDialog($('#dlg-joint-action'));
-    toast(ok ? tr('已允许对方动手') : tr('已拒绝这次动手请求'));
-  } catch (err) {
-    toast(err.message);
-    closeDialog($('#dlg-joint-action'));
-  } finally {
-    no.disabled = yes.disabled = false;
-  }
-}
-
-async function checkPendingJointApprovals() {
-  if ($('#dlg-joint-action')?.open) return;
-  try {
-    const res = await api('GET', '/api/joint/approvals');
-    const a = (res.approvals || [])[0];
-    if (a) openJointApproval(a);
-  } catch {}
-}
-
-function jointPeerAvatar(info = {}) {
-  if (info.avatar && S.jointMembers?.[info.avatar]) return avatarHtml(info.avatar);
-  const ch = String(info.peerName || info.ownerName || '?').trim().slice(0, 1) || '?';
-  return `<span class="avatar av-peer">${esc(ch)}</span>`;
-}
-
-function openJointApprove(info = {}) {
-  const dlg = $('#dlg-joint-approve');
-  if (!dlg) return;
-  const peer = info.peerName || info.ownerName || '';
-  const agents = (info.agents || []).map((a) => {
-    const name = a.name || agentName(a.id);
-    return `<span class="joint-agent">${avatarHtml(a.base || a.id)}${esc(name.includes('·') ? name : `${name}·${peer}`)}</span>`;
-  }).join('');
-  const roomName = info.roomName || roomById(info.roomId)?.name || '';
-  $('#joint-approve-body').innerHTML = `
-    <div class="joint-approve-head">${jointPeerAvatar(info)}<div><b>${esc(info.peerName || info.ownerName || '')} 想加入「${esc(roomName)}」</b><small>Tailscale 账号 ${esc(info.peerLogin || info.login || '')} · 设备 ${esc(info.device || info.nodeName || '')}</small></div></div>
-    <div class="joint-verify"><div class="joint-verify-code">${esc(String(info.check || info.code || '').replace(/(\d{3})(\d{3})/, '$1 $2') || '—')}</div><p class="hint">和对方口头核对这个号码，确认是本人再同意。</p></div>
-    <div class="joint-agent-list">${agents}</div>
-    <p class="hint">第一期所有 AI 只能讨论、不能改文件；对方的 AI 在对方电脑上跑，记忆和额度不出本机。</p>`;
-  dlg.dataset.pairId = info.pairId || '';
-  dlg.showModal();
-  reportDragRegions();
-}
-
-async function answerJointApprove(ok) {
-  const id = $('#dlg-joint-approve').dataset.pairId;
-  try {
-    if (id) await api('POST', `/api/joint/pair/${encodeURIComponent(id)}/${ok ? 'approve' : 'reject'}`);
-    closeDialog($('#dlg-joint-approve'));
-    toast(ok ? tr('已同意对方加入') : tr('已拒绝'));
-  } catch (err) {
-    toast(err.message);
-  }
-}
-
-function jointFileSize(n) {
-  const size = Number(n) || 0;
-  if (!size) return '';
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / 1024 / 1024).toFixed(1)} MB`;
-}
-
-// snapshot 返回的 risk 是 { risk:'secret', reason }；老数据可能直接给字符串
-function jointFileDanger(f) {
-  const r = f?.risk;
-  return !!(f?.danger || r === 'secret' || r?.risk === 'secret');
-}
-
-function openJointFileRequest(req = {}) {
-  const dlg = $('#dlg-joint-file');
-  if (!dlg) return;
-  const room = roomById(req.roomId);
-  jointFileReq = {
-    ...req,
-    peerName: req.peerName || req.from || room?.joint?.peerName || '',
-    requester: req.requester || req.from || '',
-    toName: req.toName || room?.joint?.peerName || '',
-    toNode: req.toNode || req.node || room?.joint?.peerNode || '',
-    reqName: req.reqName || req.name || '',
-    reqSize: req.reqSize ?? req.size ?? 0,
-    purpose: req.purpose || '',
-    snap: req.snap || (req.file && req.file.staging ? req.file : null),
-  };
-  drawJointFileRequest();
-  if (!dlg.open) dlg.showModal();
-  reportDragRegions();
-}
-
-// 确认框里的内容：还没选文件时显示对方想要什么和「选择文件…」；选好以后显示快照、危险提示和确认按钮
-function drawJointFileRequest() {
-  const req = jointFileReq;
-  if (!req) return;
-  const f = req.snap;
-  const danger = !!f && jointFileDanger(f);
-  const onComputer = isLocalHost();
-  const biometric = !!(hasNative() && nativeCaps.biometric);
-  const wanted = req.reqName || '';
-  const size = jointFileSize(f ? f.size : req.reqSize);
-  const peer = req.peerName || '';
-  const body = $('#joint-file-body');
-  body.innerHTML = `
-    <div class="joint-approve-head">${jointPeerAvatar(req)}<div><b>${esc(peer)} 想从你这里取一个文件</b><small>由 ${esc(req.requester || peer)} 在群里提出</small></div></div>
-    ${req.purpose || req.quote ? `<div class="joint-quote">“${esc(req.purpose || req.quote)}”<br><b>—— ${esc(req.requester || peer)}${req.time ? `，${esc(req.time)}` : ''}</b></div>` : ''}
-    ${
-      f
-        ? `<div class="joint-file${danger ? ' danger' : ''}">
-      <span class="joint-file-icon">${esc((f.name || '').split('.').pop()?.toUpperCase().slice(0, 3) || 'FILE')}</span>
-      <span class="joint-file-meta"><b>${esc(f.name || '')}</b><small>${[f.path, size].filter(Boolean).map((x) => esc(String(x))).join(' · ')}</small></span>
-      ${danger ? `<span class="joint-file-tag">${esc(f.kind || tr('证书 / 私钥'))}</span>` : ''}
-    </div>`
-        : wanted
-          ? `<div class="joint-file"><span class="joint-file-icon">${esc(wanted.split('.').pop()?.toUpperCase().slice(0, 3) || 'FILE')}</span><span class="joint-file-meta"><b>${esc(wanted)}</b><small>${tr('对方想要的文件')}${size ? ` · ${size}` : ''}</small></span></div>`
-          : ''
-    }
-    ${f && danger ? `<div class="joint-warn"><b>这是证书私钥文件。</b>对方拿到后可以用它冒充你的服务或给它签名。请确认是对方本人、确实需要；发送后建议更换这份证书。</div>` : ''}
-    ${f && danger && !onComputer ? `<p class="hint warn-text">${tr('请到电脑上确认')}</p>` : ''}
-    ${f && danger && onComputer && biometric ? `<div class="joint-touchid">${uiIcon('fingerprint', 40)}<b>${tr('把手指放在 Touch ID 上')}</b><small>${tr('确认是你本人，才会把这份文件发出去')}</small></div>` : ''}
-    ${f && danger && onComputer && !biometric ? `<label class="form-row block joint-confirm"><span>${tr('输入文件名确认发送')}</span><input id="joint-file-confirm" autocomplete="off" spellcheck="false" placeholder="${esc(tr('输入上面的文件名'))}"></label>` : ''}
-    <div class="joint-file-pick">
-      ${!f && !onComputer ? `<span class="hint">${tr('传文件请在电脑上操作')}</span>` : ''}
-      ${onComputer ? `<button type="button" class="secondary" id="btn-joint-file-pick">${f ? tr('重新选择文件…') : tr('选择文件…')}</button>` : ''}
-      ${f && (onComputer || !danger) ? `<span class="hint">${tr('确认后只发这一个文件')}</span>` : ''}
-    </div>
-    <div class="joint-dest"><span>${tr('发送到')}</span><b>${esc(req.toName || peer)} 的电脑 · ClawChat 收件箱</b><small>${tr('经 Tailscale 加密传输，文件内容不经过任何 AI，只发这一个文件')}</small></div>`;
-  const pick = $('#btn-joint-file-pick');
-  if (pick) pick.onclick = chooseJointFile;
-  const yes = $('#btn-joint-file-yes');
-  yes.textContent = f && danger && biometric ? tr('Touch ID 确认') : tr('确认发送');
-  yes.hidden = !f || (danger && !onComputer);
-  yes.disabled = !f || (danger && !biometric);
-  if (f && danger && onComputer && !biometric) {
-    const input = $('#joint-file-confirm');
-    const sync = () => (yes.disabled = input.value !== (f.name || ''));
-    input.addEventListener('input', sync);
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
-  }
-}
-
-async function chooseJointFile() {
-  const req = jointFileReq;
-  if (!req) return;
-  const btn = $('#btn-joint-file-pick');
-  if (btn) btn.disabled = true;
-  try {
-    const path = await pickFile();
-    if (!path) return;
-    const snap = await api('POST', '/api/joint/files/snapshot', { path, roomId: req.roomId });
-    req.snap = snap;
-    drawJointFileRequest();
-  } catch (err) {
-    toast(err.message, 6000);
-  } finally {
-    const again = $('#btn-joint-file-pick');
-    if (again) again.disabled = false;
-  }
-}
-
-async function approveJointFile() {
-  const req = jointFileReq;
-  const f = req?.snap;
-  if (!req || !f) return toast(tr('先选择要发送的文件'), 5000);
-  const danger = jointFileDanger(f);
-  const biometric = danger && hasNative() && nativeCaps.biometric;
-  const confirmName = $('#joint-file-confirm')?.value || '';
-  if (danger && !isLocalHost()) return toast(tr('请到电脑上确认'), 5000);
-  if (danger && !biometric && confirmName !== (f.name || '')) return toast(tr('文件名对不上，没有发出去'), 5000);
-  const btn = $('#btn-joint-file-yes');
-  btn.disabled = true;
-  try {
-    let auth = null;
-    if (biometric) {
-      // 先拿一次性的确认串，再让 Mac 外壳按指纹签名；私钥不离开 Secure Enclave
-      const { message } = await api('POST', '/api/joint/files/biometric-challenge', { hash: f.hash, toNode: req.toNode });
-      const signed = await biometricSign(message);
-      if (!signed?.ok || !signed.sig || !signed.pub) throw new Error(signed?.error || tr('没有完成 Touch ID 确认，文件没有发出去'));
-      auth = { message, pub: signed.pub, sig: signed.sig };
-    }
-    const body = {
-      roomId: req.roomId,
-      staging: f.staging,
-      hash: f.hash,
-      size: f.size,
-      name: f.name,
-      toNode: req.toNode,
-    };
-    if (auth) body.auth = auth;
-    else if (danger) body.confirmName = confirmName;
-    await api('POST', '/api/joint/files/approve', body);
-    closeDialog($('#dlg-joint-file'));
-    toast(tr('文件已经发出去'));
-  } catch (err) {
-    toast(err.message || tr('文件没有发出去'), 5000);
-  } finally {
-    btn.disabled = danger && !biometric && confirmName !== (f.name || '');
-  }
-}
-
-function jointNodeOwner(node) {
-  const room = jointRoom();
-  const m = (room?.jointMembers || []).find((x) => x.node === node);
-  return m?.owner || node || '';
-}
-
-function renderJointInbox(items = []) {
-  const box = $('#joint-inbox-body');
-  if (!box) return;
-  if (!items.length) return void (box.innerHTML = `<p class="hint">${tr('还没有收到文件。对方发来的文件会放在这里，默认不给任何 AI 看。')}</p>`);
-  box.innerHTML = [...items]
-    .sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))
-    .map((it) => {
-      const size = jointFileSize(it.size);
-      const from = jointNodeOwner(it.fromNode);
-      const when = it.at ? fmtShort(it.at) : '';
-      return `<div class="joint-inbox-row"><span class="joint-file-icon">${esc((it.name || '').split('.').pop()?.toUpperCase().slice(0, 3) || 'FILE')}</span><span class="joint-file-meta"><b>${esc(it.name || '')}</b><small>${[from, when, size].filter(Boolean).map(esc).join(' · ')}</small></span><button type="button" class="secondary" data-inbox-reveal="${esc(it.transferId || '')}">${tr('在访达里显示')}</button></div>`;
-    })
-    .join('');
-}
-
-async function openJointInbox() {
-  const room = jointRoom();
-  const dlg = $('#dlg-joint-inbox');
-  if (!dlg || !room) return;
-  $('#joint-inbox-body').innerHTML = `<p class="hint">${tr('正在读取…')}</p>`;
-  if (!dlg.open) dlg.showModal();
-  reportDragRegions();
-  try {
-    const res = await api('GET', `/api/joint/files/inbox?roomId=${encodeURIComponent(room.id)}`);
-    renderJointInbox(res.items || []);
-  } catch (err) {
-    $('#joint-inbox-body').innerHTML = `<p class="hint error">${esc(err.message)}</p>`;
-  }
-}
-
-async function leaveJointRoom() {
-  const room = jointRoom();
-  if (!room) return;
-  const host = room.joint?.role === 'host';
-  const ok = await askConfirm({
-    title: host ? tr('解散联合群？') : tr('退出联合群？'),
-    text: host ? tr('解散以后对方就进不来了，这个群会恢复成只有你自己成员的普通群；本地的聊天记录不会被删。') : tr('退出以后这个群里就看不到对方的成员和消息了；本地的聊天记录不会被删。'),
-    ok: host ? tr('解散联合群') : tr('退出联合群'),
-  });
-  if (!ok) return;
-  try {
-    await api('POST', `/api/rooms/${room.id}/joint/leave`);
-    toast(tr('已经退出联合群'));
-    closeDialog($('#dlg-room'));
-  } catch (err) {
-    toast(err.message);
-  }
-}
-
-// 群设置里的联合群一节：只有联合群才显示；第一期只有「讨论档」
-async function loadJointPolicy(room) {
-  if (!room?.joint) return;
-  const id = room.id;
-  const list = $('#joint-policy-list');
-  if (list) list.innerHTML = `<p class="hint">${tr('正在读取权限…')}</p>`;
-  try {
-    const res = await api('GET', `/api/rooms/${id}/joint/policy`);
-    if (S.editing !== id) return;
-    S.jointPolicy = { roomId: id, engines: res.engines || [], agents: res.agents || {} };
-    renderJointPolicy();
-  } catch (err) {
-    if (S.editing === id && list) list.innerHTML = `<p class="hint error">${esc(err.message)}</p>`;
-  }
-}
-
-function renderJointPolicy() {
-  const room = roomById(S.editing);
-  const data = S.jointPolicy;
-  const list = $('#joint-policy-list');
-  if (!list || !room?.joint || !data || data.roomId !== room.id) return;
-  const ids = Object.keys(data.agents).sort((a, b) => {
-    const ia = AGENT_IDS.indexOf(a);
-    const ib = AGENT_IDS.indexOf(b);
-    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
-  });
-  if (!ids.length) {
-    list.innerHTML = `<p class="hint">${tr('这个联合群里还没有自己这边的 AI。')}</p>`;
-    $('#joint-confirm-all').checked = true;
-    return;
-  }
-  $('#joint-confirm-all').checked = ids.every((a) => data.agents[a].confirm !== false);
-  list.innerHTML = ids.map((id) => {
-    const p = data.agents[id];
-    const name = jointDisplayFor(room, id);
-    const folder = p.level === 'folder';
-    const note = p.available
-      ? tr('已验收')
-      : data.platformReady === false
-        ? tr('「指定文件夹」目前只在 Mac 上验收过，这台电脑先只能讨论')
-        : tr('这家 AI 还没验收，先只能讨论');
-    return `<div class="joint-policy-row" data-agent="${esc(id)}">
-      <div class="joint-policy-top">${avatarHtml(id)}
-        <div class="joint-policy-name"><b>${esc(name)}</b><small>${esc(note)}</small></div>
-        <div class="joint-level">
-          <button type="button" data-level="discuss"${folder ? '' : ' class="on"'}>${tr('讨论')}</button>
-          <button type="button" data-level="folder"${folder ? ' class="on"' : ''}${p.available && (isLocalHost() || p.folder) ? '' : ' disabled'}>${tr('指定文件夹')}</button>
-        </div>
-      </div>
-      ${folder ? `<div class="joint-policy-folder">${p.folder ? `<span class="path">${esc(p.folder)}</span>` : `<span class="none">${tr('还没选文件夹')}</span>`}${isLocalHost() ? `<button type="button" class="pick" data-pick>${p.folder ? tr('更改…') : tr('选择文件夹…')}</button>` : `<span class="none">${tr('在电脑上更改')}</span>`}</div>` : ''}
-    </div>`;
-  }).join('');
-  list.querySelectorAll('.joint-policy-row').forEach((row) => {
-    const id = row.dataset.agent;
-    row.querySelectorAll('[data-level]').forEach((b) => {
-      b.onclick = () => {
-        const p = data.agents[id];
-        if (b.dataset.level === 'folder' && !p.available) return;
-        p.level = b.dataset.level === 'folder' ? 'folder' : 'discuss';
-        renderJointPolicy();
-      };
-    });
-    const pick = row.querySelector('[data-pick]');
-    if (pick) pick.onclick = async () => {
-      try {
-        const path = await pickFolder();
-        if (!path) return;
-        const p = data.agents[id];
-        p.level = 'folder';
-        p.folder = path;
-        renderJointPolicy();
-      } catch (err) {
-        toast(err.message);
-      }
-    };
-  });
-}
-
-function collectJointPolicy() {
-  const data = S.jointPolicy;
-  if (!data) return null;
-  const confirm = $('#joint-confirm-all').checked;
-  const agents = {};
-  for (const [id, p] of Object.entries(data.agents)) {
-    agents[id] = { level: p.level === 'folder' ? 'folder' : 'discuss', folder: p.level === 'folder' ? p.folder : '', confirm };
-  }
-  return agents;
-}
-
-function syncJointFields(room) {
-  const sec = $('#joint-fields');
-  if (!sec) return;
-  const joint = room?.joint || null;
-  sec.hidden = !joint;
-  if (!joint) S.jointPolicy = null;
-  // 「新建联合群 / 加入联合群」只放在新建聊天里；改已有群时不再露出（普通群不能变成联合群）
-  const entry = $('#joint-entry-row');
-  if (entry) entry.hidden = !!room;
-  // 联合群不适用项目文件夹和普通群那三档动手权限
-  $('#perm-section').hidden = !!joint;
-  $('#cwd-row').hidden = !!joint;
-  $('#workspace-fields').hidden = !!joint;
-  $('#cwd-hint').hidden = !!joint;
-  // 加入方：群名、成员、协作这些由主持方管，这边改了也存不上，干脆灰掉，免得以为改上了
-  const guest = joint?.role === 'guest';
-  formField('name').disabled = guest;
-  document.querySelectorAll('#dlg-room .members input').forEach((el) => { el.disabled = guest; });
-  $('#group-fields').hidden = guest;
-  const auto = $('#auto-switch-fields');
-  if (auto) auto.hidden = !room || !!joint;
-  if (!joint) return void ($('#member-sub').textContent = tr('只选一位就是单聊'));
-  $('#joint-peer').textContent = joint.peerName || tr('等对方加入…');
-  $('#joint-self-name').textContent = joint.selfName || tr('我');
-  $('#joint-policy-summary').textContent = tr('每位 AI 单独设置');
-  $('#member-sub').textContent = guest ? tr('群名和成员由主持方管理') : tr('自己这边派谁进去');
-  loadJointPolicy(room);
-  $('#btn-joint-invite').hidden = joint.role === 'guest' || !!joint.peerNode;
-  $('#btn-joint-inbox').hidden = false;
-  $('#btn-joint-leave').hidden = false;
-  $('#btn-joint-leave').textContent = joint.role === 'host' ? tr('解散联合群') : tr('退出联合群');
-  $('#joint-hint').textContent = tr('对方的 AI 看不到你的私聊、别的群和本机文件；停止按钮各管各的。');
-}
 
 const messageHistory = bindMessageHistory({
   root: $('#message-history'),
@@ -9966,7 +8802,6 @@ async function init() {
   S.drafts = loadDrafts();
   loadAttachDrafts();
   syncLang(I18N.lang).catch(() => {});
-  if (hasNative()) native({ type: 'capabilities' });
   bind();
   applyPlatformText();
   applyTheme(Appearance.mode);
@@ -10004,19 +8839,13 @@ async function init() {
   else renderShell();
   if (!managerChatActive()) refreshManagerBot();
   bindMobileViewport();
-  window.addEventListener('resize', () => renderJointBar());
   hideBoot();
   connect();
-  // 启动时如果已有等确认的加入申请（页面关着时发来的），补弹一次
-  setTimeout(() => {
-    if (!document.querySelector('dialog[open]')) checkPendingJointPairs();
-  }, 1200);
-  setTimeout(() => {
-    if (!document.querySelector('dialog[open]')) checkPendingJointApprovals();
-  }, 1400);
   // 启动后悄悄查一次有没有新版本，之后每 10 分钟查一次
-  setTimeout(() => checkForUpdate(false), 5000);
-  setInterval(() => checkForUpdate(false), 10 * 60 * 1000);
+  if (!S.workbenchTest) {
+    setTimeout(() => checkForUpdate(false), 5000);
+    setInterval(() => checkForUpdate(false), 10 * 60 * 1000);
+  }
 }
 
 init();

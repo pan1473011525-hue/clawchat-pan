@@ -4,10 +4,11 @@ import Cocoa
 //      swift make-icon.swift --windows              重新生成 public/favicon.png 和 windows/ClawChat.ico
 // 图标原图是同目录的 icon-art.png，这里按各平台的图标规格裁切并缩放：
 // Mac 按系统图标的规格四周留边、圆角、带一点投影；Windows 和网页图标留边少一些，缩得很小时也饱满。
-// 换图标时替换 icon-art.png（1024×1024，直角画布），再运行一次 --windows，更新网页、安卓和 Windows 使用的图标。
+// 换图标时替换 icon-art.png（1024×1024，直角画布），再运行一次 --windows，更新网页和 Windows 使用的图标。
 
 let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let root = here.deletingLastPathComponent()
+let testIcon = CommandLine.arguments.dropFirst().contains("--workbench-test")
 guard let art = NSImage(contentsOf: here.appendingPathComponent("icon-art.png")) else {
     FileHandle.standardError.write("找不到 icon-art.png\n".data(using: .utf8)!)
     exit(1)
@@ -38,6 +39,18 @@ func render(_ px: Int, mac: Bool) -> Data {
     }
     shape.addClip()
     art.draw(in: tile)
+
+    if testIcon {
+        let band = NSRect(x: tile.minX, y: tile.minY, width: tile.width, height: tile.height * 0.26)
+        NSColor(srgbRed: 1, green: 0.73, blue: 0.18, alpha: 1).setFill()
+        NSBezierPath(rect: band).fill()
+        let text = NSAttributedString(string: "TEST", attributes: [
+            .font: NSFont.systemFont(ofSize: band.height * 0.77, weight: .heavy),
+            .foregroundColor: NSColor(white: 0.12, alpha: 1),
+        ])
+        let size = text.size()
+        text.draw(at: NSPoint(x: band.midX - size.width / 2, y: band.midY - size.height / 2))
+    }
 
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!

@@ -20,6 +20,16 @@ const event = (method, data) => send({ method, params: { threadId: sid, turnId: 
 const finish = (status = 'completed') => {
   if (!turn) return;
   const extra = extras.length ? `\n（中途收到 ${extras.length} 条新消息，最后一条：${extras.at(-1).slice(0, 3000)}）` : '';
+  if (scenario === 'diagnostics') {
+    event('thread/tokenUsage/updated', { tokenUsage: { last: { cachedInputTokens: 0 }, total: { cachedInputTokens: 719 } } });
+    event('thread/tokenUsage/updated', { turnId: '上一轮', tokenUsage: { last: { cachedInputTokens: 512 } } });
+    event('model/rerouted', { toModel: 'fixture-reported' });
+  }
+  if (scenario === 'native-grid' && status === 'completed') {
+    const item = { type: 'imageGeneration', id: 'native-grid-image' };
+    event('item/started', { item });
+    event('item/completed', { item: { ...item, status: 'completed', result: 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAN0lEQVR4nAXBMREAQAgEsZWAAoaSEgGIoEbJKUHJC/wEwPCgi4V0y47cSsG0zcao5kBrUuhK7wPE9Arh5+nICgAAAABJRU5ErkJggg==' } });
+  }
   if (['usage', 'compact'].includes(scenario)) event('thread/tokenUsage/updated', { tokenUsage: { last: { totalTokens: 42 }, total: { totalTokens: 100 }, modelContextWindow: 65536 } });
   if (status === 'completed' && scenario !== 'no-final') event('item/completed', { item: { type: 'agentMessage', id: 'final', phase: 'final_answer', text: text + extra } });
   const error = scenario === 'context-exceeded' ? { message: '发生错误', codexErrorInfo: 'contextWindowExceeded' } : { message: '假 Codex 这一轮失败' };

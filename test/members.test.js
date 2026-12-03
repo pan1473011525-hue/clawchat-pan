@@ -8,7 +8,26 @@ process.env.CLAWCHAT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-memb
 process.env.CODEX_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-codex-'));
 const { Store } = await import('../lib/store.js');
 const { Hub, parseMentions, splitReply, buildIntro } = await import('../lib/hub.js');
-const { AGENTS, addExtraMember, removeExtraMember, cloneRoom } = await import('../lib/agents.js');
+const { AGENTS, addExtraMember, removeExtraMember, cloneRoom, setMemberName, syncExtraMembers } = await import('../lib/agents.js');
+
+test('称呼设置返回已保存的称呼，多开成员和恢复原名各自独立', (t) => {
+  t.after(() => {
+    removeExtraMember('gemini2');
+    setMemberName('gemini', '');
+  });
+  assert.equal(AGENTS.gemini.customName, '');
+  assert.equal(setMemberName('gemini', ' 哈基米 ').customName, '哈基米');
+  assert.equal(addExtraMember('gemini').customName, '');
+  setMemberName('gemini2', '小助手');
+  syncExtraMembers();
+  assert.equal(AGENTS.gemini.customName, '哈基米');
+  assert.equal(AGENTS.gemini2.customName, '小助手');
+  assert.equal(AGENTS.gemini2.name, '小助手');
+  assert.equal(setMemberName('gemini', 'Gemini').customName, '');
+  assert.equal(setMemberName('gemini2', '').name, 'Gemini2');
+  syncExtraMembers();
+  assert.equal(AGENTS.gemini2.customName, '');
+});
 
 test('多开：再开一位 ChatGPT 就是 ChatGPT2，编号往后排，删了就没了', () => {
   const two = addExtraMember('gpt');
