@@ -220,7 +220,9 @@ function renderManagerConversation(view, toEnd = false) {
       ? (message.viaWeChat ? `<span class="manager-chat-caption">${esc(tr('微信'))}</span>` : '')
       : `<div class="msg-name">${esc(managerName())}</div>`;
     const tasks = message.request ? managerTaskList(message.request, open.has(message.request.id)) : '';
-    const text = message.text ? `<div class="bubble">${esc(message.text)}</div>` : '';
+    const fenced = !message.user && /^\s*```/m.test(message.text || '');
+    const text = fenced ? `<div class="bubble has-output-block">${mdCached(message.text)}</div>`
+      : message.text ? `<div class="bubble">${esc(message.text)}</div>` : '';
     const anchor = message.user ? ` data-manager-request="${esc(message.id)}"` : '';
     return `${time}<article class="msg manager-message ${message.user ? 'user' : 'agent'}" data-seq="${index}"${anchor} title="${esc(fmtTime(message.at))}">${avatar}
       <div class="msg-body">${caption}${imagesHtml(MANAGER_API, message.images)}${filesHtml(MANAGER_API, message.files)}${text}${tasks}</div>

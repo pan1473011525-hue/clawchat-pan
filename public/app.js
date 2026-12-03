@@ -873,7 +873,8 @@ function md(src) {
       i++;
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) buf.push(lines[i++]);
       i++;
-      out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`);
+      const label = esc(tr('复制此文本块'));
+      out.push(`<div class="output-block"><pre><code>${esc(buf.join('\n'))}</code></pre><button type="button" class="act-btn" data-copy-block title="${label}" aria-label="${label}">${COPY_ICON}</button></div>`);
       continue;
     }
     if (!line.trim()) {
@@ -1543,6 +1544,8 @@ async function saveUserProfile(field, value) {
   }
 }
 
+const savingMemberNames = new Set();
+
 function renderMemberNames() {
   const list = $('#agent-name-list');
   const ids = AGENT_IDS.filter((id) => S.agents[id] && (memberReady(id) || S.agents[id].customName));
@@ -1562,9 +1565,13 @@ function renderMemberNames() {
   if (html === list._html) return;
   setHtml(list, html);
   for (const form of list.querySelectorAll('form')) {
-    const draft = previous.get(form.dataset.memberName);
+    const id = form.dataset.memberName;
+    const draft = previous.get(id);
     const input = form.elements.memberName;
-    if (draft?.saved === input.defaultValue) input.value = draft.value;
+    form.querySelector('button').disabled = savingMemberNames.has(id);
+    if (draft && (savingMemberNames.has(id) || (draft.value !== draft.saved && draft.saved === input.defaultValue))) {
+      input.value = draft.value;
+    }
   }
 }
 
@@ -1582,22 +1589,26 @@ async function submitMemberName(event) {
   const form = event.target.closest('[data-member-name]');
   if (!form) return;
   event.preventDefault();
+  const id = form.dataset.memberName;
+  if (savingMemberNames.has(id)) return;
   const input = form.elements.memberName;
-  const button = form.querySelector('button');
-  if (button.disabled) return;
-  button.disabled = true;
+  const submitted = input.value;
+  const currentForm = () => $('#agent-name-list').querySelector(`[data-member-name="${CSS.escape(id)}"]`);
+  savingMemberNames.add(id);
+  form.querySelector('button').disabled = true;
   try {
-    const id = form.dataset.memberName;
-    const { agents } = await api('PATCH', `/api/members/${encodeURIComponent(id)}`, { name: input.value });
-    applyAgents(agents);
-    const current = $('#agent-name-list').querySelector(`[data-member-name="${CSS.escape(id)}"]`);
-    if (current) current.elements.memberName.value = agents[id].customName;
+    const { agents } = await api('PATCH', `/api/members/${encodeURIComponent(id)}`, { name: submitted });
+    applyAgents({ ...S.agents, [id]: agents[id] });
+    const field = currentForm()?.elements.memberName;
+    if (field && field.value === submitted) field.value = agents[id].customName ?? '';
     toast(tr('称呼已保存'));
   } catch (err) {
     toast(err.message);
-    input.focus();
+    currentForm()?.elements.memberName.focus();
   } finally {
-    button.disabled = false;
+    savingMemberNames.delete(id);
+    const current = currentForm();
+    if (current) current.querySelector('button').disabled = false;
   }
 }
 
@@ -3417,7 +3428,7 @@ function cleanCopyHtml(range) {
 }
 
 // 复制一条消息：带格式的那份（粘到备忘录、飞书、Word 里是加粗、列表的样子）+ 去掉记号的纯文字
-async function copyMessage(seq, btn) {
+function copyMessage(seq, btn) {
   const raw = cleanMentions(findMessage(seq)?.text || '');
   const text = mdToPlain(raw);
   const bubble = document.querySelector(`#messages .msg[data-seq="${seq}"] .bubble`);
@@ -3427,6 +3438,16 @@ async function copyMessage(seq, btn) {
     box.querySelectorAll('button, .avatar, img').forEach((el) => el.remove()); // 代码块上的按钮、@ 标签里的头像、图片（地址是本机的，粘到别处会裂）不要
     html = box.innerHTML;
   }
+  return copyToClipboard(btn, text, html);
+}
+
+async function copyToClipboard(btn, text, html = '') {
+  const reset = () => {
+    btn.classList.remove('on');
+    btn.innerHTML = COPY_ICON;
+    btn.title = btn.hasAttribute('data-copy-block') ? tr('复制此文本块') : tr('复制');
+    btn.setAttribute('aria-label', btn.title);
+  };
   try {
     if (html && window.ClipboardItem) {
       await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
@@ -3435,20 +3456,30 @@ async function copyMessage(seq, btn) {
     }
   } catch {
     // 老系统不让用剪贴板接口：退回到选中再复制
+    const previousFocus = document.activeElement;
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
     document.body.append(ta);
-    ta.select();
-    document.execCommand('copy');
-    ta.remove();
+    try {
+      ta.select();
+      if (!document.execCommand('copy')) throw new Error();
+    } catch {
+      clearTimeout(btn._copyTimer);
+      reset();
+      toast(tr('复制失败，请选中文字手动复制'));
+      return;
+    } finally {
+      ta.remove();
+      previousFocus?.focus({ preventScroll: true });
+    }
   }
+  clearTimeout(btn._copyTimer);
+  btn.classList.add('on');
   btn.innerHTML = COPIED_ICON;
   btn.title = tr('已复制');
-  setTimeout(() => {
-    btn.innerHTML = COPY_ICON;
-    btn.title = tr('复制');
-  }, 1500);
+  btn.setAttribute('aria-label', btn.title);
+  btn._copyTimer = setTimeout(reset, 1500);
 }
 
 function fitEditor(ta) {
@@ -7571,6 +7602,12 @@ function closeLightbox(restoreFocus = true) {
 }
 
 function bind() {
+  for (const history of [$('#messages'), $('#manager-history')]) {
+    history.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-copy-block]');
+      if (button) copyToClipboard(button, button.closest('.output-block').querySelector('pre > code').textContent);
+    });
+  }
   $('#btn-new').onclick = () => openDialog(null);
   $('#btn-welcome-new').onclick = () => openDialog(null);
   document.querySelectorAll('[data-solo]').forEach((b) => (b.onclick = () => openDialog(null, [b.dataset.solo])));

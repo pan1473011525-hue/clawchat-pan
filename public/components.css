@@ -139,6 +139,8 @@
   color: var(--text);
 }
 :root :is(.act-btn.on, #btn-find.on, .icon-btn[aria-pressed="true"]) { background: var(--accent-soft); color: var(--accent); }
+.output-block > .act-btn { margin: 5px 5px 0 0; border: 1px solid var(--ui-hairline); }
+.output-block > .act-btn.on { border-color: transparent; }
 .conv-item > .disclosure { width: 24px; height: 28px; margin-inline-end: -3px; cursor: pointer; }
 .conv-item > .disclosure:hover { background: var(--fill); }
 :root .prefs-close { top: 10px; left: 14px; }
@@ -559,7 +561,6 @@
   gap: 4px; min-width: 0; padding: 5px 4px 7px; border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius); background: var(--fill); text-align: center;
 }
-#manager-companion-style { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pixel-choice-specimen { display: flex; gap: 6px; align-items: center; }
 .pixel-choice-specimen > .companion-portrait { width: 28px; height: 28px; border-radius: 50%; background: var(--glass); }
 .pixel-choice-figure { position: relative; width: 48px; height: 48px; }

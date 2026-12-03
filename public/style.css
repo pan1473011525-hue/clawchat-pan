@@ -701,7 +701,11 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .bubble li { margin: 2px 0; }
 .bubble blockquote { margin: 0 0 0.68em; padding-left: 12px; border-left: 1px solid var(--ui-border); color: var(--muted); }
 .bubble code { font: 0.88em/1.5 var(--mono); background: var(--ui-code); padding: 1px 4px; border-radius: 4px; }
-.bubble pre { background: var(--ui-code); padding: 10px 12px; border-radius: 8px; overflow-x: auto; margin: 2px 0 0.68em; }
+.output-block {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
+  background: var(--ui-code); border-radius: 8px; margin: 2px 0 0.68em;
+}
+.output-block pre { padding: 10px 12px; overflow-x: auto; margin: 0; }
 .bubble pre code { background: none; padding: 0; white-space: pre; }
 .bubble a { color: var(--ui-link); text-decoration: underline; text-underline-offset: 0.15em; }
 .bubble hr { border: 0; border-top: 0.5px solid var(--ui-hairline); margin: 14px 0; }
@@ -952,6 +956,7 @@ img.manager-avatar { object-fit: cover; }
 .manager-empty { text-align: center; color: var(--muted); font-size: 13px; margin: 12vh 0 0; }
 .manager-chat-caption { color: var(--muted); font-size: 11px; margin: 0 4px 5px; }
 .manager-message .bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
+.manager-message .bubble.has-output-block { white-space: normal; }
 .manager-task-list { max-width: 100%; margin-top: 8px; padding: 8px 10px; border-radius: var(--ui-radius); background: var(--ui-group); font-size: 12px; overflow-wrap: anywhere; }
 .manager-task-list summary { color: var(--muted); cursor: pointer; }
 .manager-task-list ul { display: grid; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
