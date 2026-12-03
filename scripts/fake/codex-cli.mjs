@@ -4,8 +4,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 const args = process.argv.slice(2);
+const catalog = path.join(process.env.CLAWCHAT_HOME || '/tmp/clawchat-fake', 'fake-codex', 'models.json');
 const send = (ev) => process.stdout.write(`${JSON.stringify(ev)}\n`);
 if (args[0] === '--version') console.log(`codex-cli ${process.env.FAKE_CODEX_VERSION || '0.165.0'}-fake`);
+else if (args[0] === 'debug' && args[1] === 'models' && fs.existsSync(catalog)) {
+  process.stdout.write(fs.readFileSync(catalog));
+}
 else if (args[0] === 'login') {
   if (process.env.FAKE_CODEX_LOGGED_OUT) { console.error('Not logged in'); process.exitCode = 1; }
   else console.log('Logged in using ChatGPT (fake)');

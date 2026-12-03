@@ -7,8 +7,8 @@ import path from 'node:path';
 // 别读到老板本机真的 config.json
 process.env.CLAWCHAT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-providers-'));
 process.env.GLM_API_KEY = 'test-glm-key';
-const { saveConfig } = await import('../lib/store.js');
-const { PROVIDERS, providerKey, providerEnv, providerModel, providerModelArg, providerModels, setProviderModels } = await import('../lib/providers.js');
+const { saveConfig, readConfig } = await import('../lib/store.js');
+const { PROVIDERS, providerKey, providerEnv, providerModel, providerModelArg, providerModels, setProviderModels, fetchProviderModels } = await import('../lib/providers.js');
 
 const ds = PROVIDERS.deepseek;
 const glm = PROVIDERS.glm;
@@ -70,4 +70,21 @@ test('API 平台：换了接口地址，旧平台的在线模型目录不再用�
   assert.equal(providerModel(api, 'old-model'), null, '换了平台，旧目录作废');
   assert.equal(api.defaultModel, '', '默认型号也不能再取旧平台的');
   saveConfig({ apiBase: '' });
+});
+
+test('平台切换中晚到的模型目录写回请求发出的地址', async t => {
+  const a = 'https://fixture-a.invalid/v1', b = 'https://fixture-b.invalid/v1';
+  let finish;
+  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { finish = resolve; }));
+  const original = readConfig().apiBase;
+  t.after(() => saveConfig({ apiBase: original || '' }));
+  saveConfig({ apiBase: a });
+  const pending = fetchProviderModels(PROVIDERS.api, 'fixture');
+  saveConfig({ apiBase: b });
+  setProviderModels('api', [{ id: 'b-only' }]);
+  finish(Response.json({ data: [{ id: 'a-only' }] }));
+  await pending;
+  assert.deepEqual(providerModels(PROVIDERS.api).map(m => m.id), ['b-only']);
+  saveConfig({ apiBase: a });
+  assert.equal(PROVIDERS.api.defaultModel, 'a-only');
 });
