@@ -79,10 +79,11 @@ rl.on('line', (line) => {
     fs.writeFileSync(file, JSON.stringify(thread));
     reply(m.id, m.method === 'thread/name/set' ? {} : { thread: { ...thread, id: p.threadId } });
   }
-  // 文件夹档建会话前会读实际生效的配置，确认 MCP 全关了。
-  // FAKE_CODEX_RPC_SCENARIO=mcp-still-on 时假装还有一个开着的 MCP，用来测「拒绝开工」
+  // 回传已有文件时，按测试账户实际配置的服务名生成这一轮的覆盖。
   else if (m.method === 'config/read') {
-    const mcp = scenario === 'mcp-still-on' ? { leftover: { command: 'x', enabled: true } } : {};
+    const fixture = path.join(dir, 'mcp-servers.json');
+    const mcp = fs.existsSync(fixture) ? JSON.parse(fs.readFileSync(fixture, 'utf8'))
+      : scenario === 'mcp-still-on' ? { leftover: { command: 'x', enabled: true } } : {};
     reply(m.id, { config: { mcp_servers: mcp } });
   }
   else if (['thread/start', 'thread/resume', 'thread/fork'].includes(m.method)) {

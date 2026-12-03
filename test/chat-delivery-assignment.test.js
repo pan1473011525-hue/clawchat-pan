@@ -12,7 +12,7 @@ const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-del
 process.env.CLAWCHAT_HOME = path.join(root, 'data');
 const { Store } = await import('../lib/store.js');
 const { Hub } = await import('../lib/hub.js');
-const { AGENTS } = await import('../lib/agents.js');
+const { AGENTS, setMemberName } = await import('../lib/agents.js');
 const { existingDeliveryRequest, retrieveChatDelivery } = await import('../lib/chat-delivery.js');
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lKgAAAAASUVORK5CYII=', 'base64');
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -86,6 +86,122 @@ test('旧群重开，重复同一投递只进一次原会话，预览及原文�
   assert.deepEqual(last.inlineImages.map(x=>x.id),saved.map(x=>x.id));
   assert.equal(new Store().getMessages(room.id).filter(m=>m.deliveryId===last.deliveryId).length,1);
   hub.shutdown();
+});
+
+test('旧群中英文配置报错后改昵称重发只续一次原会话，成功后仍可主动再取', async t => {
+  const {store,room}=group(), ask='Codex，把现成的十六宫格发到群里', member=AGENTS.gpt.defaultName;
+  const previousName=AGENTS.gpt.customName || '';
+  setMemberName('gpt','小码');t.after(()=>setMemberName('gpt',previousName));
+  const dir=store.uploadsDir(room.id), id='a'.repeat(16)+'.png';
+  fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,id),png);
+  store.appendMessage(room.id,{from:'gpt',text:'十六宫格已完成。[原图](十六宫格.png)',inlineImages:[{path:'十六宫格.png',id,type:'image/png',original:true}]});
+  store.getState(room.id).sessions.gpt='old-thread';store.saveState(room.id);
+  for (const [i,prefix] of [member+' 出错了：',AGENTS.gpt.name+' ran into an error: '].entries()) {
+    store.appendMessage(room.id,{from:'user',to:['gpt'],text:ask});
+    store.appendMessage(room.id,{from:'system',text:prefix+'failed to load configuration: invalid transport\nin `mcp_servers."service'+i+'"`\n'});
+  }
+  const reopened=new Store(), calls=[];
+  const hub=new Hub(reopened,{run(agent,opts){
+    calls.push([agent,opts.session,opts.room.returnOnly,opts.onCodexImage]);
+    const result=calls.length===1 ? {ok:false,error:'模拟启动失败'} : {ok:true,session:opts.session,text:'收到。'};
+    return {kill(){},done:Promise.resolve({...result,steps:[]})};
+  }});
+  try {
+    const send=async()=>{hub.postUserMessage(room.id,ask);await idle(hub);};
+    await send();
+    const rows=reopened.getMessages(room.id);
+    assert.equal(calls.length,1);
+    assert.deepEqual(rows.at(-1).failedOrder,{agent:'gpt',seq:rows.at(-2).seq,retrieval:true});
+    await send();
+    assert.equal(calls.length,2);
+    assert.deepEqual(rows.at(-1).inlineImages.map(x=>x.id),[id]);
+    assert.equal(rows.at(-1).dm,undefined);
+    await send();
+    assert.deepEqual(calls,Array(3).fill(['gpt','old-thread',true,undefined]));
+    assert.equal(rows.filter(m=>m.deliveryId && m.inlineImages?.[0].id===id).length,2);
+  } finally {hub.shutdown();}
+});
+
+test('老板与本人的私聊和单成员旧会话没有 to，失败后重发均只回一次', async () => {
+  for (const single of [false,true]) {
+    const {store,room}=group(single?{members:['gpt']}:{});
+    const dm=single?null:'gpt',calls=[],ask='把现成的十六宫格发给我';
+    store.getState(room.id).sessions.gpt='saved-codex';store.saveState(room.id);
+    for (let i=0;i<2;i++) {
+      const failed=store.appendMessage(room.id,{from:'user',text:ask,...(dm&&{dm})});
+      store.appendMessage(room.id,{from:'system',text:'模拟原单启动失败',failedOrder:{agent:'gpt',seq:failed.seq,retrieval:true},...(dm&&{dm})});
+    }
+    const hub=new Hub(store,{run(agent,opts){calls.push([agent,opts.session,opts.room.returnOnly]);return {kill(){},done:Promise.resolve({ok:true,session:opts.session,text:'收到',steps:[]})};}});
+    try {
+      hub.postUserMessage(room.id,ask,[],dm);await idle(hub);
+      const rows=store.getMessages(room.id);
+      assert.deepEqual(calls,[['gpt','saved-codex',true]]);
+      assert.equal(rows.at(-2).to,undefined);
+      assert.equal(rows.at(-1).from,'gpt');
+      assert.equal(rows.at(-1).dm ?? null,dm);
+    } finally {hub.shutdown();}
+  }
+});
+
+test('没有本单失败回执、改了附件引用、换了私聊或中间有其他任务时，取件依旧分别处理', async () => {
+  const ask='Codex，把现成的十六宫格发到群里';
+  for (const kind of ['未失败','他人的报错','另一单失败','换了引用','换了私聊','带附件','中间有其他任务']) {
+    const {store,room}=group(), calls=[];
+    const append=m=>store.appendMessage(room.id,m);
+    const ref=append({from:'claude',text:'参考'});append({from:'user',text:ask,to:['gpt']});
+    if (kind!=='未失败') append({from:'system',text:(kind==='他人的报错'?AGENTS.claude.name:AGENTS.gpt.name)+' 出错了：failed to load configuration: invalid transport\nin `mcp_servers."tapnow"`',
+      ...(kind==='另一单失败' && {failedOrder:{agent:'gpt',seq:ref.seq,retrieval:true}})});
+    if (kind==='中间有其他任务') append({from:'user',text:'Codex，收到请回话',to:['gpt']});
+    const hub=new Hub(store,{run(agent,opts){calls.push([agent,!!opts.room.returnOnly]);return {kill(){},done:Promise.resolve({ok:true,text:'收到',steps:[]})};}});
+    try {
+      hub.postUserMessage(room.id,ask,[],kind==='换了私聊'?'gpt':null,kind==='换了引用'?{seq:ref.seq,from:ref.from,text:ref.text}:null,null,null,kind==='带附件'?[{name:'文档.txt',id:'a'.repeat(16)+'.txt',type:'text/plain'}]:[]);
+      await idle(hub);
+      assert.deepEqual(calls.filter(([,ret])=>ret),[['gpt',true],['gpt',true]],kind);
+      if (kind==='中间有其他任务') assert.ok(calls.some(([,ret])=>!ret));
+      if (kind==='换了私聊') assert.equal(store.getMessages(room.id).at(-1).dm,'gpt');
+    } finally {hub.shutdown();}
+  }
+});
+
+test('总管取件失败时已经排队的普通取件没有失败，旧版和新版重开均保留两单', async () => {
+  const ask='Codex，把现成的十六宫格发到群里', {store,room}=group();
+  let finish;
+  const held=new Hub(store,{run(){return {kill(){},done:new Promise(resolve=>{finish=resolve;})};}});
+  held.on('event',e=>{if(e.type==='message' && e.message.from==='system' && e.message.text.includes('invalid transport')) held.shutdown();});
+  const manager=held.postManagerTask(room.id,'gpt',ask,'manager-1',null,true);
+  held.postUserMessage(room.id,ask);
+  finish({ok:false,error:'failed to load configuration: invalid transport\nin `mcp_servers."tapnow"`',steps:[]});
+  await manager;
+  const history=new Store().getMessages(room.id);
+  assert.deepEqual(history.map(m=>m.from),['user','user','system']);
+  assert.deepEqual(history.at(-1).failedOrder,{agent:'gpt',seq:history[0].seq,retrieval:true});
+  for (const legacy of [false,true]) {
+    const copy=group(), calls=[];
+    for (const old of history) {
+      const row={...old};if (legacy) delete row.failedOrder;
+      copy.store.appendMessage(copy.room.id,row);
+    }
+    const hub=new Hub(new Store(),{run(agent,opts){calls.push([agent,opts.room.returnOnly]);return {kill(){},done:Promise.resolve({ok:true,text:'收到',steps:[]})};}});
+    try {
+      hub.postUserMessage(copy.room.id,ask);await idle(hub);
+      assert.deepEqual(calls,[['gpt',true],['gpt',true]],legacy?'旧回执':'新回执');
+    } finally {hub.shutdown();}
+  }
+});
+
+test('旧回执分两条送到时，只算一单完成，排队中其他文件的错误不能抵消新请求', async () => {
+  const {store,room}=group(), calls=[],ask='Codex，把现成的十六宫格发到群里';
+  const user=text=>store.appendMessage(room.id,{from:'user',text,to:['gpt']});
+  const first=user('Codex，汇报进度');user('Codex，把现成的海报发到群里');
+  for (const n of [0,1]) store.appendMessage(room.id,{from:'gpt',text:'汇报进度的答复',deliveryId:'prior/'+n});
+  user(ask);
+  store.appendMessage(room.id,{from:'system',text:AGENTS.gpt.name+' 出错了：failed to load configuration: invalid transport\nin `mcp_servers."tapnow"`'});
+  store.getState(room.id).cursors.gpt=first.seq;store.saveState(room.id);
+  const hub=new Hub(new Store(),{run(agent,opts){calls.push([agent,opts.room.returnOnly]);return {kill(){},done:Promise.resolve({ok:true,text:'收到',steps:[]})};}});
+  try {
+    hub.postUserMessage(room.id,ask);await idle(hub);
+    assert.deepEqual(calls,Array(3).fill(['gpt',true]));
+  } finally {hub.shutdown();}
 });
 
 test('回传原生十六宫格兼容无来源编号的老记录，直接取已有附件并区分同名路径', async () => {
