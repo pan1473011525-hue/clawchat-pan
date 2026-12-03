@@ -61,6 +61,8 @@ test('Windows 从桌面启动时兼顾内置 Node、最新的用户 Path 和 Cod
   assert.ok(dirs.includes(npm));
   assert.ok(dirs.includes(native));
   assert.ok(windowsAgentPath(env, home, '').split(';').includes(native));
+  const prefix = 'D:\\开发工具\\全局 npm';
+  assert.ok(windowsAgentPath({ ...env, NPM_CONFIG_PREFIX: prefix }, home, '').split(';').includes(prefix));
   const beforeInstall = { ...env, PATH: `${runtime};${system};${npm.toUpperCase()}` };
   assert.deepEqual(windowsAgentPath(beforeInstall, home, `${system};${native};${npm}`).split(';').slice(0, 4), [runtime, system, native, npm]);
   assert.deepEqual(windowsAgentPath(beforeInstall, home, `${system};${native}`).split(';').slice(0, 3), [runtime, system, native]);

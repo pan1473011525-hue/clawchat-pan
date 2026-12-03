@@ -1306,7 +1306,7 @@ function renderEngines() {
         ? tr('没找到')
         : loggedOut
           ? tr('没登录')
-          : e?.needsUpdate || (e?.error && !['workbuddy', 'doubao'].includes(key))
+          : e?.needsUpdate || (e?.error && !['dsh', 'workbuddy', 'doubao'].includes(key))
             ? tr('版本太旧')
             : tr('还没配好');
     const status = !e

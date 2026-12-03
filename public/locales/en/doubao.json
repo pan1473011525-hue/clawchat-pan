@@ -9,6 +9,7 @@
   "连接豆包 CLI 后显示可用模型": "Available models appear after connecting Doubao CLI",
   "要升级豆包 CLI": "Update Doubao CLI",
   "豆包 CLI 版本太旧，请更新到 2.38 或更新版本": "Update Doubao CLI to version 2.38 or later",
+  "已找到豆包 CLI，但未能启动": "Doubao CLI was found but could not start",
   "暂时读不到豆包 CLI 状态，请检查网络后重试": "Unable to read Doubao CLI status. Check your connection and try again.",
   "找不到豆包 CLI，请在「设置 → 程序与模型」安装": "Doubao CLI was not found. Install it in Settings → Programs & models.",
   "豆包 CLI 未能应用当前聊天的权限模式": "Doubao CLI could not apply this chat's permission mode",

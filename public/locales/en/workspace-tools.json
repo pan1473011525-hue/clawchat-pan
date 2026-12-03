@@ -36,6 +36,7 @@
   "请从列表中选择 DeepSeek-V4.1-Flash": "Select DeepSeek-V4.1-Flash from the list",
   "本次操作未获授权": "This request was declined",
   "找不到 DeepSeek Harness 的 dsh 命令": "Cannot find the DeepSeek Harness dsh executable",
+  "已找到 DeepSeek Harness，但内置 dsh 命令未能启动": "DeepSeek Harness was found, but its dsh command could not start",
   "DeepSeek Harness 的原会话正在另一处打开": "The original DeepSeek Harness session is open elsewhere",
   "DeepSeek Harness 的原会话正在另一处打开，将在当前工作区带着最近的聊天记录继续。": "The original DeepSeek Harness session is open elsewhere. Continuing in this workspace with recent chat history.",
   "{name} 的 ACP 连接已关闭": "The ACP connection to {name} closed",
