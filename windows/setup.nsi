@@ -174,17 +174,24 @@ Section "ClawChat"
   ${EndIf}
 
   SetOutPath "$INSTDIR\app"
-  CreateShortCut "$DESKTOP\ClawChat.lnk" "$INSTDIR\app\ClawChat.exe"
-  CreateShortCut "$SMPROGRAMS\ClawChat.lnk" "$INSTDIR\app\ClawChat.exe"
+  CreateShortCut "$DESKTOP\ClawChat.lnk" "$INSTDIR\app\ClawChat.exe" "" "$INSTDIR\app\public\clawchat-pan.ico" 0
+  CreateShortCut "$SMPROGRAMS\ClawChat.lnk" "$INSTDIR\app\ClawChat.exe" "" "$INSTDIR\app\public\clawchat-pan.ico" 0
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "ClawChat"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\app\ClawChat.exe",0'
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\app\public\clawchat-pan.ico",0'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   IfErrors install_failed
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\refresh-pinned-icons.exe "${REFRESH_ICONS}"
+  nsExec::Exec '"$PLUGINSDIR\refresh-pinned-icons.exe" "$INSTDIR\app\ClawChat.exe" "$INSTDIR\app\public\clawchat-pan.ico"'
+  Pop $0
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 5, w "$DESKTOP\ClawChat.lnk", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 5, w "$SMPROGRAMS\ClawChat.lnk", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 5, w "$INSTDIR\app\ClawChat.exe", p 0)'
   !insertmacro RemovePayload "$INSTDIR\previous"
   !insertmacro UnlockSetup
   Goto installed

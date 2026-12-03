@@ -94,6 +94,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
   '.jpg': 'image/jpeg',
   '.gif': 'image/gif',
@@ -1838,6 +1839,10 @@ async function api(req, res, url) {
 function serveStatic(res, pathname) {
   let file = path.normalize(path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname));
   if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, { error: 'forbidden' });
+  if (pathname === '/favicon.ico') {
+    const shellIcon = path.join(PUBLIC, 'clawchat-pan.ico');
+    file = fs.existsSync(shellIcon) ? shellIcon : path.join(PUBLIC, 'favicon.png');
+  }
   // 应用图标是 Mac 打包时生成的；没打过包（比如 Windows）就用仓库里自带的那张
   if (pathname === '/app-icon.png' && !fs.existsSync(file)) file = path.join(PUBLIC, 'favicon.png');
   fs.readFile(file, (err, data) => {
