@@ -835,8 +835,8 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .av-dsh::before { content: 'H'; font-weight: 650; font-size: 0.72em; }
 html.icon-dsh .av-dsh { background-color: white; background-image: var(--ds-icon, url('/icons/deepseek.png')); background-size: 112% 112%; }
 html.icon-dsh .av-dsh::before { content: none; }
-.av-doubao { background-color: color-mix(in srgb, #78ae6d 26%, var(--fill)); color: var(--text); }
-.av-doubao::before { content: '豆'; font-weight: 650; font-size: .78em; }
+.av-doubao { background: var(--accent-soft) url('/companions/doubao.png') center top / 133.333% auto no-repeat; image-rendering: pixelated; }
+html.icon-doubao .av-doubao { background: white url('/icons/doubao.png') center / 124% 124% no-repeat; image-rendering: auto; }
 .av-workbuddy { position: relative; background-color: #cdf1dd; color: #205b45; }
 .av-workbuddy::before {
   content: ''; position: absolute; inset: 26% 18%; border-radius: 23%;

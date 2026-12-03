@@ -363,6 +363,6 @@ npm run app     # 重新生成 ClawChat.app
 - `mac/`：原生外壳（WKWebView）和图标。图标原图是 `mac/icon-art.png`，换图后运行一次 `swift mac/make-icon.swift --windows`，更新网页和 Windows 使用的图标
 - `windows/`：Windows 安装程序、启动器和图标。用 `bash scripts/build-windows.sh` 构建独立安装包。
 
-Mac DMG 和 Windows 安装包会内置同一套已验收的成员头像。打包默认从 `~/.config/clawchat-pan/release-icons` 读取原图，换打包机时可用 `CLAWCHAT_LOCAL_ICON_DIR` 指向同一套素材。两边都用 `scripts/stage-release-icons.mjs` 核对文件名和 SHA-256，缺图或校验失败时停止构建。素材可从已修复的 0.7.96 Mac 安装包中取出，路径是 `ClawChat.app/Contents/Resources/Backend/public/icons`。
+Mac DMG 和 Windows 安装包会内置同一套已验收的成员头像。打包默认从 `~/.config/clawchat-pan/release-icons` 读取原图，换打包机时可用 `CLAWCHAT_LOCAL_ICON_DIR` 指向同一套素材。两边都用 `scripts/stage-release-icons.mjs` 核对文件名和 SHA-256。豆包也可使用应用内置的像素头像。打包素材位于 Mac 安装包的 `ClawChat.app/Contents/Resources/Backend/public/icons`。
 
 移动这个项目文件夹之后，要重新运行一次 `npm run app`，因为应用里记录的是项目的绝对路径。

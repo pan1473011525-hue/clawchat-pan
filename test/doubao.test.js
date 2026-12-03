@@ -17,6 +17,7 @@ fs.writeFileSync(path.join(bin, 'doubao.cmd'), '@echo off\r\n"node" "%~dp0doubao
 const { runAgent, which, loginEngine, AGENTS } = await import('../lib/agents.js');
 const { parseMentions, buildIntro } = await import('../lib/hub.js');
 const { detectDoubao, doubaoLoginQr } = await import('../lib/doubao.js');
+const testQr = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAAAAABWESUoAAAAFklEQVR4nGP4TwAwjCoYVTCqYKQqAAA/aPwuq5iY/wAAAABJRU5ErkJggg==', 'base64');
 after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
 test('豆包走官方 CLI 登录，目录只采用 CLI 返回的模型与思考档', async () => {
@@ -86,12 +87,31 @@ test('豆包扫码只从本次临时目录或原生登录目录读取当前的 P
   const lone = path.join(data, 'doubao_cli', 'doubao-cli-pc-login-display');
   fs.mkdirSync(lone, { recursive: true });
   fs.mkdirSync(temp);
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAAAAABWESUoAAAAFklEQVR4nGP4TwAwjCoYVTCqYKQqAAA/aPwuq5iY/wAAAABJRU5ErkJggg==', 'base64');
   const fallback = path.join(lone, 'qrcode.png');
   const foreign = path.join(data, 'qrcode.png');
-  fs.writeFileSync(fallback, png);
-  fs.writeFileSync(foreign, png);
+  fs.writeFileSync(fallback, testQr);
+  fs.writeFileSync(foreign, testQr);
   assert.equal(doubaoLoginQr('QR_IMAGE=' + foreign, temp, Date.now(), [data]), '');
   assert.equal(doubaoLoginQr('QR_IMAGE=' + fallback, temp, Date.now() + 60_000, [data]), '');
   assert.match(doubaoLoginQr('QR_IMAGE=' + fallback, temp, Date.now(), [data]), /^data:image\/png;base64,/);
+});
+
+test('Mac 豆包扫码识别同一个系统临时目录中新建的 Chromium 二维码', { skip: process.platform === 'win32' }, () => {
+  const temp = path.join(fixture, 'mac-temp', 'clawchat-doubao-login-example');
+  const chromium = 'org.chromium.Chromium.scoped_dir.Z0tzbO';
+  const pngAt = dir => {
+    const file = path.join(dir, 'qrcode.png');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, testQr);
+    return 'QR_IMAGE=' + file;
+  };
+  fs.mkdirSync(temp, { recursive: true });
+  const qr = pngAt(path.join(path.dirname(temp), chromium));
+  const outside = pngAt(path.join(fixture, 'other-temp', chromium));
+  const arbitrary = pngAt(path.join(path.dirname(temp), 'unrelated'));
+  assert.match(doubaoLoginQr(qr, temp, Date.now(), [], 'darwin'), /^data:image\/png;base64,/);
+  assert.equal(doubaoLoginQr(qr, temp, Date.now() + 60_000, [], 'darwin'), '');
+  assert.equal(doubaoLoginQr(qr, temp, Date.now(), [], 'win32'), '');
+  assert.equal(doubaoLoginQr(outside, temp, Date.now(), [], 'darwin'), '');
+  assert.equal(doubaoLoginQr(arbitrary, temp, Date.now(), [], 'darwin'), '');
 });
