@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {publicGoalMessage,workInstructions,ownerUpdate,outcomePatch,makeWork,updateWorkStep,publicWork,briefOf,mayDeliver,imageWork,cancelOnly} from '../lib/room-work.js';
 import {productionReturn} from '../lib/manager-media.js';
+import {groupSuggestion} from '../lib/room-work.js';
 
 const fixture=()=>{
   const state={},room={id:'isolated',members:['gpt','gemini']}, hub=new EventEmitter();
@@ -11,6 +12,13 @@ const fixture=()=>{
   const send=(text,to=['gpt'])=>publicGoalMessage(store,hub,room,{from:'user',text,to,seq:++seq});
   return {state,room,store,hub,send};
 };
+test('成员仅用阿拉伯数字列出方案时也会保存本轮公开建议', () => {
+  const {store, hub, room, send, state} = fixture();
+  const w = send('制作产品海报');
+  const reply = {seq:2, from:'gemini', text:'方案1：竹叶。方案2：溪流。'};
+  groupSuggestion(store,hub,room.id,w,reply);
+  assert.deepEqual(state.roomWorks[0].suggestion, {text:reply.text, seq:2});
+});
 test('长期有效的要求、同字段修改、局部删除和替换随本轮继续保留',()=>{
   const {send,state}=fixture();
   send('制作产品海报');

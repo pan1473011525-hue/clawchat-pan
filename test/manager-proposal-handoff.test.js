@@ -26,11 +26,44 @@ test('私聊开立的事项能读到后来署名的公开提案，区分提案�
   assert.equal(scopedMessages(m,room.id,'',{work:w}).some(r=>r.seq===p.seq),true);
   assert.equal(scopedMessages(m,room.id,'',{work:w}).some(r=>r.text.includes('提前讨论')),false);
   const chosen=selectedProposalOrder(m,room,'',instruction);assert.equal(chosen.chosen.seq,p.seq);assert.equal(chosen.worker,'gpt');
+  let plannerCalls = 0;
+  m.run = () => { plannerCalls++; throw new Error('隔离规划器故障'); };
   const id=m.submit(instruction);await until(()=>m.state.requests.some(r=>r.id===id&&['done','failed'].includes(r.state)));
-  const r=m.state.requests.find(r=>r.id===id);assert.equal(r.state,'done',r.reply);assert.deepEqual(r.tasks.map(t=>[t.agent,t.kind,t.role]),[['gpt','assignment','make']]);assert.equal(r.tasks[0].draftRequired,true);assert.equal(r.tasks[0].draftProposal.sourceSeq,p.seq);assert.match(r.tasks[0].text,/旧书循环/);assert.doesNotMatch(r.tasks[0].text,/屋顶风向|不能取/);assert.equal(calls[1].已核实的公开选项.来源消息,p.seq);
+  const r=m.state.requests.find(r=>r.id===id);assert.equal(r.state,'done',r.reply);assert.deepEqual(r.tasks.map(t=>[t.agent,t.kind,t.role]),[['gpt','assignment','make']]);assert.equal(r.tasks[0].draftRequired,true);assert.equal(r.tasks[0].draftProposal.sourceSeq,p.seq);assert.match(r.tasks[0].text,/旧书循环/);assert.doesNotMatch(r.tasks[0].text,/屋顶风向|不能取/);
+  assert.equal(plannerCalls,0);
+  assert.equal(calls.length,1,'只在首次筹备时规划');
   const current=workIn(st.getState(room.id),'');assert.equal(current.adoptedFrom.from,'gemini');assert.equal(current.adoptedFrom.seq,p.seq);
   m.configure({enabled:true,agent:'gpt',grants:[{roomId:room.id,read:false,assign:true,stop:false}]});
   const hidden=m.view('chat').requests.find(q=>q.id===id);assert.equal(hidden.result,'');assert.equal(hidden.reply,'');assert.equal(hidden.tasks[0].draftProposal,undefined);assert.doesNotMatch(JSON.stringify(hidden),/旧书循环/);assert.doesNotMatch(JSON.stringify(m.view('preview').last),/旧书循环/);
+});
+
+test('从识别到派单之间提案或版本变化时须重新确认，群里没有新派单', async t => {
+  for (const changed of ['source','version','author']) {
+    const f = setup(t), {m,st,room} = f;
+    await open(f);
+    const msg = st.appendMessage(room.id, {from:'gemini',text:proposals});
+    assert.equal(selectedProposalOrder(m,room,'',instruction).chosen.seq,msg.seq);
+    const before = st.getMessages(room.id).filter(r => r.managerTaskId).length;
+    let armed = true;
+    const roles = m.memory.roles.bind(m.memory);
+    m.memory.roles = (...args) => {
+      if (armed) {
+        armed = false;
+        queueMicrotask(() => {
+          if (changed === 'version') workIn(st.getState(room.id),'').version++;
+          if (changed === 'source') st.appendMessage(room.id,{from:'gemini',text:'方案一：江滩。方案二：红叶。'});
+          if (changed === 'author') msg.from = 'gpt';
+        });
+      }
+      return roles(...args);
+    };
+    const id=m.submit(instruction);
+    await until(()=>m.state.requests.some(r=>r.id===id&&['done','failed'].includes(r.state)));
+    const result=m.state.requests.find(r=>r.id===id);
+    assert.match(result.clarification,/重新确认/,changed);
+    assert.equal(result.tasks.length,0);
+    assert.equal(st.getMessages(room.id).filter(r=>r.managerTaskId).length,before);
+  }
 });
 
 test('组合命令、多事项、旧提案、缺权限及没有提出者姓名时不能强行恢复派单',async t=>{

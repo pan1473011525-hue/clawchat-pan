@@ -18,6 +18,162 @@ function setup(model=()=>({actions:[{type:'reply',text:'已登记。'}]}),worker
   m.configure({enabled:true,agent:'gpt',grants:[{roomId:room.id,read:true,assign:true,stop:true}]});
   return {m,h,st,room,close:()=>{m.close();h.shutdown();}};
 }
+test('同群的三句独立改口按消息序号写入，后一条模型回复即使先就绪也不能越过前一条', async t => {
+  const texts = ['再靠左一点', '再暖一点', '字数再少一点'];
+  const fields = ['composition', 'visual', 'length'];
+  const replies = texts.map(() => Promise.withResolvers());
+  const calls = [];
+  let inFlight = 0, peak = 0;
+  const f = setup(async data => {
+    const index = texts.indexOf(data.本轮原话);
+    calls.push({ index, version: data.当前事项[0].version });
+    peak = Math.max(peak, ++inFlight);
+    await replies[index].promise;
+    inFlight--;
+    return { kind: 'amend', workId: data.引用事项, field: fields[index], quote: texts[index], replace: true };
+  });
+  t.after(f.close);
+  const w = makeWork(f.st, f.h, f.room, {group:true, source:'邀请函', sourceId:'seed'});
+  // 同一批事件以 3、1、2 的顺序到达，数据库序号仍是 1、2、3。
+  const messages = texts.map(text => f.st.appendMessage(f.room.id, {from:'user', text}));
+  for (const i of [2, 0, 1]) f.h.publishMessage(f.room.id, messages[i]);
+  await wait(() => calls.length > 0);
+  replies[2].resolve();
+  replies[1].resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [{index:0, version:w.version}]);
+  replies[0].resolve();
+  await wait(() => !f.m.groupQueues.has(f.room.id));
+  const state = f.st.getState(f.room.id);
+  assert.equal(peak, 1);
+  assert.deepEqual(calls.map(c => c.version), [w.version, w.version+1, w.version+2]);
+  assert.deepEqual(state.roomWorks[0].requirements.map(n => n.text), texts);
+  assert.deepEqual(state.coordinationDecisions.map(d => [d.seq, d.version]),
+    messages.map((m, i) => [m.seq, w.version+i+1]));
+});
+
+test('另一群可以先完成，关闭后排队消息和迟到的结果都不写入', async t => {
+  const slow = Promise.withResolvers(), calls = [];
+  const f = setup(async data => {
+    calls.push(data.本轮原话);
+    if (data.本轮原话 === '再靠左一点') await slow.promise;
+    return {kind:'amend', workId:data.引用事项, field:'visual', quote:data.本轮原话};
+  });
+  t.after(f.close);
+  const other = f.st.createRoom({name:'另一个图册', members:['gpt','gemini'], cwd:f.room.cwd});
+  f.m.configure({enabled:true, agent:'gpt', grants:[f.room,other].map(r => ({roomId:r.id,read:true,assign:true,stop:false}))});
+  for (const r of [f.room,other]) makeWork(f.st,f.h,r,{group:true,source:'图册',sourceId:'seed'});
+  const post = (r, text) => f.h.post(r.id, {from:'user', text});
+  post(f.room, '再靠左一点');
+  post(f.room, '字数再少一点');
+  post(other, '再暖一点');
+  await wait(() => f.st.getState(other.id).coordinationDecisions?.length === 1);
+  f.m.close();
+  slow.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.m.groupQueues.size, 0);
+  assert.deepEqual(calls, ['再靠左一点','再暖一点']);
+  assert.equal(f.st.getState(f.room.id).coordinationDecisions?.length || 0, 0);
+});
+
+test('明确指令立即生效，较早的隐含改口只补自己的字段且不能覆盖后来同字段决定', async t => {
+  for (const [next, keep] of [['画幅改成4:3，暂停回传', true], ['构图改为靠右', false], ['构图右上角保留标志', true]]) {
+    const gate = Promise.withResolvers();
+    let reading = false;
+    const f = setup(async data => {
+      reading = true;
+      await gate.promise;
+      return {kind:'amend', workId:data.引用事项, field:'composition', quote:data.本轮原话, replace:true};
+    });
+    t.after(f.close);
+    makeWork(f.st,f.h,f.room,{group:true,source:'邀请函',sourceId:'seed'});
+    f.h.postUserMessage(f.room.id, '再靠左一点');
+    await wait(() => reading);
+    f.h.postUserMessage(f.room.id, next);
+    const before = f.st.getState(f.room.id).roomWorks[0];
+    if (next.includes('暂停回传')) assert.equal(before.allowReturn, false);
+    gate.resolve();
+    await wait(() => !f.m.groupQueues.has(f.room.id));
+    const after = f.st.getState(f.room.id).roomWorks[0];
+    assert.equal(after.lastSource, before.lastSource);
+    assert.equal(after.lastSeq, before.lastSeq);
+    assert.equal(after.requirements.some(n => n.text === '再靠左一点'), keep);
+    assert.ok(after.requirements.some(n => next.includes(n.text)));
+    if (next.includes('暂停回传')) assert.equal(after.allowReturn, false);
+  }
+});
+
+test('补记较早的构图要求后，后来明确派给成员且尚未开工的步骤沿用新版', async t => {
+  const gate = Promise.withResolvers(), started = Promise.withResolvers();
+  const f = setup(async data => {
+    started.resolve();
+    await gate.promise;
+    return {kind:'amend', workId:data.引用事项, field:'composition', quote:data.本轮原话, replace:true};
+  });
+  t.after(f.close);
+  makeWork(f.st,f.h,f.room,{group:true,source:'邀请函',sourceId:'seed'});
+  f.h.postUserMessage(f.room.id,'再靠左一点');
+  await started.promise;
+  const later = f.h.post(f.room.id,{from:'user',to:['gpt'],text:'画幅改成4:3，现在开始制作。'});
+  publicGoalMessage(f.st,f.h,f.room,later);
+  const queued = f.st.getState(f.room.id).taskPlan.steps.at(-1);
+  assert.equal(queued.status,'queued');
+  gate.resolve();
+  await wait(() => !f.m.groupQueues.has(f.room.id));
+  const {roomWorks,taskPlan} = f.st.getState(f.room.id);
+  const step = taskPlan.steps.find(s => s.id === queued.id);
+  assert.ok(roomWorks[0].requirements.some(n => n.text === '再靠左一点'));
+  assert.equal(step.status,'queued');
+  assert.ok(!step.superseded);
+  assert.equal(step.workVersion,roomWorks[0].version);
+  assert.ok(step.workVersion > queued.workVersion);
+});
+
+test('群聊入口点名开工会读到此前全部决定，等待期间按停止不会再唤醒成员', async t => {
+  for (const stop of [false,true]) {
+    const gate=Promise.withResolvers(),started=Promise.withResolvers(),runs=[],prompts=[];
+    const f=setup(async data=>{
+      started.resolve();
+      await gate.promise;
+      return {kind:'amend',workId:data.引用事项,field:'composition',quote:data.本轮原话,replace:true};
+    },(agent,p)=>{
+      prompts.push(p.prompt);
+      const step=f.st.getState(f.room.id).taskPlan?.steps.find(s=>s.agent===agent&&s.status==='running');
+      if(step)runs.push({version:step.workVersion,prompt:p.prompt});
+      return {ok:true,text:'已完成当前邀请函。'};
+    });
+    t.after(f.close);
+    makeWork(f.st,f.h,f.room,{group:true,source:'邀请函',sourceId:'seed'});
+    f.h.postUserMessage(f.room.id,'再靠左一点');
+    await started.promise;
+    await wait(()=>!f.h.runs.size);
+    f.h.postUserMessage(f.room.id,'请ChatGPT现在把画幅改成4:3。');
+    assert.equal(f.st.getState(f.room.id).taskPlan.steps.at(-1).status,'queued');
+    assert.equal(runs.length,0);
+    if(stop)f.h.stop(f.room.id,'gpt');
+    gate.resolve();
+    await wait(()=>!f.m.groupQueues.has(f.room.id));
+    if(stop){
+      assert.equal(runs.length,0);
+      assert.equal(f.st.getState(f.room.id).taskPlan.steps.at(-1).execution,'stopped');
+      const count=prompts.length;
+      f.h.postUserMessage(f.room.id,'ChatGPT，早上好。');
+      await wait(()=>prompts.length>count&&!f.h.runs.size);
+      assert.match(prompts.at(-1),/老板.*停|被.*停/);
+      assert.equal(runs.length,0);
+      assert.equal(f.st.getState(f.room.id).taskPlan.steps.at(-1).execution,'stopped');
+      continue;
+    }
+    await wait(()=>f.st.getState(f.room.id).taskPlan.steps.at(-1).status==='delivered');
+    const {roomWorks,taskPlan}=f.st.getState(f.room.id);
+    assert.equal(runs.length,1);
+    assert.match(runs[0].prompt,/再靠左一点/);
+    assert.equal(runs[0].version,roomWorks[0].version);
+    assert.equal(taskPlan.steps.at(-1).workVersion,roomWorks[0].version);
+    assert.ok(!taskPlan.steps.at(-1).superseded);
+  }
+});
+
 test('分开听取转述、质疑和确定的局部删改，不替老板开工',async t=>{
   const f=setup(),{m,h,st,room}=f;t.after(f.close);
   let w=makeWork(st,h,room,{group:true,source:'制作图册',sourceId:'g0',sourceSeq:0,update:{items:['青溪','松岭','云峰']}});

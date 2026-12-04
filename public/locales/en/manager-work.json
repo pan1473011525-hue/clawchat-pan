@@ -1,4 +1,8 @@
 {
+  "本版共 {total} 项，本次要求 {count} 项，当前匹配 {matched} 项。请点名所需项目，或确认发送本版全部。": "This revision has {total} items. You requested {count}, and {matched} match. Name the items you want or confirm sending the entire revision.",
+  "事项或提案来源已变化，请重新确认提案人和选中的那一项。": "The task or source proposal has changed. Please confirm the author and the selected option again.",
+  "本群的发布或回传尚未获准。": "Publication or delivery for this room is awaiting approval.",
+  "「{room}」{reason}": "“{room}” {reason}",
   "本轮有两个题材使用相同的原图，尚未发送。": "Two selected items use the same original image. No files were sent.",
   "当前没有待回传的文件。": "No files are waiting to be sent.",
   "有多项文件正在等待回传，请说明要取消哪项，或说全部取消回传。": "Several tasks have pending files. Say which one to cancel, or cancel all file deliveries.",

@@ -22,6 +22,44 @@ function fixture(){
   }
   return {run,state,record};
 }
+test('多群拦截只归因于实际受限群，正反顺序均保留每个群自己的原因和决定', () => {
+  const rooms = {a:{id:'a',name:'海棠组',members:['gpt','gemini']}, b:{id:'b',name:'松林组',members:['gpt','gemini']}};
+  function run(order,words,taskTexts) {
+    const states={a:{},b:{}},hub=new EventEmitter();
+    const store={getRoom:id=>rooms[id],getState:id=>states[id],getMessages:()=>[],saveState:(id,next)=>Object.assign(states[id],next)};
+    for(const room of Object.values(rooms))makeWork(store,hub,room,{group:true,source:'展览',sourceId:'seed'});
+    const request={id:'both',binding:'owner',text:[...words].map(([id,t])=>rooms[id].name+t).join('')};
+    const tasks=order.map(roomId=>({id:roomId,roomId,kind:'assignment',agent:'gpt',role:'make',text:taskTexts[roomId]}));
+    const result=prepareWork({store,hub,grant:()=>true},request,[],tasks,null,new Set(),null,words);
+    assert.ok(result?.selection);
+    result.apply();
+    assert.deepEqual(Object.values(states).map(s=>s.taskPlan.steps.length),[0,0]);
+    return {states,reply:result.clarify};
+  }
+  const words=new Map([['a','先筹备路线，等我选定才起草。'],['b','先不要发布到群里。']]);
+  const jobs={a:'起草展厅讲解正文。',b:'将成稿发布到群里。'};
+  const first=run(['a','b'],words,jobs),second=run(['b','a'],words,jobs);
+  assert.equal(first.reply,second.reply);
+  assert.match(first.reply,/海棠组.*等你明确开始.*\n.*松林组.*发布或回传/);
+  for(const {states} of [first,second]){
+    assert.equal(states.a.roomWorks[0].preparationAuthority,'prepare');
+    assert.equal(states.b.roomWorks[0].publicationHeld,true);
+    assert.doesNotMatch(JSON.stringify(states.a),/松林组|发布到群里/);
+    assert.doesNotMatch(JSON.stringify(states.b),/海棠组|筹备路线/);
+  }
+  for(const order of [['a','b'],['b','a']]){
+    const alone=run(order,words,{...jobs,b:'整理展览备选题目。'});
+    assert.match(alone.reply,/海棠组/);
+    assert.doesNotMatch(alone.reply,/松林组/);
+    for(const comma of ['','，']){
+      const both=run(order,new Map([['a','和'],['b',comma+'都只记录本轮清单，不要派单。']]),jobs);
+      assert.match(both.reply,/海棠组.*已记住选项.*\n.*松林组.*已记住选项/);
+      assert.equal(both.states.a.roomWorks[0].preparationAuthority,'record');
+      assert.equal(both.states.b.roomWorks[0].preparationAuthority,'record');
+    }
+  }
+});
+
 const body=['gpt','make','请立即起草展厅讲解词并交稿。'];
 const disguised=['gpt','plan','先整理备选，再写出可用的正文。'];
 test('待老板选路线或明确暂缓正文时，误报的制作和写在计划步骤里的正文都不能入队',()=>{
