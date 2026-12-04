@@ -837,6 +837,8 @@ html.icon-dsh .av-dsh { background-color: white; background-image: var(--ds-icon
 html.icon-dsh .av-dsh::before { content: none; }
 .av-doubao { background: var(--accent-soft) url('/companions/doubao.png') center top / 133.333% auto no-repeat; image-rendering: pixelated; }
 html.icon-doubao .av-doubao { background: white url('/icons/doubao.png') center / 124% 124% no-repeat; image-rendering: auto; }
+.av-kimi { background: var(--accent-soft) url('/companions/kimi.png') center top / 133.333% auto no-repeat; image-rendering: pixelated; }
+html.icon-kimi .av-kimi { background: #080808 url('/icons/kimi.png') center / cover no-repeat; image-rendering: auto; }
 .av-workbuddy { position: relative; background-color: #cdf1dd; color: #205b45; }
 .av-workbuddy::before {
   content: ''; position: absolute; inset: 26% 18%; border-radius: 23%;

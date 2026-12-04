@@ -8,6 +8,9 @@ APP_ID=local.clawchat.app
 EXECUTABLE=ClawChat
 TEST_FLAG=
 TEST_BUILD=
+CHANNEL=workbench-test
+TEST_PORT=17317
+TEST_HOME=.clawchat-workbench-test
 if [[ "${1:-}" == "--workbench-test" ]]; then
   TEST_FLAG="$1"
   TEST_BUILD=7
@@ -15,9 +18,19 @@ if [[ "${1:-}" == "--workbench-test" ]]; then
   APP_ID=local.clawchat.workbench-test
   EXECUTABLE=ClawChatWorkbenchTest
   shift
+elif [[ "${1:-}" == "--manager-work-test" ]]; then
+  TEST_FLAG=--workbench-test
+  TEST_BUILD=7
+  APP_NAME="ClawChat 总管测试版"
+  APP_ID=local.clawchat.manager-work-test
+  EXECUTABLE=ClawChatManagerTest
+  CHANNEL=manager-work-test
+  TEST_PORT=17427
+  TEST_HOME=.clawchat-manager-work-test
+  shift
 fi
 if [ "$#" -ne 2 ]; then
-  echo "用法：bash scripts/build-dmg.sh [--workbench-test] <输出.dmg> <Node.js 运行时目录>" >&2
+  echo "用法：bash scripts/build-dmg.sh [--workbench-test | --manager-work-test] <输出.dmg> <Node.js 运行时目录>" >&2
   exit 2
 fi
 OUTPUT="$1"
@@ -83,12 +96,12 @@ cp -X "$ROOT/scripts/connect-harness-desktop.mjs" "$ROOT/scripts/finish-release.
 cp -X "$WORK/ClawChat.iconset/icon_256x256.png" "$BACKEND/public/app-icon.png"
 if [[ -n "$TEST_FLAG" ]]; then
   cp -X "$BACKEND/public/app-icon.png" "$BACKEND/public/favicon.png"
-  "$BIN/node" --input-type=commonjs - "$BACKEND" "$TEST_BUILD" <<'TEST_MANIFEST'
+  "$BIN/node" --input-type=commonjs - "$BACKEND" "$TEST_BUILD" "$CHANNEL" "$APP_NAME" <<'TEST_MANIFEST'
 const fs = require('node:fs');
 const path = require('node:path');
 for (const [name, changes] of [
-  ['package.json', { clawchatChannel: 'workbench-test', clawchatTestBuild: Number(process.argv[3]) }],
-  ['public/manifest.json', { name: 'ClawChat 测试版', short_name: 'ClawChat Test' }],
+  ['package.json', { clawchatChannel: process.argv[4], clawchatTestBuild: Number(process.argv[3]) }],
+  ['public/manifest.json', { name: process.argv[5], short_name: 'ClawChat Test' }],
 ]) {
   const file = path.join(process.argv[2], name);
   const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -123,14 +136,14 @@ plutil -lint "$APP/Contents/Info.plist"
 ln -s /Applications "$VOLUME/Applications"
 if [[ -n "$TEST_FLAG" ]]; then
 cat > "$VOLUME/安装说明.txt" <<TEST_INSTRUCTIONS
-ClawChat 工作台测试版 · Test $TEST_BUILD
+$APP_NAME · Test $TEST_BUILD
 
-把「ClawChat 测试版」拖到「Applications」，然后从「应用程序」打开它。Dock 图标下方有黄色 TEST 标识，可与 ClawChat 正式版同时运行。
+把「${APP_NAME}」拖到「Applications」，然后从「应用程序」打开它。Dock 图标下方有黄色 TEST 标识，可与 ClawChat 正式版同时运行。
 本包适用于 Apple 芯片 Mac，需要 macOS 13.5 或更新版本。
 
-本地服务使用 127.0.0.1:17317。聊天、设置、日志保存在 ~/.clawchat-workbench-test，默认新建的项目放在其中的 projects 文件夹。从之前的工作台测试版升级后可以继续使用原有群聊和记录。
+本地服务使用 127.0.0.1:${TEST_PORT}。聊天、设置、日志保存在 ~/${TEST_HOME}，默认新建的项目放在其中的 projects 文件夹。本通道可与正式版并存，同通道升级会保留测试记录。
 本机安装的 AI 命令行、订阅登录和你手动选择的已有项目文件夹可以由两版共用。用默认的新项目文件夹即可单独测试。
-更新测试版时，退出「ClawChat 测试版」，用后续测试安装包替换同名应用。
+更新测试版时，退出「${APP_NAME}」，用后续测试安装包替换同名应用。
 TEST_INSTRUCTIONS
 else
 cat > "$VOLUME/安装说明.txt" <<'INSTRUCTIONS'

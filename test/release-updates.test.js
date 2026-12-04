@@ -46,6 +46,59 @@ test('正式安装包按数字版本、系统及架构选择', async () => {
   await assert.rejects(checkRelease('0.7.96', { key, platform: 'win32', arch: 'arm64', fetcher: githubFixture() }), /0\.7\.100/);
 });
 
+test('检查正式版本时重试 GitHub 请求超时和签名清单读到一半断开', async () => {
+  const fixture = githubFixture();
+  let metadataRequests = 0;
+  let manifestRequests = 0;
+  const fetcher = async (url) => {
+    if (url.hostname === 'api.github.com' && ++metadataRequests === 1) {
+      throw new DOMException('timed out', 'TimeoutError');
+    }
+    if (url.hostname === 'github.com' && ++manifestRequests === 1) {
+      const interrupted = new ReadableStream({
+        start(controller) { controller.error(new TypeError('terminated')); },
+      });
+      return new Response(interrupted);
+    }
+    return fixture(url);
+  };
+  const result = await checkRelease('0.7.96', { key, platform: 'win32', arch: 'x64', fetcher });
+  assert.equal(result.release.name, installerName(version, 'win32', 'x64'));
+  assert.equal(metadataRequests, 2);
+  assert.equal(manifestRequests, 2);
+});
+
+test('安装版合并并发更新检查，失败后允许立即重查', async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-check-updates-test-'));
+  const env = { CLAWCHAT_HOME: tempDir, CLAWCHAT_BUNDLED_BUILD: 'release-test' };
+  const previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+  const { checkUpdate } = await import('../lib/updater.js');
+  let offline = true;
+  const fetcher = t.mock.method(globalThis, 'fetch', async () => {
+    if (offline) throw new TypeError('fetch failed');
+    return Response.json({ tag_name: 'v0.0.0', draft: false, prerelease: false, assets: [] });
+  });
+  const failures = await Promise.all([checkUpdate(), checkUpdate()]);
+  for (const failure of failures) {
+    assert.equal(failure.ok, false);
+    assert.match(failure.error, /连接 GitHub 检查更新失败/);
+  }
+  assert.equal(fetcher.mock.callCount(), 2);
+
+  offline = false;
+  assert.equal((await checkUpdate()).ok, true);
+  assert.equal((await checkUpdate()).ok, true);
+  assert.equal(fetcher.mock.callCount(), 3);
+});
+
 test('拒绝非正式版本、篡改签名、清单版本或资产大小不一致', async () => {
   const options = { key, platform: 'darwin', arch: 'arm64' };
   const forged = { ...signedManifest(), signature: Buffer.alloc(64, 1).toString('base64') };

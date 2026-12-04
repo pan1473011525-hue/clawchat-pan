@@ -11,6 +11,7 @@ const checksums = {
   'gemini.png': '5dccbfbde13e1c1c222eeccfe49c9986adc9c75f741be1ae0e6626a92fad4765',
   'glm.png': '771e775bfaa6e66fcfec1eb0f384099de433b5e65db44f3a3c1480a8423b8986',
   'gpt.png': 'a4c36896a019505b19414a21f1c2faa1cbfad20af7df81ad09769040d395a9a5',
+  'kimi.png': 'ee98ba669e4ecb979b207a4b17eb00397ca54bd798de2d796b405ee62bedc51a',
 };
 
 const source = process.env.CLAWCHAT_LOCAL_ICON_DIR || path.join(homedir(), '.config', 'clawchat-pan', 'release-icons');
@@ -20,7 +21,7 @@ try {
   if (!destination) throw new Error('请指定安装包的头像暂存目录');
   // 读到的字节同时用于校验和打包，全部通过后再写入暂存目录。
   const icons = Object.entries(checksums).map(([name, expected]) => {
-    const file = path.join(source, name);
+    const file = name === 'kimi.png' ? new URL('../public/icons/kimi.png', import.meta.url) : path.join(source, name);
     let bytes;
     try { bytes = readFileSync(file); }
     catch (error) {

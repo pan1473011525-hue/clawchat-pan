@@ -23,4 +23,5 @@ mkdir -p "$CODEX_HOME"
 export CLAWCHAT_DEEPSEEK_API="${CLAWCHAT_FAKE_DEEPSEEK_API:-http://127.0.0.1:9}"
 export CLAWCHAT_GLM_API="${CLAWCHAT_FAKE_GLM_API:-http://127.0.0.1:9}"
 export DSH_HOME="$HOME_DIR/dsh"
+export KIMI_CODE_HOME="$HOME_DIR/kimi"
 exec node server.js

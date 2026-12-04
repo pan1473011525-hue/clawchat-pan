@@ -3,8 +3,9 @@ import UniformTypeIdentifiers
 import UserNotifications
 import WebKit
 
-private let workbenchTest = Bundle.main.bundleIdentifier == "local.clawchat.workbench-test"
-private var appName: String { workbenchTest ? L("ClawChat 测试版", "ClawChat Test") : "ClawChat" }
+private let managerWorkTest = Bundle.main.bundleIdentifier == "local.clawchat.manager-work-test"
+private let workbenchTest = managerWorkTest || Bundle.main.bundleIdentifier == "local.clawchat.workbench-test"
+private var appName: String { managerWorkTest ? L("ClawChat 总管测试版", "ClawChat Manager Test") : (workbenchTest ? L("ClawChat 测试版", "ClawChat Test") : "ClawChat") }
 
 // ClawChat 的原生外壳：启动本地服务（server.js），用 WKWebView 打开界面。
 // 关闭窗口不退出（两位可以继续在后台干活），⌘Q 退出时一并停掉服务。
@@ -55,11 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var webView: WKWebView!
     let dragView = DragView()
     var server: Process?
-    let port = workbenchTest ? 17317 : (Int(ProcessInfo.processInfo.environment["CLAWCHAT_PORT"] ?? "") ?? 7317)
+    let port = managerWorkTest ? 17427 : workbenchTest ? 17317 : (Int(ProcessInfo.processInfo.environment["CLAWCHAT_PORT"] ?? "") ?? 7317)
     var baseURL: URL { URL(string: "http://127.0.0.1:\(port)/")! }
     let bundledBuild = Bundle.main.object(forInfoDictionaryKey: "ClawChatBundledBuild") as? String
     let dataURL: URL = {
         let home = FileManager.default.homeDirectoryForCurrentUser
+        if managerWorkTest { return home.appendingPathComponent(".clawchat-manager-work-test") }
         if workbenchTest { return home.appendingPathComponent(".clawchat-workbench-test") }
         return ProcessInfo.processInfo.environment["CLAWCHAT_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? home.appendingPathComponent(".clawchat")

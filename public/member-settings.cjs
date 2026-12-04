@@ -3,6 +3,7 @@
 // 群头、设置表单和实际执行共同使用成员自己的引擎目录。目录未就绪时保留旧配置。
 const MemberSettings = (() => {
   const maps = { model: 'models', effort: 'efforts', fast: 'fast' };
+  const cliCatalogs = new Set(['workbuddy', 'doubao', 'kimi']);
 
   function catalog(engine, info = {}, harness) {
     const models = info.models || [];
@@ -14,13 +15,13 @@ const MemberSettings = (() => {
       if (!id) return true;
       if (engine === 'dsh') return id === (harness?.id || info.defaultModel);
       const listed = models.some(m => m.id === id);
-      return ['workbuddy', 'doubao'].includes(engine) ? listed : listed || manual || !models.length;
+      return cliCatalogs.has(engine) ? listed : listed || manual || !models.length;
     }
     function acceptsEffort(id, effort) {
       if (!effort) return true;
       const allowed = efforts(id);
       if (allowed.length) return allowed.includes(effort);
-      return !['workbuddy', 'doubao'].includes(engine) || !selected(id)?.effortsKnown;
+      return !cliCatalogs.has(engine) || !selected(id)?.effortsKnown;
     }
     function defaultEffort(id) {
       const model = selected(id);

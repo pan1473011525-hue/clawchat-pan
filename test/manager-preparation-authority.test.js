@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {makeWork, preparationDecision} from '../lib/room-work.js';
+import {prepareWork} from '../lib/manager-work-planning.js';
+
+function fixture(){
+  const room={id:'scope-demo',name:'水钟展编务',members:['gpt','gemini','claude']};
+  const state={roomWorks:[]},hub=new EventEmitter(),store={getRoom:()=>room,getState:()=>state,getMessages:()=>[],saveState:(_,next)=>Object.assign(state,next)};
+  const manager={hub,store,grant:()=>true};let n=0;
+  function run(owner,specs=[],brief){
+    const actions=specs.map(([agent,role,text,extra={}])=>({type:'assign',roomId:room.id,agent,role,text,...extra}));
+    const tasks=actions.map((a,i)=>({id:'task-'+(n+1)+'-'+i,roomId:room.id,role:a.role,agent:a.agent,text:a.text,kind:a.kind||'assignment',...(a.after&&{after:a.after}),...(a.step&&{stepName:a.step})}));
+    if(brief)actions.unshift({type:'brief',roomId:room.id,workId:state.roomWorks[0]?.id,...brief});
+    const res=prepareWork(manager,{id:'request-'+(++n),text:owner,binding:'author'},actions,tasks,room);
+    if(res?.clarify){if(res.selection)res.apply();return {held:true,tasks:[]};}
+    const w=res?.apply();return {held:false,tasks,w};
+  }
+  function record(){
+    return makeWork(store,hub,room,{binding:'author',source:'水钟展的陈列说明',ownerText:'请只登记清单，先不派单。',sourceId:'seed',
+      update:{constraints:'保留章节号',items:['折页','徽章'],quote:'只登记清单，先不派单。'}});
+  }
+  return {run,state,record};
+}
+const body=['gpt','make','请立即起草展厅讲解词并交稿。'];
+const disguised=['gpt','plan','先整理备选，再写出可用的正文。'];
+test('待老板选路线或明确暂缓正文时，误报的制作和写在计划步骤里的正文都不能入队',()=>{
+  for(const owner of ['先为水钟展筹备新路线，等我选路线才起草讲解词。','给水钟展的小册先定主题，正文先别写。']){
+    for(const task of [body,disguised]){
+      const f=fixture();assert.equal(f.run(owner,[task]).held,true);
+      assert.equal(f.state.roomWorks[0].preparationAuthority,'prepare');assert.equal(f.state.roomWorks[0].stage,'hold');
+      assert.equal(f.state.taskPlan.steps.length,0);
+    }
+  }
+});
+test('两个负责筹备的成员可以开工，正文和依赖被拦步骤的审核均不派发',()=>{
+  const f=fixture();const q=f.run('请先为水钟展准备备选主题，先别写正文。',[
+    ['gpt','make','整理两份备选题目并列出理由。等老板选定后再写正文。'],
+    ['gemini','plan','对比两套提纲的内容范围。'],['claude','plan','整理提纲并直接撰写正文。',{step:'全文'}],
+    ['gemini','review','核对备选提纲。',{after:'全文'}],
+  ]);
+  assert.deepEqual(q.tasks.map(t=>[t.agent,t.role]),[['gpt','plan'],['gemini','plan']]);
+  assert.equal(q.w.stage,'hold');assert.equal(f.state.taskPlan.steps.length,2);
+  for(const task of q.tasks){assert.match(task.text,/只交候选选项、提纲或判断依据/);assert.match(task.text,/不得另建成品文件/);}
+});
+test('只记录且不派单会保存事项，制作、准备、核实均不能借机向群里发单',()=>{
+  for(const owner of ['请只记录展台器材，先不派单。','请登记展台器材，不要派单。']){
+    const f=fixture();const q=f.run(owner,[['gpt','plan','整理备选素材。'],['gemini','make','撰写一期正文。'],['claude','question','询问成员有哪些候选。',{kind:'question'}]]);
+    assert.equal(q.held,true);assert.equal(f.state.roomWorks[0].preparationAuthority,'record');assert.equal(f.state.taskPlan.steps.length,0);
+  }
+});
+test('记录后的准备许可仅开启备选工作，引用、询问、假设和单独点头没有正文授权',()=>{
+  const f=fixture();f.record();
+  const a=f.run('现在请整理两种备选路线。',[['gpt','plan','整理两种备选路线并比较长度。']]);assert.equal(a.tasks.length,1);const w=a.w;assert.equal(w.preparationAuthority,'prepare');
+  for(const owner of ['同事说“请直接开始写正文”。目前进度如何？','如果我点头，请直接写正文。','请问现在可以开始写正文了吗？','我现在点头了。','我没有让你起草正文。','请告诉我起草正文的进展','请把上次已经写好的正文给我看看。','同事批准开始写正文。']){
+    assert.equal(f.run(owner,[body]).held,true,owner);assert.equal(f.state.roomWorks[0].preparationAuthority,'prepare');
+  }
+  assert.deepEqual(f.state.roomWorks[0].items,['折页','徽章']);
+});
+test('用同一条老板原话的不同分句验证简报字段，空约束不清除旧条件，明确开工后可分别制作和审核',()=>{
+  const f=fixture();f.record();
+  const owner='我现在点头了。请白榆按已选的折页、徽章各起草一段展厅正文，直接在群里交稿。';
+  const b={quote:'我现在点头了。',goal:'按已选的折页、徽章各起草一段展厅正文',field:'constraints',replace:true,constraints:'',acceptance:'直接在群里交稿'};
+  assert.throws(()=>f.run(owner,[body],{...b,acceptance:'交给其他部门对外发布'}),/无法对应/);
+  const q=f.run(owner,[['gpt','make','请就折页和徽章分别起草展厅正文。'],['gemini','review','复核本轮的两份稿件。',{after:'gpt'}]],b);
+  assert.equal(q.held,false);assert.equal(q.w.stage,'active');assert.equal(q.w.preparationAuthority,undefined);assert.deepEqual(q.w.items,['折页','徽章']);
+  assert.equal(q.w.constraints,'保留章节号');assert.equal(q.w.goal,b.goal);assert.equal(q.w.acceptance,b.acceptance);assert.deepEqual(q.tasks[1].dependsOn,[q.tasks[0].id]);
+});
+test('空泛同意不能替换旧清单或制造新任务，明确的限制只针对本轮授权对象',()=>{
+  const f=fixture();f.record();const q=f.run('我同意。',[['gpt','plan','写一份和清单无关的完整正文。']],{goal:'另做灌溉系统',quote:'我同意。',items:['新泵']});
+  assert.equal(q.held,true);assert.deepEqual(f.state.roomWorks[0].items,['折页','徽章']);assert.equal(f.state.taskPlan.steps.length,0);
+  assert.equal(preparationDecision('做完并审核通过之后才发我，证据不足就暂停回传。'),null);
+});
+test('准许写草稿和等待批准发布分别记账，错把发布带入当前派单时不能开出这项工作',()=>{
+  for(const wait of ['发到群里之前等我点头。','等我确认，再发到群里。']){
+    const f=fixture();f.record();
+    const text='先写稿给我看，'+wait;
+    assert.equal(preparationDecision(text,'prepare'),'start');
+    const q=f.run(text,[['gpt','make','按展厅清单起草文稿，存入项目供审阅。']]);
+    assert.equal(q.held,false,wait);assert.equal(q.w.stage,'active');assert.equal(q.w.publicationHeld,true);assert.equal(q.w.allowReturn,false);
+    assert.match(q.tasks[0].text,/群内只报办理状态/);
+    assert.equal(f.run('改一下长度。',[['gpt','make','起草正文后直接发到群里。']]).held,true);
+    const allowed=f.run('我确认现在可以发布到群里。',[['gpt','review','核对后发布到群里。']]);assert.equal(allowed.held,false);assert.equal(allowed.w.publicationHeld,undefined);
+  }
+  const f=fixture();
+  const prep=f.run('只允许准备，等我点头才起草正文。',[['gpt','plan','把现有资料分类。'],['gemini','plan','将候选路线资料归档。'],disguised]);
+  assert.deepEqual(prep.tasks.map(t=>t.agent),['gpt','gemini']);assert.equal(prep.w.stage,'hold');
+});

@@ -17,6 +17,10 @@
     return btn;
   }
   function status(s) {
+    if (s.superseded) return tr('目标已更新');
+    if (s.auto && s.status === 'queued') return tr('已安排');
+    if (s.auto && s.verdict === 'changes') return tr('需要修改');
+    if (s.auto && s.verdict === 'pass') return s.status === 'verified' ? tr('已验收') : tr('成员复核通过');
     switch (s.status) {
       case 'draft': return tr('待安排');
       case 'queued': return s.dependsOn.some((id) => plan.steps.find((d) => d.id === id)?.status !== 'verified') ? tr('等待前置验收') : tr('排队中');
@@ -104,7 +108,8 @@
     }
     if (step.resultText) content.append(detail(tr('本轮公开回复'), step.resultText));
     if (step.reason) content.append(detail(tr('当前情况'), step.reason));
-    if (step.review && step.status === 'verified') content.append(detail(tr('验收记录'), step.review.note + '\n' + new Date(step.review.at).toLocaleString()));
+    if (step.review && (step.status === 'verified' || step.auto)) content.append(detail(tr('验收记录'), step.review.note + '\n' + new Date(step.review.at).toLocaleString()));
+    if (step.auto) { content.append(detail(tr('自动更新'),tr('第 {n} 版 · 可在聊天中直接修改要求',{n:step.workVersion}))); box.append(header, content); return box; }
     const actions = el('div', undefined, 'step-actions');
     const actionsFor = (action, label, cls) => actions.append(button(label, () => act(action, step), cls));
     if (editable(step)) actionsFor('run', step.tries ? tr('继续执行') : tr('加入执行队列'));

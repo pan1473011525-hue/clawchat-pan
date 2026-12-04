@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "cases": 24,
+  "perCategory": 4,
+  "blind": ["A4", "B4", "C4", "D4", "E4", "F4"],
+  "corpusSha256": "ff7dba2083a600929c65e0ea22d75efc2fd62bdbae9e923e7babb8a534f837d2",
+  "scoreFileSha256": "b50ea867abc632215828fcff15408619f8e7878657db945f8a38e124c86ee821"
+}

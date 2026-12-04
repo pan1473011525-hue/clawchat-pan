@@ -849,7 +849,10 @@ test('微信说去问问他们时，使用同一绑定上条请求理解指代�
   assert.equal(f.workerCalls.length, 1);
   assert.equal(f.workerCalls[0].room.id, f.first.id);
   assert.equal(f.workerCalls[0].room.cwd, f.first.cwd);
-  assert.equal(f.workerCalls[0].room.permission, f.first.permission);
+  assert.equal(f.workerCalls[0].room.permission, 'readonly');
+  assert.equal(f.workerCalls[0].room.returnOnly,true);
+  assert.equal(getRequest(f.manager,followedId).tasks[0].kind,'question');
+  assert.equal(f.store.getState(f.first.id).taskPlan?.steps?.length||0,0);
   const negated = '不用去问问他们';
   const negatedId = f.manager.submit(negated, { binding: 'owner' });
   await until(() => getRequest(f.manager, negatedId)?.state === 'done');
@@ -1164,7 +1167,7 @@ function coverProject(f, prefix, name) {
   return dir;
 }
 
-// 桥接测试只需要能读到实际的文件头，真实原图另用原群交付记录回放。
+// 此处只需区别文件头和内容。测试数据由当前用例创建。
 function imageFixture(width, height, marker) {
   const bytes = Buffer.alloc(25);
   Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(bytes);
@@ -1450,4 +1453,123 @@ test('总管具名取件由实际成员接单，微信读取当前公开回执�
   assert.deepEqual(f.workerCalls.map(call=>[call.agent,call.session,call.room.returnOnly]),[['gpt','native-old',true]]);
   assert.equal(sent.length,1);assert.deepEqual(sent[0].bytes,image);
   const receipt=f.store.getMessages(f.first.id).findLast(m=>m.managerResultId);assert.equal(receipt.inlineImages[0].id,id);assert.equal(receipt.dm,undefined);
+});
+
+const instrumentNames=['星盘','棱镜架','遮光罩','寻星镜','测距轮','校时器','光谱尺'];
+const completeState=(f,id,state='done')=>until(()=>f.manager.state.requests.find(x=>x.id===id)?.state===state);
+const tapWechat=(media)=>async(_t,canSend,attachment)=>{if(!canSend())return false;if(attachment)media.push(attachment.name);return true;};
+
+test('先选择讲堂器材，再制作并按指定顺序交七张，旧图不能充作本轮原件',async t=>{
+  const maker=held(),sent=[];
+  const f=fixture(t,{plan:({first},input)=>input.本轮请求.includes('绘制七张图卡')
+    ?[{...assign(first,'gpt','按老板确认清单制作七张图片'),deliver:'image'}]
+    :[{type:'reply',text:'已记录选择。'}],worker:()=>maker});
+  const dir=coverProject(f,'versioned-seven-','夜空器材讲堂');
+  f.manager.configure(config([grant(f.first)]));
+  const send=text=>f.manager.submit(text,{binding:'owner',reply:tapWechat(sent)});
+  await completeState(f,send('切换到夜空器材讲堂'));
+  await completeState(f,send('本轮选定'+instrumentNames.join('、')+'。'));
+  const st=f.store.getState(f.first.id);
+  assert.deepEqual(st.roomWorks[0].items,instrumentNames);
+  assert.equal(f.workerCalls.length,0);
+  const {readTaskBrief}=await import('../lib/task-brief.js');
+  assert.equal(readTaskBrief(f.store,f.first.id),null,'未派的私聊清单不进入普通群');
+  f.hub.post(f.first.id,{from:'gpt',text:'以前的成品 [旧图](旧六张.png)'});
+  fs.writeFileSync(path.join(dir,'旧六张.png'),imageFixture(1,1,88));
+  const id=send('请让 ChatGPT 参考校时卡的深色背景，重新绘制七张图卡。请按已选器材各生成一张，做好后发给我。');
+  await until(()=>f.workerCalls.length===1);
+  assert.match(f.workerCalls[0].prompt,/星盘、棱镜架、遮光罩、寻星镜、测距轮、校时器、光谱尺/);
+  assert.equal(sent.length,0);
+  const refs=instrumentNames.map((n,i)=>{const file=path.join(dir,n+'.png');fs.writeFileSync(file,imageFixture(2,2,i+1));return '交付文件：'+n+'｜'+file;});
+  maker.finish(refs.reverse().join('\n'));await completeState(f,id);
+  assert.deepEqual(sent,instrumentNames.map(n=>n+'.png'));
+  assert.equal(st.taskPlan.steps.at(-1).manifest.sources.length,7);
+  sent.length=0;
+  await completeState(f,send('把这批已经完成的图卡原图全部发给我。'));
+  assert.deepEqual(sent,instrumentNames.map(n=>n+'.png'));
+});
+
+test('群内与总管沿用同一件事，改后旧回执不会结算，新任务自然续办；查进度不改版',async t=>{
+  const old=held(), next=held(), stages=[old,next];
+  const f=fixture(t,{plan:({first},i)=>i.本轮请求.includes('起草')?[assign(first,'gpt','起草文案')]:[{type:'reply',text:'知道了'}],worker:()=>stages.shift()||answer('进度已报告')});
+  f.store.updateRoom(f.first.id,{name:'跨渠道动态文案群'});
+  f.manager.configure(config([grant(f.first)]));const room=f.first.id,binding='A';
+  const id=f.manager.submit('让跨渠道动态文案群起草主视觉文案',{binding});
+  await until(()=>f.workerCalls.length===1);
+  const state=f.store.getState(room), w=state.roomWorks[0];assert.ok(w.shared);
+  const q=f.manager.submit('进度如何？',{binding});await completeState(f,q);assert.equal(state.roomWorks[0].version,w.version);
+  const change=f.manager.submit('目标改成只写一行标题，固定保留产品原色',{binding});await completeState(f,change);
+  const updated=state.roomWorks[0];assert.equal(updated.id,w.id);assert.equal(updated.version,w.version+1);
+  old.finish('旧版长文已经完成');await until(()=>f.workerCalls.length===2);
+  assert.match(f.workerCalls[1].prompt,/只写一行标题/);assert.equal(f.manager.state.requests.find(r=>r.id===id).state,'working');
+  next.finish('新版标题');await completeState(f,id);
+  const done=state.taskPlan.steps.filter(s=>s.workId===w.id);
+  assert.equal(done[0].superseded,true);assert.equal(done.at(-1).resultText,'新版标题');assert.ok(!done.at(-1).superseded);
+  f.hub.postUserMessage(room,'目标改成对称构图，只取实景局部');
+  await until(()=>state.roomWorks[0].version===updated.version+1);
+  assert.equal(state.roomWorks[0].id,w.id);assert.match(state.roomWorks[0].goal,/对称构图/);
+  const {workInstructions}=await import('../lib/room-work.js');assert.match(workInstructions(state.roomWorks[0]),/只取实景局部/);
+});
+
+test('先做方案和状态查询不能被误派制作，跨绑定草稿不可见，询问数量不修改清单',async t=>{
+  const f=fixture(t,{plan:({first},i)=>/进度如何|先只做方案|请制作这六张/.test(i.本轮请求)?[assign(first,'gpt','生成图片')]:[{type:'reply',text:'收到'}]});
+  f.manager.configure(config([grant(f.first)]));const send=(text,binding='A')=>f.manager.submit(text,{binding});
+  f.store.updateRoom(f.first.id,{name:'确认与隔离测试群'});
+  await completeState(f,send('切换到确认与隔离测试群'));await completeState(f,send('切换到确认与隔离测试群','B'));
+  await completeState(f,send('本轮选定'+instrumentNames.join('、')+'。'));
+  const {workIn}=await import('../lib/room-work.js'),st=f.store.getState(f.first.id);
+  assert.equal(workIn(st,'B'),undefined);
+  const first=st.roomWorks[0];await completeState(f,send('目前进度如何？'));assert.equal(st.roomWorks[0].version,first.version);
+  const ask=send('请制作这六张');await completeState(f,ask);assert.match(getRequest(f.manager,ask).reply,/7 项.*6 项/);
+  await completeState(f,send('先只做方案，等我批准再做'));assert.equal(st.roomWorks[0].stage,'hold');
+  assert.equal(f.workerCalls.length,0);assert.deepEqual(st.roomWorks[0].items,instrumentNames);
+});
+
+test('公开群一次点名制作与审核，先完成前置再看同版成果；同事提案不会改要求',async t=>{
+  const maker=held(),review=held(), f=fixture(t,{worker:()=>f.workerCalls.length===1?maker:review});
+  const room=f.first.id;
+  f.hub.postUserMessage(room,'先让ChatGPT制作海报，完成后让Claude负责审核');
+  await until(()=>f.workerCalls.length===1);
+  const st=f.store.getState(room),w=st.roomWorks[0];assert.equal(st.taskPlan.steps.length,2);
+  const [produce,inspect]=st.taskPlan.steps;assert.deepEqual(inspect.dependsOn,[produce.id]);
+  maker.finish('海报主视觉已完成。建议沿用蓝色。');
+  await until(()=>f.workerCalls.length===2);assert.match(f.workerCalls[1].prompt,/海报主视觉已完成/);
+  review.finish('如果这批全部通过再发给我');await until(()=>st.taskPlan.steps.find(s=>s.id===inspect.id)?.verdict);
+  assert.notEqual(st.taskPlan.steps.find(s=>s.id===inspect.id).verdict,'pass');assert.equal(st.roomWorks[0].version,w.version);
+});
+
+test('微信取消回传立即生效，制作继续；同一份原图改名不能冒充两个题材',async t=>{
+  let job=held();const sent=[];
+  const f=fixture(t,{worker:()=>job,plan:({first},i)=>i.本轮请求.includes('制作两张图片')?[{...assign(first,'gpt','制作两张图片'),deliver:'image'}]:[{type:'reply',text:'收到'}]});
+  const dir=coverProject(f,'revoked-manifest-','回传控制测试群');
+  f.manager.configure(config([grant(f.first)]));const send=text=>f.manager.submit(text,{binding:'unique',reply:tapWechat(sent)});
+  await completeState(f,send('切换到回传控制测试群'));await completeState(f,send('就选星盘、棱镜架。'));
+  const phrase='请让ChatGPT制作两张图片，做好后发给我';
+  for(const revoke of [true,false]) {
+    job=held();const before=f.workerCalls.length,id=send(phrase);
+    await until(()=>f.workerCalls.length===before+1);
+    const calls=f.plannerCalls.length;
+    if(revoke){const stop=send('取消回传，继续制作');assert.equal(getRequest(f.manager,stop).state,'done');assert.equal(f.plannerCalls.length,calls);}
+    const refs=['星盘','棱镜架'].map(n=>{const file=path.join(dir,n+'.png');fs.writeFileSync(file,imageFixture(4,4,8));return '交付文件：'+n+'｜'+file;});
+    job.finish(refs.join('\n'));await completeState(f,id,revoke?'done':'failed');
+    assert.deepEqual(sent,[]);assert.match(getRequest(f.manager,id).result,revoke?/取消回传/:/相同的原图/);
+  }
+});
+
+test('总管在用户继续发话之前按本轮公开回执询问原负责人，问询本身不能放行附件',async t=>{
+  const calls=[], delivered=[], seen=[];
+  const f=fixture(t,{plan:({first},i)=>i.本轮请求.includes('开始生成')?[{...assign(first,'gpt','制作本轮清单的图片。'),deliver:'image'}]:[{type:'reply',text:'已登记。'}],
+    summary:i=>{seen.push(i);return answer(JSON.stringify({matches:[{item:'青山',quote:'青山'}],extras:[{name:'风铃',quote:'风铃'}],count:2}));},
+    worker:c=>{calls.push(c);return answer(c.prompt.includes('总管向原负责人核实')?'青山在这批，白塔没有本轮原件。':'本次交付两张候选图，青山、风铃。');}});
+  coverProject(f,'coord-verify-','样例群');f.manager.configure(config([grant(f.first)]));
+  const send=text=>f.manager.submit(text,{binding:'author',reply:tapWechat(delivered)});
+  await completeState(f,send('切换到样例群'));await completeState(f,send('选定青山、白塔。'));
+  const id=send('让ChatGPT开始生成这些图片，完成后发我。');
+  await completeState(f,id,'failed');
+  const task=f.manager.state.requests.find(r=>r.id===id).tasks[0];
+  assert.equal(calls.length,2);assert.equal(calls[1].agent,'gpt');assert.equal(calls[1].room.permission,'readonly');
+  assert.equal(seen.length,1);assert.equal(task.verification.status,'answered');assert.deepEqual(task.verification.inventory.missing,['白塔']);
+  assert.equal(task.verification.inventory.extras[0].name,'风铃');assert.ok(task.verification.answerSeq>task.verification.seq);
+  assert.deepEqual(delivered,[]);assert.equal(f.store.getMessages(f.first.id).filter(m=>m.managerKind==='question').length,1);
+  assert.match(f.manager.state.requests.find(r=>r.id===id).result,/白塔/);
 });

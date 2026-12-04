@@ -9,12 +9,12 @@ const REVEAL_LABEL = IS_WIN ? tr('在资源管理器中显示') : tr('在访达�
 // 列举几位时的分隔符：中文用顿号，英文用逗号
 const LIST_SEP = tr('、');
 // 固定成员；AGENT_IDS 还包括多开的（比如 ChatGPT2），按服务端的成员表重算（rebuildMembers）
-const BASE_IDS = ['gpt', 'gemini', 'dsh', 'deepseek', 'workbuddy', 'doubao', 'claude', 'glm', 'grok', 'cursor', 'api'];
+const BASE_IDS = ['gpt', 'gemini', 'dsh', 'deepseek', 'workbuddy', 'doubao', 'kimi', 'claude', 'glm', 'grok', 'cursor', 'api'];
 let AGENT_IDS = [...BASE_IDS];
 // 多开的那位是谁的几号：头像、配色、程序都跟本体一样。已经删掉的（老消息里还有）按 id 认：gpt2 就是 ChatGPT 的 2 号
 const cloneInfo = (a) => {
   if (S.agents?.[a]) return S.agents[a].base ? { base: S.agents[a].base, n: S.agents[a].n } : null;
-  const m = String(a || '').match(/^(claude|gpt|deepseek|dsh|glm|gemini|grok|cursor|api|workbuddy|doubao)([2-9])$/);
+  const m = String(a || '').match(/^(claude|gpt|deepseek|dsh|glm|gemini|grok|cursor|api|workbuddy|doubao|kimi)([2-9])$/);
   return m ? { base: m[1], n: Number(m[2]) } : null;
 };
 const baseOf = (a) => cloneInfo(a)?.base || a;
@@ -153,7 +153,7 @@ function applyTheme(mode) {
 
 // 官方头像（打包时从本机官方应用里取的、启动时从 DeepSeek 官方 GitHub 下载的）在不在：
 // 在就给 <html> 加上 icon-gpt 这样的标记，CSS 用它把头像底色换成透明 / 白色，不然图标圆角外会露出一圈深色底
-const ICON_FILE = { claude: 'claude', gpt: 'gpt', deepseek: 'deepseek', dsh: 'deepseek', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api', doubao: 'doubao' };
+const ICON_FILE = { claude: 'claude', gpt: 'gpt', deepseek: 'deepseek', dsh: 'deepseek', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api', doubao: 'doubao', kimi: 'kimi' };
 function detectIcons(bust = '') {
   for (const a of BASE_IDS) {
     const img = new Image();
@@ -572,8 +572,8 @@ function agentName(id) {
 
 // 每位用哪个程序；多开的（gpt2）查不到就用本体的
 const byBase = (map) => new Proxy(map, { get: (t, k) => (k in t ? t[k] : t[baseOf(k)]) });
-const AGENT_ENGINE = byBase({ claude: 'claude', gpt: 'codex', deepseek: 'deepseek', dsh: 'dsh', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api', workbuddy: 'workbuddy', doubao: 'doubao' });
-const DEFAULT_HINT = byBase({ claude: tr('跟随 Claude Code 的设置'), deepseek: tr('又快又便宜，能看图'), glm: tr('智谱的 GLM'), grok: tr('跟随 Grok Build 的设置'), cursor: tr('跟随 Cursor CLI 的设置'), workbuddy: tr('跟随 WorkBuddy Code 的设置'), doubao: tr('跟随豆包 CLI 的设置'), api: tr('跟随平台的默认模型') });
+const AGENT_ENGINE = byBase({ claude: 'claude', gpt: 'codex', deepseek: 'deepseek', dsh: 'dsh', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api', workbuddy: 'workbuddy', doubao: 'doubao', kimi: 'kimi' });
+const DEFAULT_HINT = byBase({ claude: tr('跟随 Claude Code 的设置'), deepseek: tr('又快又便宜，能看图'), glm: tr('智谱的 GLM'), grok: tr('跟随 Grok Build 的设置'), cursor: tr('跟随 Cursor CLI 的设置'), workbuddy: tr('跟随 WorkBuddy Code 的设置'), doubao: tr('跟随豆包 CLI 的设置'), kimi: tr('跟随 Kimi Code CLI 的设置'), api: tr('跟随平台的默认模型') });
 // 这几位是自己填 API Key、借 Claude Code 干活的（不是本机装好的命令行）
 const BYOK = { deepseek: true, glm: true };
 // 设置里要填 API Key 的几位（Gemini 的 Key 是可选的：不填就用 Gemini CLI 自己的登录）
@@ -627,7 +627,7 @@ function effortSelectHtml(agent, modelId, current, attrs = '') {
 }
 
 const CUSTOM_MODEL = '__custom__';
-const allowsCustomModel = (agent) => !['dsh', 'workbuddy', 'doubao'].includes(baseOf(agent));
+const allowsCustomModel = (agent) => !['dsh', 'workbuddy', 'doubao', 'kimi'].includes(baseOf(agent));
 
 // ---------------- GPT 快速模式 ----------------
 // Codex 的 Fast：官方文档（developers.openai.com/codex/speed）写的是按标准速度的 2.5 倍消耗订阅额度，另买的点数按 2 倍。
@@ -883,7 +883,7 @@ function currentConv() {
 function canMention(conv) {
   if (!conv || conv.room.archivedAt || conv.dm) return false;
   const { members } = conv.room;
-  return members.length > 1 || ['doubao', 'workbuddy'].includes(baseOf(members[0]));
+  return members.length > 1 || ['doubao', 'workbuddy', 'kimi'].includes(baseOf(members[0]));
 }
 
 // 这条消息显示在不在这个会话里：AI 之间的私聊只显示在被找的那一位的私聊里
@@ -1010,6 +1010,7 @@ const ENGINE_INFO = [
   { key: 'deepseek', name: 'DeepSeek', agent: 'deepseek' },
   { key: 'workbuddy', name: 'WorkBuddy', agent: 'workbuddy' },
   { key: 'doubao', name: tr('豆包 CLI'), agent: 'doubao' },
+  { key: 'kimi', name: 'Kimi Code CLI', agent: 'kimi' },
   { key: 'claude', name: 'Claude Code', agent: 'claude' },
   { key: 'glm', name: 'GLM', agent: 'glm' },
   { key: 'grok', name: 'Grok Build', agent: 'grok' },
@@ -1041,6 +1042,11 @@ function engineState(e, key) {
   if (key === 'doubao') {
     if (!e.path) return tr('请先安装豆包 CLI');
     if (e.loggedIn === false) return tr('请登录豆包账号');
+    return esc(e.error || e.version || tr('已就绪'));
+  }
+  if (key === 'kimi') {
+    if (!e.path) return tr('请先安装 Kimi Code CLI');
+    if (e.loggedIn === false) return tr('请登录 Kimi 账号完成配对');
     return esc(e.error || e.version || tr('已就绪'));
   }
   if (key === 'workbuddy') {
@@ -1080,9 +1086,10 @@ const needsClaudeCode = (a) => NEEDS_CLAUDE_CODE.includes(baseOf(a));
 const claudeMissing = () => !!S.engines.claude && !S.engines.claude.path;
 
 // 各家的命令行：装的什么、登录要跑什么命令（登录由服务端在电脑上跑，浏览器会自己打开）
-const INSTALL_NAMES = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI', workbuddy: 'WorkBuddy Code CLI', doubao: tr('豆包 CLI') };
-const LOGIN_NAMES = { codex: 'ChatGPT', grok: 'Grok', cursor: 'Cursor', workbuddy: 'WorkBuddy', doubao: tr('豆包') };
-const CAN_INSTALL = ['claude', 'codex', 'grok', 'cursor', 'workbuddy', 'doubao'];
+const INSTALL_NAMES = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI', workbuddy: 'WorkBuddy Code CLI', doubao: tr('豆包 CLI'), kimi: 'Kimi Code CLI' };
+const LOGIN_NAMES = { codex: 'ChatGPT', grok: 'Grok', cursor: 'Cursor', workbuddy: 'WorkBuddy', doubao: tr('豆包'), kimi: 'Kimi' };
+const CAN_INSTALL = ['claude', 'codex', 'grok', 'cursor', 'workbuddy', 'doubao', 'kimi'];
+const LOGIN_RECEIPTS = new Set(['workbuddy', 'doubao', 'kimi']);
 // 登录在本机浏览器完成。
 function installButtonHtml(cls, engine = 'claude') {
   const name = INSTALL_NAMES[engine] || engine;
@@ -1162,7 +1169,7 @@ const installClaudeCode = () => installEngineUI('claude');
 async function loginEngineUI(engine) {
   if (S.loggingIn[engine]) return;
   const name = LOGIN_NAMES[engine] || engine;
-  if (['workbuddy', 'doubao'].includes(engine)) delete S.loginLinks[engine];
+  if (LOGIN_RECEIPTS.has(engine)) delete S.loginLinks[engine];
   S.loggingIn[engine] = true;
   renderEngines();
   try {
@@ -1277,19 +1284,19 @@ function renderEngines() {
     const e = S.engines[key];
     return `<div class="engine"><span class="dot ${e ? (e.ok ? 'ok' : 'bad') : ''}"></span>${tr('{name}：{state}', { name, state: engineState(e, key) })}</div>`;
   }).join('');
-  const maker = { claude: 'Anthropic', codex: 'OpenAI', deepseek: tr('深度求索 · 借 Claude Code 干活'), dsh: 'DeepSeek · dsh', workbuddy: tr('腾讯 · WorkBuddy Code'), doubao: tr('字节跳动 · 豆包 CLI'), glm: tr('智谱 · 借 Claude Code 干活'), gemini: `Google · ${S.engines.gemini?.cli === 'agy' ? 'Antigravity' : 'Gemini CLI'}`, grok: 'xAI', cursor: 'Anysphere', api: tr('API 平台 · 借 Claude Code 干活') };
+  const maker = { claude: 'Anthropic', codex: 'OpenAI', deepseek: tr('深度求索 · 借 Claude Code 干活'), dsh: 'DeepSeek · dsh', workbuddy: tr('腾讯 · WorkBuddy Code'), doubao: tr('字节跳动 · 豆包 CLI'), kimi: tr('月之暗面 · Kimi Code'), glm: tr('智谱 · 借 Claude Code 干活'), gemini: `Google · ${S.engines.gemini?.cli === 'agy' ? 'Antigravity' : 'Gemini CLI'}`, grok: 'xAI', cursor: 'Anysphere', api: tr('API 平台 · 借 Claude Code 干活') };
   // 登录完成了（或者换了程序）：之前留下的登录网址收起来
   for (const k of Object.keys(S.loginLinks)) {
     const en = S.engines[k];
-    if (!en?.path || (['workbuddy', 'doubao'].includes(k) ? en.ok : en.loggedIn !== false)) delete S.loginLinks[k];
+    if (!en?.path || (LOGIN_RECEIPTS.has(k) ? en.ok : en.loggedIn !== false)) delete S.loginLinks[k];
   }
   $('#set-engines').innerHTML = ENGINE_INFO.map(({ key, name, agent }) => {
     const e = S.engines[key];
     const installed = !!e?.path;
     const loggedOut = installed && e?.loggedIn === false;
-    const needsLogin = installed && (loggedOut || (key === 'workbuddy' && !e.ok));
     const busyLogin = !!S.loggingIn[key];
     const link = S.loginLinks[key];
+    const needsLogin = installed && (loggedOut || !!link || (key === 'workbuddy' && !e.ok));
     const bad = key === 'api'
       ? !e?.hasKey
         ? tr('没填 Key')
@@ -1306,7 +1313,7 @@ function renderEngines() {
         ? tr('没找到')
         : loggedOut
           ? tr('没登录')
-          : e?.needsUpdate || (e?.error && !['dsh', 'workbuddy', 'doubao'].includes(key))
+          : e?.needsUpdate || (e?.error && !['dsh', 'workbuddy', 'doubao', 'kimi'].includes(key))
             ? tr('版本太旧')
             : tr('还没配好');
     const status = !e
@@ -1398,7 +1405,8 @@ function renderEngines() {
     // API 还没填地址和 Key 时模型列表是空的：别显示「默认用 默认」
     const empty = agent === 'api' && !eng.hasKey ? tr('还没填接口地址和 API Key')
       : agent === 'workbuddy' && !opts.length ? tr('连接 WorkBuddy Code 后显示可用模型')
-        : agent === 'doubao' && !opts.length ? tr('连接豆包 CLI 后显示可用模型') : '';
+        : agent === 'doubao' && !opts.length ? tr('连接豆包 CLI 后显示可用模型')
+          : agent === 'kimi' && !opts.length ? tr('跟随 Kimi Code CLI 的设置') : '';
     return `<div class="list-row top">${avatarHtml(agent)}<span class="row-text"><b>${agentName(agent)}</b><small>${empty || tr('默认用 {model}', { model: esc(def) })}</small>
       ${empty ? '' : `<span class="model-list">${pills}</span>`}</span></div>`;
   }).join('');
@@ -2285,23 +2293,31 @@ async function openTaskBrief(roomId, source = null) {
     const replacing = source && brief && source.seq !== brief.sourceSeq && source.seq !== brief.latestSeq;
     if (replacing && !await askConfirm({ title: tr('替换当前任务说明？'), text: tr('这条消息将作为新任务的原话，原任务说明会移除。'), ok: tr('替换') })) return;
     const current = replacing ? null : brief;
-    const sourceSeq = current?.sourceSeq ?? source.seq;
+    const automatic = !!current?.automatic && !source;
+    const sourceSeq = current?.sourceSeq ?? source?.seq;
     const form = dlg.querySelector('form');
     const field = (name) => form.elements.namedItem(name);
-    field('source').value = current?.sourceText ?? source.text;
+    field('source').value = current?.sourceText ?? source?.text ?? '';
+    let evolving=form.querySelector('[data-live-brief]');
+    if(!evolving){evolving=document.createElement('div');evolving.dataset.liveBrief='';evolving.style.whiteSpace='pre-wrap';form.insertBefore(evolving,form.firstElementChild?.nextSibling || null);}
+    evolving.hidden=!current?.automaticUpdate;
+    evolving.textContent=current?.automaticUpdate?[tr('当前任务随聊天自动更新'),current.automaticUpdate.sourceText,current.automaticUpdate.correction,current.automaticUpdate.constraints,current.automaticUpdate.acceptance].filter(Boolean).join('\n'):'';
     const fields = ['correction', 'constraints', 'acceptance', 'progress', 'artifacts'];
-    for (const key of fields) field(key).value = current?.[key] || '';
+    for (const key of fields) { field(key).value = current?.[key] || ''; field(key).readOnly = automatic; }
+    dlg.querySelector('button[type="submit"]').hidden = automatic;
+    dlg.querySelector('[data-brief-cancel]').textContent = automatic ? tr('关闭') : tr('取消');
     const next = field('nextAgent');
     next.replaceChildren(new Option(tr('未指定'), ''), ...room.members.map((a) => new Option(agentName(a), a)));
     next.value = room.members.includes(current?.nextAgent) ? current.nextAgent : '';
     const clear = dlg.querySelector('[data-brief-clear]');
-    clear.hidden = !brief;
+    clear.hidden = !brief || brief.automatic;
+    next.disabled = automatic;
     const save = async (remove) => {
-      if (form.dataset.saving) return;
+      if (automatic || form.dataset.saving) return;
       form.dataset.saving = '1';
       try {
         const values = Object.fromEntries(fields.map((key) => [key, field(key).value]));
-        await api('PUT', url, { revision: brief?.revision ?? null, sourceSeq, ...values, nextAgent: next.value, clear: remove });
+        await api('PUT', url, { revision: brief?.automatic ? null : brief?.revision ?? null, sourceSeq, ...values, nextAgent: next.value, clear: remove });
         dlg.close();
         toast(remove ? tr('已移除任务说明') : tr('已保存任务说明'));
       } catch (err) { toast(err.message); }
@@ -4625,7 +4641,7 @@ function handleEvent(ev) {
       break;
     }
     case 'engine-login-done':
-      if (['workbuddy', 'doubao'].includes(ev.engine)) {
+      if (LOGIN_RECEIPTS.has(ev.engine)) {
         if (S.loginLinks[ev.engine]?.attemptId === ev.attemptId) {
           delete S.loginLinks[ev.engine];
           renderEngines();
@@ -5049,6 +5065,7 @@ const BASE_MENTION_ITEMS = [
   { id: 'deepseek', label: 'DeepSeek', sub: tr('深度求索'), insert: 'DeepSeek', keys: ['deepseek', 'ds', '深度求索', 'shendu'] },
   { id: 'workbuddy', label: 'WorkBuddy', sub: tr('腾讯 · WorkBuddy Code'), insert: 'WorkBuddy', keys: ['workbuddy', 'workbuddy code', 'codebuddy', '腾讯工作搭子'] },
   { id: 'doubao', label: tr('豆包'), sub: 'Doubao CLI', insert: '豆包', keys: ['豆包', 'doubao'] },
+  { id: 'kimi', label: 'Kimi', sub: 'Kimi Code CLI', insert: 'Kimi', keys: ['kimi', 'kimi code', '月之暗面'] },
   { id: 'claude', label: 'Claude', sub: 'Anthropic', insert: 'Claude', keys: ['claude', '克劳德'] },
   { id: 'glm', label: 'GLM', sub: tr('智谱'), insert: 'GLM', keys: ['glm', '智谱', 'zhipu', 'bigmodel'] },
   { id: 'grok', label: 'Grok', sub: 'xAI', insert: 'Grok', keys: ['grok', '格罗克', 'xai'] },
@@ -6763,7 +6780,7 @@ function memberHintHtml(members) {
   }
   const ds = S.engines.deepseek;
   if (has('deepseek') && ds && !claudeMissing() && !ds.hasKey) rows.push(esc(tr('DeepSeek 还没填 API Key：建好后在「设置 → 程序与模型」里填一下就能用。')));
-  for (const b of ['gpt', 'grok', 'cursor', 'doubao']) {
+  for (const b of ['gpt', 'grok', 'cursor', 'doubao', 'kimi']) {
     if (!has(b)) continue;
     const key = AGENT_ENGINE[b];
     const e = S.engines[key];
@@ -6797,6 +6814,7 @@ function memberIssue(a) {
   if (b === 'gemini') return E.gemini?.ok ? '' : E.gemini?.path ? tr('还没配好') : tr('没装');
   if (b === 'dsh') return E.dsh?.ok ? '' : E.dsh?.path ? tr('还没配好') : tr('没装');
   if (b === 'doubao') return E.doubao?.ok ? '' : !E.doubao?.path ? tr('没装') : E.doubao.loggedIn === false ? tr('没登录') : E.doubao.needsUpdate ? tr('要升级豆包 CLI') : tr('还没配好');
+  if (b === 'kimi') return E.kimi?.ok ? '' : !E.kimi?.path ? tr('没装') : E.kimi.loggedIn === false ? tr('没登录') : E.kimi.needsUpdate ? tr('要升级 Kimi Code CLI') : tr('还没配好');
   if (b === 'workbuddy') return E.workbuddy?.ok ? '' : !E.workbuddy?.path ? tr('没装') : E.workbuddy.loggedIn === false ? tr('没登录') : tr('还没配好');
   if (b === 'grok') return !E.grok?.path ? tr('没装') : E.grok.loggedIn === false ? tr('没登录') : E.grok.error ? tr('要升级 Grok') : '';
   if (b === 'cursor') return !E.cursor?.path ? tr('没装') : E.cursor.loggedIn === false ? tr('没登录') : E.cursor.error ? tr('要升级 Cursor') : '';

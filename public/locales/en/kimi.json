@@ -1,0 +1,19 @@
+{
+  "月之暗面 · Kimi Code": "Moonshot AI · Kimi Code",
+  "请先安装 Kimi Code CLI": "Install Kimi Code CLI first",
+  "请登录 Kimi 账号完成配对": "Sign in with your Kimi account to complete pairing",
+  "跟随 Kimi Code CLI 的设置": "Follow Kimi Code CLI settings",
+  "要升级 Kimi Code CLI": "Update Kimi Code CLI",
+  "已找到 Kimi Code CLI，但未能启动": "Kimi Code CLI was found but could not start",
+  "无法准备 Kimi Code CLI，请检查 ClawChat 数据目录": "Could not prepare Kimi Code CLI. Check the ClawChat data folder.",
+  "请更新 Kimi Code CLI 后再连接": "Update Kimi Code CLI before connecting",
+  "Kimi Code CLI 需要 Git for Windows，请安装后再刷新": "Kimi Code CLI needs Git for Windows. Install it and refresh this list.",
+  "暂时读不到 Kimi Code CLI 状态，请检查网络后重试": "Could not check Kimi Code CLI status. Check your connection and try again.",
+  "请在「设置 → 程序与模型」登录 Kimi 账号": "Sign in to your Kimi account in Settings → Agents & Models",
+  "找不到 Kimi Code CLI，请在「设置 → 程序与模型」安装": "Kimi Code CLI was not found. Install it in Settings → Agents & Models.",
+  "Kimi Code CLI 未能应用当前聊天的权限模式": "Kimi Code CLI could not apply this chat’s permission mode",
+  "Kimi 需要 0.32 或更新的 CLI 才能在只读聊天中使用": "Kimi requires CLI 0.32 or later for read-only chats",
+  "只读模式不能运行命令": "Running commands is disabled in read-only mode",
+  "Kimi 配对未完成，请重试或在终端运行 kimi login": "Kimi pairing did not finish. Try again or run kimi login in Terminal.",
+  "请从 Kimi Code CLI 的模型列表中选择": "Choose a model from the Kimi Code CLI list"
+}

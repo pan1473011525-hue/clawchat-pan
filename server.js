@@ -36,11 +36,11 @@ import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readC
 import { agentWorkspace, archiveGroupMessage, roomForAgent, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
 import { imageGroupRecords } from './lib/image-groups.js';
-import { workbenchTest } from './lib/build-profile.js';
+import { managerWorkTest, workbenchTest } from './lib/build-profile.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
-const PORT = Number(process.env.CLAWCHAT_PORT) || (workbenchTest ? 17317 : 7317);
+const PORT = Number(process.env.CLAWCHAT_PORT) || (managerWorkTest ? 17427 : workbenchTest ? 17317 : 7317);
 const HOST = '127.0.0.1';
 const ROOM_AVATAR_PRESETS = [
   ['film', '🎬', '影视', 3], ['story', '📖', '故事', 6], ['image', '🖼️', '图像', 0], ['code', '💻', '代码', 4],
@@ -1733,7 +1733,7 @@ function engineSummary() {
   const cursor = !cu?.path ? 'Cursor 没装' : `Cursor CLI ${cu.version || '?'}（${cu.loggedIn ? '已登录' : '没登录'}）${cu.ok ? '' : `，${cu.error || '用不了'}`}`;
   const api = !engines.api?.hasKey ? 'API 没填 Key' : `API（借 Claude Code，${engines.api.models?.length || 0} 个模型）${engines.api.ok ? '' : `，${engines.api.keyError || '用不了'}`}`;
   return [one('Claude Code', engines.claude), one('Codex', engines.codex), deepseek, glm, gemini,
-    one('WorkBuddy Code', engines.workbuddy), one('Doubao CLI', engines.doubao), grok, cursor, api].join(' · ');
+    one('WorkBuddy Code', engines.workbuddy), one('Doubao CLI', engines.doubao), one('Kimi Code', engines.kimi), grok, cursor, api].join(' · ');
 }
 
 // 上次升级后新版本没能启动、重启脚本已经退回原来的版本：告诉界面（只说一次）

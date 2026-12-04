@@ -25,6 +25,12 @@ const baseline = !process.env.CLAWCHAT_TEST_BACKEND && expectedVersion === '0.8.
 const report = {version,baseline,installed:!!process.env.CLAWCHAT_TEST_BACKEND,windows:os.version(),architecture:os.arch(),results:[]};
 const resultPath = path.join(runner,'clipboard-result.json');
 const save = () => fs.writeFileSync(resultPath,JSON.stringify(report,null,2));
+function writeSummary(){
+  if(!process.env.GITHUB_STEP_SUMMARY)return;
+  const rows=report.results.map(r=>`| ${r.channel} | ${r.kind} | ${r.pass?'Pass':'Fail'} |`);
+  const header=`## Windows clipboard results\n\nVersion ${version}. Tested ${report.installed?'installed Windows EXE':'source on Windows'}. Microsoft Edge ${report.edge||'unavailable'}.\n\n`;
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,header+'| Composer | Clipboard source | Result |\n| --- | --- | --- |\n'+rows.join('\n')+'\n');
+}
 const sleep = ms => new Promise(r => setTimeout(r,ms));
 async function availablePort() { const srv=net.createServer().listen(0,'127.0.0.1'); await once(srv,'listening'); const {port}=srv.address(); await new Promise(r=>srv.close(r)); return port; }
 const port = await availablePort();
@@ -90,4 +96,4 @@ try {
   const required=report.results.filter(e=>!baseline || e.kind==='text');
   if(required.some(e=>!e.pass) || report.results.some(e=>!e.event?.trusted))throw Error('One or more native clipboard checks failed.');
   console.log(`${report.results.filter(e=>e.pass).length}/${report.results.length} native clipboard scenarios passed (baseline=${baseline}).`);
-} catch(e){report.error=String(e);console.error(e);process.exitCode=1;} finally {save();await browser?.close().catch(()=>{});edgeProcess?.kill();sourceServer?.close();if(report.installed&&child)await api('/api/app/quit',{}).catch(()=>{});else child?.kill();}
+} catch(e){report.error=String(e);console.error(e);process.exitCode=1;} finally {save();writeSummary();await browser?.close().catch(()=>{});edgeProcess?.kill();sourceServer?.close();if(report.installed&&child)await api('/api/app/quit',{}).catch(()=>{});else child?.kill();}

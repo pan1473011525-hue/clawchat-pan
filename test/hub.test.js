@@ -13,7 +13,7 @@ const { unwrapShell, cmdShimTarget, codexPicksWindowsSandbox, codexArgs } = awai
 test('parseMentions 识别点名', () => {
   assert.deepEqual(parseMentions('@Claude 你来'), ['claude']);
   assert.deepEqual(parseMentions('@gpt 和 @claude'), ['gpt', 'claude']);
-  assert.deepEqual(parseMentions('@所有人 看一下'), ['claude', 'gpt', 'deepseek', 'dsh', 'glm', 'api', 'gemini', 'grok', 'cursor', 'workbuddy', 'doubao']);
+  assert.deepEqual(parseMentions('@所有人 看一下'), ['claude', 'gpt', 'deepseek', 'dsh', 'glm', 'api', 'gemini', 'grok', 'cursor', 'workbuddy', 'doubao', 'kimi']);
   assert.deepEqual(parseMentions('@DeepSeek 你来审一下'), ['deepseek']);
   assert.deepEqual(parseMentions('@DeepSeek Harness 你来审一下'), ['dsh']);
   assert.deepEqual(parseMentions('@深度求索 和 @gpt'), ['deepseek', 'gpt']);

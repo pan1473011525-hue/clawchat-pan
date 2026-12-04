@@ -17,9 +17,10 @@ export function fakeAcp(engine) {
   fs.mkdirSync(dir, { recursive: true });
   const workbuddy = engine === 'workbuddy';
   const doubao = engine === 'doubao';
-  const loggedOut = () => workbuddy && fs.existsSync(path.join(dataDir, 'fake-workbuddy-logged-out'));
+  const kimi = engine === 'kimi';
+  const loggedOut = () => (workbuddy || kimi) && fs.existsSync(path.join(dataDir, `fake-${engine}-logged-out`));
   let waitingForLogin;
-  const label = engine === 'dsh' ? 'DeepSeek Harness' : workbuddy ? 'WorkBuddy' : doubao ? '豆包' : 'Gemini';
+  const label = { dsh: 'DeepSeek Harness', workbuddy: 'WorkBuddy', doubao: '豆包', kimi: 'Kimi' }[engine] || 'Gemini';
   const valueOf = (flag) => process.argv[process.argv.indexOf(flag) + 1];
   const transient = workbuddy && process.argv.includes('--no-session-persistence');
   const buddyModels = [
@@ -35,6 +36,7 @@ export function fakeAcp(engine) {
   const hasVision = /^\s+model: deepseek-flash$/m.test(config || '');
   let session;
   let ask;
+  let clientTerminal = false;
   const send = (data) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...data })}\n`);
   const reply = (id, result) => send({ id, result });
   const update = (data) => send({ method: 'session/update', params: { sessionId: session.id, update: data } });
@@ -62,6 +64,11 @@ export function fakeAcp(engine) {
       select('effort', session.effort, doubaoModels.find(item => item.id === session.model).efforts.map(value => ({ value }))),
     ],
   });
+  const kimiState = () => ({ configOptions: [
+    select('mode', session.mode, ['default', 'plan', 'auto', 'yolo'].map(value => ({ value }))),
+    select('model', session.model, ['kimi-for-coding', 'kimi-code-test'].map(value => ({ value, name: value }))),
+    { ...select('thinking', session.effort, ['off', 'high', 'max'].map(value => ({ value }))), category: 'thought_level' },
+  ] });
   const configOptions = () => engine !== 'dsh' ? [] : [
     {
       id: 'model', category: 'model', type: 'select', currentValue: session.model,
@@ -72,6 +79,7 @@ export function fakeAcp(engine) {
       options: (session.model === flash ? ['off', 'low', 'high', 'max'] : ['high']).map((value) => ({ value, name: value })),
     },
   ];
+  const sessionState = () => workbuddy ? buddyState() : doubao ? doubaoState() : kimi ? kimiState() : { configOptions: configOptions() };
   function finish(req, decision) {
     update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `（假的 ${label}）${decision || '做完了'}` },
       ...(workbuddy && { _meta: { 'codebuddy.ai/responseModelId': session.model === 'default' ? 'hunyuan-fast' : session.model } }),
@@ -93,6 +101,10 @@ export function fakeAcp(engine) {
     if (req.id === ask?.id && !req.method) {
       const pending = ask;
       ask = null;
+      if (pending.terminal) {
+        finish(pending.turn, req.error?.code === -32099 ? '已拒绝运行命令' : '终端权限未被拒绝');
+        return;
+      }
       const approved = req.result?.outcome?.optionId === 'allow';
       session.decisions.push(approved);
       persist();
@@ -101,14 +113,24 @@ export function fakeAcp(engine) {
     }
     switch (req.method) {
       case 'initialize':
-        reply(req.id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: engine === 'agy' || workbuddy || hasVision }, loadSession: workbuddy || doubao, sessionCapabilities: { close: {}, resume: {} } },
+        clientTerminal = p.clientCapabilities?.terminal === true;
+        reply(req.id, { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: engine === 'agy' || workbuddy || kimi || hasVision }, loadSession: workbuddy || doubao || kimi, sessionCapabilities: { close: {}, resume: {} } },
           ...(workbuddy && { authMethods: [{ id: 'internal', name: 'WeChat' }] }),
+          ...(kimi && {
+            authMethods: [{ id: 'login', type: 'terminal', name: 'Login with Kimi account' }],
+            agentInfo: { name: 'Kimi Code CLI', version: fs.existsSync(path.join(dataDir, 'fake-kimi-legacy')) ? '0.29.0' : '2.8.1' },
+          }),
         });
         break;
       case '_codebuddy.ai/getUserInfo':
         reply(req.id, loggedOut() ? {} : { userInfo: { userId: 'fake-user', token: 'fake-token' } });
         break;
       case 'authenticate':
+        if (kimi && p.methodId === 'login') {
+          if (loggedOut()) send({ id: req.id, error: { code: -32000, message: 'Authentication required' } });
+          else reply(req.id, {});
+          break;
+        }
         if (!workbuddy || p.methodId !== 'internal' || !loggedOut()) {
           send({ id: req.id, error: { code: -32602, message: 'unexpected authentication request' } });
           break;
@@ -128,9 +150,10 @@ export function fakeAcp(engine) {
         session = { id: randomUUID(), cwd: p.cwd, turns: [], decisions: [], config, args: process.argv.slice(2),
           ...(engine === 'dsh' && { model: hasVision ? flash : legacyFlash, effort: 'high' }),
           ...(workbuddy && { model: 'default', effort: 'low', mode: valueOf('--permission-mode') }),
-          ...(doubao && { model: 'doubao-auto', effort: 'high', mode: 'default' }) };
+          ...(doubao && { model: 'doubao-auto', effort: 'high', mode: 'default' }),
+          ...(kimi && { model: 'kimi-for-coding', effort: 'high', mode: 'default' }) };
         persist();
-        reply(req.id, { sessionId: session.id, ...(workbuddy ? buddyState() : doubao ? doubaoState() : { configOptions: configOptions() }) });
+        reply(req.id, { sessionId: session.id, ...sessionState() });
         break;
       case 'session/load':
       case 'session/resume': {
@@ -143,7 +166,7 @@ export function fakeAcp(engine) {
         session = JSON.parse(fs.readFileSync(file, 'utf8'));
         session.args = process.argv.slice(2);
         if (workbuddy) update({ sessionUpdate: 'usage_update', cost: { amount: 500, currency: '' } });
-        reply(req.id, workbuddy ? buddyState() : doubao ? doubaoState() : { configOptions: configOptions() });
+        reply(req.id, sessionState());
         break;
       }
       case 'session/set_mode':
@@ -154,6 +177,21 @@ export function fakeAcp(engine) {
         } else send({ id: req.id, error: { code: -32602, message: 'unsupported permission mode' } });
         break;
       case 'session/set_config_option':
+        if (kimi) {
+          if (p.configId === 'mode' && p.value === 'plan' && session.mode === 'plan') {
+            send({ id: req.id, error: { code: -32603, message: 'Already in plan mode' } });
+            break;
+          }
+          const option = kimiState().configOptions.find(item => item.id === p.configId);
+          if (!option?.options.some(item => item.value === p.value)) {
+            send({ id: req.id, error: { code: -32602, message: 'unsupported Kimi setting' } });
+            break;
+          }
+          session[p.configId === 'thinking' ? 'effort' : p.configId] = p.value;
+          persist();
+          reply(req.id, kimiState());
+          break;
+        }
         if (doubao) {
           const setting = doubaoState().configOptions.find(item => item.id === p.configId);
           if (!setting?.options.some(item => item.value === p.value)) {
@@ -187,8 +225,15 @@ export function fakeAcp(engine) {
       case 'session/prompt': {
         const body = p.prompt.filter((block) => block.type === 'text').map((block) => block.text).join('\n');
         session.turns.push(body);
-        if (engine === 'dsh' || workbuddy) session.images = (session.images || 0) + p.prompt.filter((block) => block.type === 'image').length;
+        if (engine === 'dsh' || workbuddy || kimi) session.images = (session.images || 0) + p.prompt.filter((block) => block.type === 'image').length;
         persist();
+        if (kimi && body.includes('终端只读测试')) {
+          if (!clientTerminal) { finish(req, '终端未交给 ClawChat'); break; }
+          const id = `terminal-${randomUUID()}`;
+          ask = { id, turn: req, terminal: true };
+          send({ id, method: 'terminal/create', params: { sessionId: session.id, command: 'echo', args: ['test'] } });
+          break;
+        }
         if (!/审批测试/.test(body)) { finish(req); break; }
         const id = `approval-${randomUUID()}`;
         const toolCallId = `tool-${req.id}`;

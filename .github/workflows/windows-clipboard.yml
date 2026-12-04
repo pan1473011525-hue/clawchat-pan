@@ -27,16 +27,23 @@ jobs:
         shell: pwsh
         run: npm install --prefix "$env:RUNNER_TEMP/clipboard-driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
       - name: Install the requested release
-        if: ${{ inputs.install_tag != '' }}
+        if: ${{ inputs.install_tag != '' || startsWith(github.ref_name, 'ci/windows-clipboard-installed-') }}
         shell: pwsh
         env:
           TAG: ${{ inputs.install_tag }}
           EXPECTED_HASH: ${{ inputs.installer_sha256 }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if (-not $env:TAG -and $env:GITHUB_REF_NAME -match '^ci/windows-clipboard-installed-(v[0-9]+\.[0-9]+\.[0-9]+)-([a-f0-9]{64})$') { $env:TAG=$Matches[1]; $env:EXPECTED_HASH=$Matches[2] }
           if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $env:EXPECTED_HASH -notmatch '^[a-fA-F0-9]{64}$') { throw 'Invalid tag or digest' }
           gh release download $env:TAG -p '*.exe' --dir "$env:RUNNER_TEMP/clipboard-installer"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) {
+            if ($env:GITHUB_REF_NAME.StartsWith('ci/windows-clipboard-installed-')) {
+              Write-Output '::notice::Draft installer could not be retrieved with read-only credentials. This run can only verify source. Installed-package acceptance remains pending.'
+              exit 0
+            }
+            exit $LASTEXITCODE
+          }
           $exe = @(Get-ChildItem "$env:RUNNER_TEMP/clipboard-installer/*.exe")
           if ($exe.Count -ne 1 -or (Get-FileHash $exe[0]).Hash -ne $env:EXPECTED_HASH) { throw 'Unexpected installer' }
           $p = Start-Process -FilePath $exe[0].FullName -ArgumentList '/S' -Wait -PassThru

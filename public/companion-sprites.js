@@ -1,7 +1,7 @@
 // 伙伴使用同一套 48 px 透底像素图。头像、设置预览和动作共用角色作画。
 const CompanionSprites = (() => {
   const size = 48;
-  const agents = ['gpt', 'gemini', 'dsh', 'deepseek', 'workbuddy', 'doubao', 'claude', 'glm', 'grok', 'cursor'];
+  const agents = ['gpt', 'gemini', 'dsh', 'deepseek', 'workbuddy', 'doubao', 'kimi', 'claude', 'glm', 'grok', 'cursor'];
   const apiStyles = [
     { kind: 'api', name: tr('柠黄接线员') },
     { kind: 'api-jelly', name: tr('莓紫资料员') },

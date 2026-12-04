@@ -21,8 +21,8 @@ async function until(check) {
 
 test('能力表逐种覆盖实际运行方式', () => {
   const ids = new Set(engineCapabilities.map(e => e.mode));
-  assert.equal(ids.size, 14);
-  for (const id of ['codex', 'claude', 'glm', 'deepseek', 'api', 'dsh', 'workbuddy', 'doubao', 'cursor', 'grok-acp', 'grok-stream', 'gemini-stream', 'gemini-api', 'gemini-acp']) assert.ok(ids.has(id));
+  assert.equal(ids.size, 15);
+  for (const id of ['codex', 'claude', 'glm', 'deepseek', 'api', 'dsh', 'workbuddy', 'doubao', 'kimi', 'cursor', 'grok-acp', 'grok-stream', 'gemini-stream', 'gemini-api', 'gemini-acp']) assert.ok(ids.has(id));
   assert.ok(engineCapabilities.every(e => e.approval && e.attachments && e.usage && e.steer && e.session));
 });
 

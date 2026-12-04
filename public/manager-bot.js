@@ -228,8 +228,9 @@ function renderManagerConversation(view, toEnd = false) {
       <div class="msg-body">${caption}${imagesHtml(MANAGER_API, message.images)}${filesHtml(MANAGER_API, message.files)}${text}${tasks}</div>
     </article>`;
   }).join('');
-  setHtml(history, html);
-  $('#manager-no-requests').hidden = !!timeline.length;
+  const suggestions=(view.suggestions||[]).map(s=>'<li>'+esc(s.room)+' · '+esc(s.goal)+' — '+esc(s.text)+'</li>').join('');
+  setHtml(history, html+(suggestions?'<details class="manager-task-list"><summary>'+esc(tr('总管的只读建议'))+'</summary><ul>'+suggestions+'</ul></details>':''));
+  $('#manager-no-requests').hidden = !!timeline.length||!!suggestions;
   if (atEnd) scroller.scrollTop = scroller.scrollHeight;
   managerMessageHistory.setEntries(entries);
 }

@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fakeAcp } from './acp.mjs';
+
+const loggedOut = path.join(process.env.CLAWCHAT_HOME, 'fake-kimi-logged-out');
+const command = process.argv.slice(2).join(' ');
+if (command === '--version') console.log('2.8.1');
+else if (command === 'acp') {
+  if (fs.existsSync(path.join(process.env.CLAWCHAT_HOME, 'fake-kimi-no-git-bash'))) {
+    console.error('HostProcessError: Git Bash was not found on this Windows host.');
+    console.error("  code: 'shell.git_bash_not_found'");
+    console.error('Node.js v24.23.0');
+    process.exitCode = 1;
+  } else await fakeAcp('kimi');
+} else if (command === 'login') {
+  if (fs.existsSync(loggedOut)) {
+    console.error('Opening browser for Kimi device login: https://www.kimi.com/code/activate?user_code=TEST-KIMI');
+    console.error('If the browser did not open, paste the URL above and enter code: TEST-KIMI');
+    const timer = setInterval(() => { if (!fs.existsSync(loggedOut)) clearInterval(timer); }, 20);
+  }
+} else if (command === 'upgrade --help') console.log('  -y, --yes   Skip the confirmation prompt');
+else if (command === 'upgrade --yes') console.log('2.8.1');
+else process.exitCode = 4;

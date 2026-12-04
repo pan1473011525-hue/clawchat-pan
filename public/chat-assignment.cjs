@@ -3,7 +3,7 @@
 // 输入框与派单共用成员表，昵称和多开成员在运行时更新。
 const ChatAssignment = (() => {
   const everyone = ['所有人', '全体成员', '全体', '大家', 'all', 'everyone'];
-  const baseAliases = { claude: ['claude', '克劳德'], gpt: ['chatgpt', 'gpt', 'codex'], deepseek: ['deepseek', '深度求索'], dsh: ['deepseek harness', 'dsh', 'harness'], doubao: ['豆包', 'doubao'], glm: ['glm', '智谱'], gemini: ['gemini', '谷歌'], grok: ['grok'], cursor: ['cursor'], api: ['api'], workbuddy: ['workbuddy', 'workbuddy code', 'codebuddy', '腾讯工作搭子'] };
+  const baseAliases = { claude: ['claude', '克劳德'], gpt: ['chatgpt', 'gpt', 'codex'], deepseek: ['deepseek', '深度求索'], dsh: ['deepseek harness', 'dsh', 'harness'], doubao: ['豆包', 'doubao'], kimi: ['kimi', 'kimi code', '月之暗面'], glm: ['glm', '智谱'], gemini: ['gemini', '谷歌'], grok: ['grok'], cursor: ['cursor'], api: ['api'], workbuddy: ['workbuddy', 'workbuddy code', 'codebuddy', '腾讯工作搭子'] };
   const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   function directory(agents) {
     const ids = Object.create(null);
@@ -46,9 +46,10 @@ const ChatAssignment = (() => {
         for (const id of ids) { excluded.add(id); named.delete(id); }
         continue;
       }
-      if (/^(?:的|(?:之前|刚刚|已经|上次)?(?:生成|制作|写|画|做|说|发)(?:过|好|出来)?的)/.test(after)
-        || /(?:比如|例如|举例|提到|提及|参考|对比|关于|转述|发给|交付给)$/.test(before)) continue;
-      const imperative = /(?:让|请|安排|交给|指定|派给|叫|由|麻烦)$/.test(before);
+      const reviewHandoff=/(?:交|送|传|转|委托|呈)(?:由|给)?$/.test(before) && /^(?:来|再|做|进行|负责|作)?(?:复核|审核|审稿|验收|检查|把关|审图)/.test(rest);
+      if (!reviewHandoff && (/^(?:的|(?:之前|刚刚|已经|上次)?(?:生成|制作|写|画|做|说|发)(?:过|好|出来)?的)/.test(after)
+        || /(?:比如|例如|举例|提到|提及|参考|对比|关于|转述|发给|交付给)$/.test(before))) continue;
+      const imperative = reviewHandoff || /(?:让|请|安排|交给|指定|派给|叫|由|麻烦)$/.test(before);
       const first = /(?:^|[，,；;。！？\n])$/.test(before);
       const job = /^(?:来|帮我|分别|一起|各自|各|都|请|你)?\s*(?:你来|来做|做|把|将|出图|画|生成|制作|负责|核对|复核|检查|整理|写|执行|测试|验收|处理|审查|修改|重做|回传|重发|发|查|找|继续|看|回答|说说|接手|不要|不用|别)/.test(rest);
       if (!(tag || m[0].includes('@') || m[0].includes('＠') || imperative || first && (job || /^[，,：:]/.test(after)))) continue;
