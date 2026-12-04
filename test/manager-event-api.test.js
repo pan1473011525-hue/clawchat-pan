@@ -259,6 +259,16 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
   assert.equal(list.messages.find(m => m.seq === m1.seq).event.kind, 'discussion');
   assert.equal(list.messages.find(m => m.text === '旧图').event.superseded, true);
   assert.equal(list.messages.find(m => m.imageRequestSeq === m0.seq).event.superseded, true);
+  const ext = await get(messages + '?conv=g&history=1&eventIndex=1');
+  assert.equal(ext.visibleCount, list.messages.length);
+  const changes = await get(messages + '?conv=g&history=1&eventIndex=1&after=' + ext.through + '&eventRevision=' + ext.eventRevision);
+  assert.equal(changes.visibleCount, 0);
+  assert.deepEqual(changes.extraEvents, []);
+  const batch = await get(messages + '?conv=g&eventSeqs=' + [dm.seq, managedResult.seq, managedResult.seq].join(','));
+  assert.deepEqual(batch.messages.map(m=>m.seq), [managedResult.seq]);
+  assert.equal(batch.messages[0].event.kind,'needs_input');
+  assert.equal((await fetch(base+messages+'?eventSeqs=1')).status,400);
+  assert.equal((await fetch(base+messages+'?conv=g&eventSeqs='+Array(81).fill(0).join(','))).status,400);
   const page = await get(messages + '?conv=g&limit=2');
   assert.equal(page.messages.length, 2);
   assert.ok(page.messages.every(m => m.event));
@@ -305,6 +315,9 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
     200
   );
   assert.deepEqual((await get(inbox)).todos, []);
+  const revokedBatch = await get(messages+'?conv=g&eventSeqs='+managedResult.seq);
+  assert.equal(revokedBatch.messages[0].event.kind,'discussion');
+  assert.doesNotMatch(JSON.stringify(revokedBatch),/仅随总管授权展示的回执|memberReceipt|managerResultId/);
   assert.equal((await fetch(base + inbox + '?roomId=' + room.id)).status, 403);
   assert.ok(!(await get(group + '/todos')).todos.some(c => c.id === managerChoice.id));
   assert.equal((await post(group + '/todos/' + managerChoice.id + '/resolve',
@@ -337,4 +350,12 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
   assert.equal(cleared.through, 0); // 新记录 0 是 Hub 的清空提示。
   assert.deepEqual(cleared.entries, []);
   assert.deepEqual(cleared.keyNodes, []);
+  const localDraft = ordinaryGroup + '/todos/' + nativeCard.id + '/draft?expectedVersion=' + nativeCard.workVersion + '&authorityRevision=';
+  assert.equal((await get(localDraft + nativeCard.authorityRevision)).draft, null);
+  const updatedRevision = nativeCard.authorityRevision + 1;
+  assert.match((await get(localDraft + updatedRevision)).draft, /已核验成品/);
+  assert.equal((await get(localDraft + nativeCard.authorityRevision)).draft, null);
+  assert.equal((await fetch(base + inbox + '/' + nativeCard.id + '/draft?roomId=' + ordinary.id +
+    '&expectedVersion=' + nativeCard.workVersion + '&authorityRevision=' + updatedRevision)).status, 403);
+
 });

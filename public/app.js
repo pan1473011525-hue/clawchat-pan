@@ -1723,7 +1723,7 @@ function convItemHtml(c, extra = {}) {
       <span class="conv-line"><span class="conv-preview">${preview}</span>${unread ? `<span class="unread">${unread > 99 ? '99+' : unread}</span>` : ''}</span>
     </span>`;
   const entry = c.room.archivedAt ? `<button type="button" class="conv-open"${c.key === S.current ? ' aria-current="true"' : ''}>${contents}</button>` : contents;
-  return `<li class="conv-item${c.dm ? ' child' : ''}${extra.dmCount ? ' has-children' : ''}${extra.inFolder ? ' in-folder' : ''}${c.key === S.current ? ' active' : ''}" data-key="${esc(c.key)}"${extra.inFolder ? ` data-parent-folder="${esc(extra.folderId)}"` : ''}${drag}>${entry}${toggle}</li>`;
+  return `<li class="conv-item${c.dm ? ' child' : ''}${extra.dmCount ? ' has-children' : ''}${extra.inFolder ? ' in-folder' : ''}${c.key === S.current ? ' active' : ''}" data-key="${esc(c.key)}"${extra.inFolder ? ` data-parent-folder="${esc(extra.folderId)}"` : ''}${drag}>${entry}${!c.dm ? roomInbox.indicator(c.room.id) : ''}${toggle}</li>`;
 }
 
 // ---------------- 收纳组（侧栏） ----------------
@@ -2722,7 +2722,10 @@ function renderAgentCompanionSettings() {
 function renderShell() {
   const conv = currentConv();
   const manager = managerChatActive();
-  $('#welcome').hidden = !!conv || manager;
+  const board = roomInbox.board();
+  roomEvents.conversation(conv); roomInbox.conversation();
+  $('#r13-work-button').hidden = !isLocalHost();
+  $('#welcome').hidden = !!conv || manager || board;
   $('#chat').hidden = !conv;
   $('#manager-chat').hidden = !manager;
   if (!manager) managerMessageHistory.setEntries([]);
@@ -2983,6 +2986,7 @@ function quoteHtml(q) {
 }
 
 function messageHtml(roomId, m, prev, conv) {
+  const mark = roomEvents.decoration(m);
   const attachmentRoot = `/api/rooms/${encodeURIComponent(roomId)}`;
   if (m.imageGroup && m.seq !== m.imageGroup.updateSeq) return '';
   const archived = !!conv.room.archivedAt;
@@ -2997,7 +3001,7 @@ function messageHtml(roomId, m, prev, conv) {
           ? resumeButton(roomId, m)
           : m.action?.type === 'retry-handoff' ? `<button class="notice-action" data-retry-handoff="${esc(m.action.id)}">${tr('重试这项交接')}</button>`
           : m.action?.type === 'install' ? installButtonHtml('notice-action') : '';
-    return `${sep}<div class="notice" data-seq="${m.seq}"><span>${esc(m.text)}</span>${act}</div>`;
+    return `${sep}<div class="notice${mark.classes}" data-seq="${m.seq}">${mark.head}<span>${esc(m.text)}</span>${mark.summary}${act}</div>`;
   }
   const d = new Date(m.ts);
   const full = `${fmtDate(d, true)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -3013,7 +3017,7 @@ function messageHtml(roomId, m, prev, conv) {
       const text = m.text ? `<div class="bubble">${mdCached(m.text)}</div>` : '';
       const quote = m.replyTo ? quoteHtml(m.replyTo) : '';
       const actions = `<div class="msg-actions">${copyBtn}${replyBtn}${time}</div>`;
-      return `${sep}<div class="msg user peer-user" data-seq="${m.seq}"><span class="avatar av-peer">${esc((jroom.archivedJoint.peerName || '？')[0])}</span><div class="msg-body"><div class="msg-name">${esc(m.fromName || jroom.archivedJoint.peerName || tr('对方'))}<span class="side-tag">${tr('远程')}</span></div>${quote}${imagesHtml(attachmentRoot, m.images)}${text}${actions}</div></div>`;
+      return `${sep}<div class="msg user peer-user${mark.classes}" data-seq="${m.seq}"><span class="avatar av-peer">${esc((jroom.archivedJoint.peerName || '？')[0])}</span><div class="msg-body"><div class="msg-name">${esc(m.fromName || jroom.archivedJoint.peerName || tr('对方'))}<span class="side-tag">${tr('远程')}</span>${mark.head}</div>${mark.summary}${quote}${imagesHtml(attachmentRoot, m.images)}${text}${actions}</div></div>`;
     }
     if (!archived && S.editMsg?.roomId === roomId && S.editMsg.seq === m.seq) {
       return `${sep}<div class="msg user editing" data-seq="${m.seq}">${userAvatarHtml()}<div class="msg-body"><div class="edit-box">
@@ -3032,10 +3036,11 @@ function messageHtml(roomId, m, prev, conv) {
       ? act(`data-task-brief="${m.seq}"`, tr('设为任务说明'), uiIcon('pin', 14)) : '';
     const actions = `<div class="msg-actions">${time}${copyBtn}${briefBtn}${editBtn}${replyBtn}</div>`;
     // 旧记录里把自己发的标成「你」，和对方老板的消息区分开
-    const mineName = m.taskStepId ? '<div class="msg-name">' + esc(tr('任务步骤')) + '</div>' : m.managerTaskId ? `<div class="msg-name">${esc(tr('{name} · 代你派单', { name: managerName() }))}</div>`
-      : jroom?.archivedJoint ? `<div class="msg-name">${tr('你')}</div>` : '';
+    const by = m.taskStepId ? esc(tr('任务步骤')) : m.managerTaskId ? esc(tr('{name} · 代你派单', {name:managerName()}))
+      : jroom?.archivedJoint ? esc(tr('你')) : '';
+    const mineName = by || mark.head ? `<div class="msg-name">${by}${mark.head}</div>` : '';
     const avatar = m.managerTaskId && !m.taskStepId ? managerAvatar() : userAvatarHtml();
-    return `${sep}<div class="msg user" data-seq="${m.seq}">${avatar}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(attachmentRoot, m.images)}${filesHtml(attachmentRoot, m.files)}${text}${actions}</div></div>`;
+    return `${sep}<div class="msg user${mark.classes}" data-seq="${m.seq}">${avatar}<div class="msg-body">${mineName}${mark.summary}${edited}${quote}${imagesHtml(attachmentRoot, m.images)}${filesHtml(attachmentRoot, m.files)}${text}${actions}</div></div>`;
   }
   const dur = m.durationMs ? tr('用时 {time}', { time: fmtDur(m.durationMs) }) : '';
   // 过程步骤展开时才画出来（长对话里攒了上千步，一直放在页面上会拖慢整个聊天记录）
@@ -3075,7 +3080,7 @@ function messageHtml(roomId, m, prev, conv) {
   const bubble = body ? `<div class="bubble">${body}</div>` : '';
   const generated = m.generatedImage && m.images?.length;
   const visuals = generated ? imageGroupHtml(conv, m) : imagesHtml(attachmentRoot, m.images);
-  return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}</div>${visuals}${filesHtml(attachmentRoot, m.files)}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
+  return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${mark.classes}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}${mark.head}</div>${mark.summary}${visuals}${filesHtml(attachmentRoot, m.files)}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
 }
 
 function convMessages(conv) {
@@ -3114,6 +3119,7 @@ function messageRange(conv, list, start, end = list.length) {
 }
 
 function renderMessages() {
+  if (roomEvents.filtered()) return roomEvents.paintFiltered();
   const conv = currentConv();
   if (!conv) return;
   const list = convMessages(conv);
@@ -3151,10 +3157,12 @@ function earlierHtml(from) {
 
 // 接上更早的一段，滚动位置保持不动（不会跳）
 async function loadEarlier(upTo = null) {
+  if (roomEvents.filtered()) return;
   const conv = currentConv();
-  if (!conv || !S.rendered) return;
+  // 切群或撤权时，上一段滚动事件可能晚于缓存失效；不能沿用另一页的起点。
+  if (!conv || S.rendered?.key !== conv.key || !S.messages.has(conv.key)) return;
   const list = convMessages(conv);
-  const old = S.rendered.from;
+  const old = Math.min(S.rendered.from, list.length);
   const box = $('#messages');
   const s = $('#scroller');
   S.pinned = false; // 在往上看，别被拽回最底下
@@ -3183,7 +3191,7 @@ async function loadEarlier(upTo = null) {
     const older = Array.isArray(res) ? res : res.messages || [];
     if (S.current !== conv.key) return; // 等的这会儿已经点去别的聊天了
     if ((S.clearGen.get(conv.roomId) || 0) !== gen) return; // 等的这会儿清空了：这些旧消息不要了
-    if (boundsOf(conv) !== b) return; // 点历史或搜索跳到了另一段，旧分页不能接过去
+    if (roomEvents.filtered() || boundsOf(conv) !== b) return; // 点历史或搜索跳到了另一段，旧分页不能接过去
     rememberImageGroups(conv.roomId, res.imageGroups || older);
     if (older.length) {
       b.first = older[0].seq;
@@ -3290,7 +3298,7 @@ async function forwardMessage(seq, btn) {
 
 function findMessage(seq) {
   const conv = currentConv();
-  return conv ? (S.messages.get(conv.key) || []).find((m) => m.seq === seq) : null;
+  return conv ? (roomEvents.filtered() && roomEvents.find(seq)) || (S.messages.get(conv.key) || []).find(m => m.seq === seq) : null;
 }
 
 // 复制出去的纯文字：去掉 Markdown 的记号（**加粗**、`代码`、# 标题、- 列表开头这些），像看到的那样干净；
@@ -3953,6 +3961,7 @@ function applyState(st) {
   }
   S.permissions = new Map((st.permissions || []).map((item) => [item.id, item]));
   S.rooms = st.rooms || [];
+  roomInbox.schedule(null,0);
   SidebarState.prune(S.rooms, S.openedDms, S.unread);
   S.agents = st.agents || {};
   S.roomAvatarPresets = st.roomAvatarPresets || [];
@@ -4129,7 +4138,7 @@ function loadDrafts() {
 }
 
 function saveDraft(key) {
-  if (!key || key === MANAGER_CHAT_KEY) return;
+  if (!key || key === MANAGER_CHAT_KEY || key === 'r13:workbench') return;
   const text = $('#input').value;
   if (text.trim()) S.drafts[key] = text;
   else delete S.drafts[key];
@@ -4258,7 +4267,8 @@ window.addEventListener('popstate', (e) => {
   const key = e.state?.clawchatKey;
   if (key) {
     document.documentElement.classList.add('mobile-chat');
-    if (S.current !== key) openConv(key, { fromHistory: true });
+    if (key === 'r13:workbench') showRoomWorkbench();
+    else if (S.current !== key) openConv(key, { fromHistory: true });
   } else exitMobileChat();
 });
 
@@ -4270,6 +4280,7 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   const c = parseKey(key);
   const room = c && roomById(c.roomId);
   if (!room && !manager) return;
+  roomInbox.showBoard(false);
   const request = ++conversationOpen;
   if (!preserveSidebar) setArchiveView(!!room?.archivedAt);
   if (!stayList) enterMobileChat(key, { fromHistory }); // 手机上点开聊天就切到聊天页；启动时留在列表
@@ -4312,6 +4323,24 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   if (manager) return openManagerConversation({ keepFocus, stayList });
   if (!S.messages.has(c.key)) $('#messages').innerHTML = '';
   if (!(await loadMessages(c)) || S.current !== key || request !== conversationOpen) return;
+  const savedReply=workbenchReplies.get(key);
+  if(savedReply) {
+    workbenchReplies.delete(key);
+    const member=()=>S.imageGroups.get(imageGroupKey(c.roomId,savedReply.groupId))?.get(savedReply.seq);
+    let msg=findMessage(savedReply.seq) || (savedReply.groupId && member());
+    if(!msg && !currentConv()?.room.archivedAt) {
+      const gen=S.clearGen.get(c.roomId) || 0;
+      try {
+        const result=await api('GET','/api/rooms/'+encodeURIComponent(c.roomId)+'/messages?conv='+encodeURIComponent(convTag(c))+'&eventSeqs='+(savedReply.updateSeq ?? savedReply.seq));
+        if (request !== conversationOpen || S.current!==key) return;
+        if (gen===(S.clearGen.get(c.roomId)||0)) {
+          rememberImageGroups(c.roomId,result.imageGroups || []);
+          msg=(savedReply.groupId && member()) || result.messages?.find(m=>m.seq===savedReply.seq);
+        }
+      } catch {}
+    }
+    if(msg) startReplyTo(msg,savedReply.imageAction,false);
+  }
   restoreImageReplyDraft(currentConv());
   if (c.dm) primeGroupMessages(c.roomId); // 私聊里的「发到群里」要看群里有没有这段，顺手把群里的消息取一份
   if (currentConv()) renderTargets(currentConv().room, currentConv().dm); // 消息读到了，才知道「上一位」是谁
@@ -4467,6 +4496,7 @@ function onMessage(roomId, m) {
   }
   if (m.from === 'gpt' || (m.from === 'system' && m.action?.type === 'fresh')) refreshSessionImages(roomId);
   const key = convOf(roomId, m); // 这条属于哪个会话：群、某人跟老板的私聊、或者两位 AI 之间的私聊
+  if (S.current === key) roomEvents.schedule();
   if (S.current === key && m.from === 'user') messageHistory.refresh();
   const list = S.messages.get(key);
   const historical = S.bounds.get(key)?.hasLater;
@@ -4491,7 +4521,7 @@ function onMessage(roomId, m) {
     S.early.get(key).push(m);
   }
   if (conv && conv.roomId === roomId && !m.dm && !m.pm && conv.room.members.includes(m.from)) renderTargets(conv.room, conv.dm);
-  if (list && !historical && conv && conv.roomId === roomId && inConv(conv, m)) {
+  if (!roomEvents.filtered() && list && !historical && conv && conv.roomId === roomId && inConv(conv, m)) {
     const near = nearBottom() || m.from === 'user';
     if (!near && m.from !== 'system') S.newBelow = (S.newBelow || 0) + 1;
     const shown = convMessages(conv);
@@ -4522,6 +4552,8 @@ function handleEvent(ev) {
       onMessage(ev.roomId, ev.message);
       break;
     case 'task-plan':
+      roomInbox.changed(ev.roomId);
+      if (currentConv()?.roomId === ev.roomId) roomEvents.schedule();
       roomTaskPlanChanged(ev.roomId);
       break;
     case 'handoffs':
@@ -4570,7 +4602,9 @@ function handleEvent(ev) {
       break;
     case 'rooms': {
       const wasArchived = !!currentConv()?.room.archivedAt;
+      const priorRooms = S.rooms;
       S.rooms = ev.rooms || [];
+      if (priorRooms.length !== S.rooms.length || S.rooms.some(r => !priorRooms.some(p => p.id === r.id && !!p.archivedAt === !!r.archivedAt))) roomInbox.invalidate();
       SidebarState.prune(S.rooms, S.openedDms, S.unread);
       buildMentionRes();
       buildMentionItems();
@@ -4583,6 +4617,9 @@ function handleEvent(ev) {
       break;
     }
     case 'cleared':
+      roomInbox.invalidate(); roomEvents.forget(ev.roomId);
+      for(const k of workbenchReplies.keys()) if(parseKey(k)?.roomId===ev.roomId) workbenchReplies.delete(k);
+      if (currentConv()?.roomId === ev.roomId) roomEvents.reset(currentConv());
       // 这个群的聊天记录被清空了：本地的也清掉，正在看的话重画
       for (const k of convKeysOfRoom(ev.roomId)) {
         S.messages.delete(k);
@@ -4620,6 +4657,8 @@ function handleEvent(ev) {
       if ($('#dlg-settings').open) refreshWeChatSettings();
       break;
     case 'manager-bot':
+      if (ev.accessChanged) refreshRoomAccess();
+      else { roomInbox.changed(); roomEvents.schedule(); }
       queueManagerBotRefresh();
       break;
     case 'engines': {
@@ -4700,6 +4739,7 @@ function connect() {
     }
   };
   es.onerror = () => {
+    if (!dropped) refreshRoomAccess(false);
     dropped = true;
   };
   es.onopen = async () => {
@@ -5347,6 +5387,7 @@ function revealMessage(el, acceptsJump) {
 }
 
 async function jumpTo(seq) {
+  roomEvents.clearFilter();
   const conv = currentConv();
   if (!conv) return;
   const request = ++messageJump;
@@ -7831,6 +7872,7 @@ function bind() {
     e.preventDefault();
   }, true);
   $('#conv-list').addEventListener('click', (e) => {
+    if (e.target.closest('[data-todo-room]')) return;
     const folderToggle = e.target.closest('[data-folder-toggle]');
     if (folderToggle) {
       SIDE_NAV.key = `f:${folderToggle.dataset.folderToggle}`;
@@ -8752,6 +8794,56 @@ const managerMessageHistory = bindMessageHistory({
   jump: jumpToManagerMessage,
 });
 
+// 工作台独占主区域。切走前保留群草稿、选中的附件和阅读位置。
+let beforeWorkbench = null;
+const workbenchReplies = new Map();
+function showRoomWorkbench() {
+  if (!isLocalHost()) return;
+  if (!roomInbox.board()) {
+    beforeWorkbench = S.current;
+    if (currentConv()) {
+      saveDraft(S.current); stashAttachments(S.current);
+      if(S.replyTo) {
+        const group=S.replyTo.imageMessage?.imageGroup;
+        workbenchReplies.set(S.current,{seq:S.replyTo.seq,imageAction:S.replyTo.imageAction || null,
+          groupId:group?.id,updateSeq:group?.updateSeq});
+      }
+      if (!S.pinned) { const anchor=readerAnchor(); if(anchor) readerPositions.set(S.current,{anchor,from:S.rendered?.from || 0}); }
+    }
+    conversationOpen++; messageJump++; closeMenus(); closeAtPanel(); closeFind(); cancelReply(); S.editMsg=null;
+    S.current = 'r13:workbench'; SIDE_NAV.key = null; roomInbox.showBoard(true);
+    enterMobileChat(S.current); renderShell(); renderConvs();
+  }
+}
+function leaveRoomWorkbench() {
+  roomInbox.showBoard(false);
+  const prev = beforeWorkbench;
+  if (prev === MANAGER_CHAT_KEY || roomById(parseKey(prev)?.roomId)) return openConv(prev);
+  S.current=null; renderShell(); renderConvs(); if (isNarrow()) exitMobileChat();
+}
+function refreshRoomAccess(reload = true) {
+  // 先撤下旧视图和待处理请求，再读取群自身仍可见的公开记录。
+  const c=currentConv(), anchor=c && !S.pinned ? readerAnchor() : null;
+  for (const r of S.rooms) S.clearGen.set(r.id,(S.clearGen.get(r.id)||0)+1);
+  messageJump++; S.rendered=null; S.messages.clear(); S.early.clear(); S.bounds.clear(); S.imageGroups.clear(); workbenchReplies.clear(); roomEvents.forget();
+  if (S.imageViewer) closeLightbox(false);
+  $('#messages').replaceChildren(); roomInbox.invalidate(); roomEvents.reset(c,true);
+  const request = messageJump;
+  if(c && reload) void (async()=>{
+    if(anchor) await ensureSeqLoaded(c, Number(anchor.seq), ()=>currentConv()?.key===c.key && messageJump===request);
+    if(await loadMessages(c) && currentConv()?.key===c.key) { renderMessages(); if(anchor) restoreReaderAnchor(anchor); else if(S.pinned) scrollToBottom(); }
+  })();
+}
+const roomEvents = bindRoomEvents({ api, current:currentConv, redraw:()=>keepBottom(renderMessages),
+  pageHtml:(c,rows)=>messageRange(c,rows,0), renderAll:()=>keepBottom(renderMessages), focusSeq:jumpTo, images:rememberImageGroups,
+  keepPosition:fn=>{const a=readerAnchor(); fn(); restoreReaderAnchor(a);},
+});
+const roomInbox = bindRoomInbox({api, current:currentConv, rooms:()=>S.rooms, openBoard:showRoomWorkbench, closeBoard:leaveRoomWorkbench,
+  openGroup:id=>openConv('g:'+id), jumpWork:(id,v)=>roomEvents.jumpWork(id,v),
+  insertDraft:text=>{ const field=$('#input'); if(!text || field.disabled) return;
+    field.value += (field.value && !field.value.endsWith('\n') ? '\n' : '')+text;
+    field.dispatchEvent(new Event('input',{bubbles:true})); saveDraft(S.current); field.focus(); },
+});
 async function init() {
   S.drafts = loadDrafts();
   loadAttachDrafts();

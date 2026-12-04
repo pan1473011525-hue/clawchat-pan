@@ -33,7 +33,7 @@ import { agyShown } from './lib/antigravity.js';
 import { dshBinary, HARNESS_MODEL } from './lib/acp.js';
 import { refreshHarnessBalance } from './lib/dsh-balance.js';
 import { WeChatBridge } from './lib/wechat.js';
-import { allTodos, roomTodos, actOnTodo } from './lib/manager-todos.js';
+import { allTodos, roomTodos, actOnTodo, approvedSendDraft } from './lib/manager-todos.js';
 import { ManagerBot } from './lib/manager-bot.js';
 import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readChatImage, saveAttachment } from './lib/attachments.js';
 import { agentWorkspace, archiveGroupMessage, roomForAgent, workspaceRoots } from './lib/workspaces.js';
@@ -83,7 +83,16 @@ hub.on('event', (ev) => {
   // 微信的发送回执不能跨进程确认，本机补写记录时保留已发送状态。
   if (!ev.recovered) wechat.onHubEvent(ev);
   if (ev.type === 'status' || ev.type === 'rooms' || (ev.type === 'message' && ev.message.from === 'system')) manager.schedule();
-  const data = `data: ${JSON.stringify(ev)}\n\n`;
+  // 广播和分页使用同一个会话投影。原始回执仅留给服务端调度。
+  let outgoing = ev;
+  if (clients.size && ev.type === 'message' && store.getRoom(ev.roomId)) {
+    const roomId = ev.roomId, m = ev.message;
+    const markers = messageEvents(store.getState(roomId), store.getMessages(roomId), {
+      read: manager.grant(roomId, 'read'), archivedJoint: !!store.getRoom(roomId).archivedJoint, conv: conversationOf(m),
+    });
+    outgoing = { ...ev, message: markers.annotate(m) };
+  }
+  const data = `data: ${JSON.stringify(outgoing)}\n\n`;
   for (const res of clients) res.write(data);
   if (ev.type !== 'message' || ev.message.from === 'system' || ev.message.dm || ev.message.pm) return;
   const room = store.getRoom(ev.roomId);
@@ -970,6 +979,12 @@ async function api(req, res, url) {
         if (roomId && !manager.grant(roomId, 'read')) throw httpError(403, tr('该群未授权总管 Bot 查看公开消息。'));
         return send(res, 200, { todos: roomId ? roomTodos(manager, roomId, '', opts) : allTodos(manager, opts) });
       }
+      if (method === 'GET' && parts.length === 4 && parts[3] === 'draft') {
+        const q = url.searchParams;
+        return send(res, 200, approvedSendDraft(manager, roomId, parts[2],
+          q.has('expectedVersion') ? Number(q.get('expectedVersion')) : null,
+          q.has('authorityRevision') ? Number(q.get('authorityRevision')) : null, false));
+      }
       if (method === 'POST' && parts.length === 4) {
         const body = await readBody(req);
         return send(res, 200, actOnTodo(manager, body?.roomId, parts[2], { ...body, action: parts[3] }));
@@ -1390,6 +1405,12 @@ async function api(req, res, url) {
       if (method === 'GET' && parts.length === 3) return send(res, 200, {
         todos: roomTodos(manager, room.id, '', { publicOnly: true, includeSnoozed: url.searchParams.get('includeSnoozed') === '1' }),
       });
+      if (method === 'GET' && parts.length === 5 && parts[4] === 'draft') {
+        const q = url.searchParams;
+        return send(res, 200, approvedSendDraft(manager, room.id, parts[3],
+          q.has('expectedVersion') ? Number(q.get('expectedVersion')) : null,
+          q.has('authorityRevision') ? Number(q.get('authorityRevision')) : null, true));
+      }
       if (method === 'POST' && parts.length === 5) {
         const body = await readBody(req);
         return send(res, 200, actOnTodo(manager, room.id, parts[3], { ...body, action: parts[4] }, '', true));
@@ -1420,6 +1441,8 @@ async function api(req, res, url) {
         const after = Number(q.get('after') ?? -1);
         const start = Number.isSafeInteger(after) && after >= 0 ? after + 1 : 0;
         const entries = [], keyNodes = [];
+        const extended = q.get('eventIndex') === '1', extraEvents = [];
+        let visibleCount = 0;
         const prior = q.get('eventRevision');
         const resetKeyNodes = prior !== null && prior !== eventRevision;
         const resetHistory = prior !== null && prior.split('.')[0] !== markers.epoch;
@@ -1429,13 +1452,28 @@ async function api(req, res, url) {
           if (m.lost || conversationOf(m) !== conv) continue;
           through = Math.max(through, m.seq);
           const event = markers.event(m);
-          if (event.keyNode) keyNodes.push({ seq: m.seq, ts: m.ts, event });
+          if (extended && (!m.imageGroup || m.seq === m.imageGroup.updateSeq)) {
+            visibleCount++;
+            if (!event.keyNode && (event.statusOnly || event.superseded || event.summary)) extraEvents.push({ seq: m.seq, event });
+          }
+          if (event.keyNode && (!extended || !m.imageGroup || m.seq === m.imageGroup.updateSeq)) keyNodes.push({ seq: m.seq, ts: m.ts, event });
           if (m.from !== 'user' || (!resetHistory && i < start)) continue;
           if (room.archivedJoint && m.node && m.node !== room.archivedJoint.selfNode) continue;
           const text = (String(m.text || '').trimStart() || m.files?.[0]?.name || '').slice(0, 240);
           entries.push({ seq: m.seq, ts: m.ts, text, ...(!text && m.images?.length && { image: true }) });
         }
-        return send(res, 200, { entries, keyNodes, eventRevision, resetKeyNodes, resetHistory, through });
+        return send(res, 200, { entries, keyNodes, eventRevision, resetKeyNodes, resetHistory, through, ...(extended && { extraEvents, visibleCount }) });
+      }
+      // 专题筛选按当前会话与索引分页，一次最多读 80 条，不必下载数千条正文。
+      if (q.has('eventSeqs')) {
+        const ids = q.get('eventSeqs').split(',');
+        if (!conv || ids.length > 80 || ids.some(n => !/^\d+$/.test(n))) throw httpError(400, tr('消息编号无效'));
+        const page = [...new Set(ids.map(Number))].map(n => messages[n]).filter(m => m && !m.lost &&
+          conversationOf(m) === conv && (!m.imageGroup || m.seq === m.imageGroup.updateSeq));
+        const groups = page.some(m => m.imageGroup || m.replyTo?.imageGroupId)
+          ? imageGroupRecords(messages.filter(m => !m.lost && conversationOf(m) === conv), page) : [];
+        return send(res, 200, { messages: page.map(({ steps, ...m }) => annotate(steps ? { ...m, stepCount: steps.length } : m)),
+          imageGroups: groups.map(annotate), eventRevision });
       }
       const all = messages.filter((m) => !m.lost && (!conv || conversationOf(m) === conv));
       if (!q.has('limit') && !q.has('before') && !q.has('around')) return send(res, 200, { messages: all.map(annotate), eventRevision });
