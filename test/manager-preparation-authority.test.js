@@ -79,6 +79,8 @@ test('准许写草稿和等待批准发布分别记账，错把发布带入当�
     const q=f.run(text,[['gpt','make','按展厅清单起草文稿，存入项目供审阅。']]);
     assert.equal(q.held,false,wait);assert.equal(q.w.stage,'active');assert.equal(q.w.publicationHeld,true);assert.equal(q.w.allowReturn,false);
     assert.match(q.tasks[0].text,/群内只报办理状态/);
+    const short=f.run('把说明的首句改短。',[['gpt','make','缩短首句，存入项目。']],{workId:'new',quote:'把说明的首句改短。'});
+    assert.equal(short.w.id,q.w.id);assert.equal(short.w.publicationHeld,true);assert.match(short.tasks[0].text,/群内只报办理状态/);
     assert.equal(f.run('改一下长度。',[['gpt','make','起草正文后直接发到群里。']]).held,true);
     const allowed=f.run('我确认现在可以发布到群里。',[['gpt','review','核对后发布到群里。']]);assert.equal(allowed.held,false);assert.equal(allowed.w.publicationHeld,undefined);
   }

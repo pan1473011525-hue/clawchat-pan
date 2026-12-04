@@ -55,7 +55,10 @@ try {
     for(const stream of [child.stdout,child.stderr])stream.on('data',d=>{serverLog=(serverLog+d).slice(-3000);});
   }
   let ready=false; for(let i=0;i<120;i++){try{if((await fetch(base)).ok){ready=true;break;}}catch{}if(!report.installed&&child.exitCode!=null)break;await sleep(250);} if(!ready)throw Error('Backend did not start: '+serverLog);
-  if(report.installed){const health=await api('/api/health');if(health.bundledBuild!==fs.readFileSync(path.join(backend,'windows','bundle-id.txt'),'utf8').trim())throw Error('Installed launcher did not start the expected backend');report.launcher='ClawChat.exe';}
+  if(report.installed){
+    const health=await api('/api/health');if(health.bundledBuild!==fs.readFileSync(path.join(backend,'windows','bundle-id.txt'),'utf8').trim())throw Error('Installed launcher did not start the expected backend');report.launcher='ClawChat.exe';
+    const state=await api('/api/state');if(!state.agents?.kimi||!fs.existsSync(path.join(backend,'lib','kimi.js'))||!(await fetch(base+'/companions/kimi.png')).ok)throw Error('Installed package did not retain Kimi');report.kimiInstalled=true;
+  }
   const {room}=await api('/api/rooms',{name:'Clipboard verification',members:['gpt','gemini'],cwd:projects});
   await api('/api/manager-bot',{action:'settings',enabled:true,grants:[]});
   putNative('bitmap'); // also creates the two input PNGs
