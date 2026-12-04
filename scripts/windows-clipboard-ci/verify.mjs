@@ -19,7 +19,9 @@ const { chromium } = require(path.join(runner,'clipboard-driver','node_modules',
 const [wA,hA,wB,hB] = [13,9,7,11];
 const orange = [wA,hA,240,112,24,255], blue = [wB,hB,24,112,240,255];
 const version = JSON.parse(fs.readFileSync(path.join(backend,'package.json'),'utf8')).version;
-const baseline = version === '0.8.2';
+const expectedVersion = process.env.CLIPBOARD_EXPECTED_VERSION?.replace(/^v/,'');
+if(!expectedVersion || version!==expectedVersion)throw Error('Unexpected version: '+version);
+const baseline = !process.env.CLAWCHAT_TEST_BACKEND && expectedVersion === '0.8.2';
 const report = {version,baseline,installed:!!process.env.CLAWCHAT_TEST_BACKEND,windows:os.version(),architecture:os.arch(),results:[]};
 const resultPath = path.join(runner,'clipboard-result.json');
 const save = () => fs.writeFileSync(resultPath,JSON.stringify(report,null,2));
@@ -55,11 +57,12 @@ try {
   for (const channel of ['room','manager']) {
     const manager=channel==='manager', id=manager?'#manager-input':'#input', box=manager?'#manager-attachments':'#attachments', button=manager?'#manager-submit':'#btn-send';
     const row=manager?'m:manager-bot':'g:'+room.id;
-    await page.locator(`[data-key="${row}"] .conv-open`).first().click();const input=page.locator(id);await input.waitFor();
+    await page.locator(`[data-key="${row}"] .name`).first().click();const input=page.locator(id);await input.waitFor();
     for (const [kind,expect] of [['bitmap',[orange]],['file',[orange]],['files',[orange,blue]],['html-image',[blue]],['web-copy',[blue]],['text',[]]]) {
       const entry={channel,kind,expected:expect};report.results.push(entry);
       const removers=page.locator(`${box} .att-remove`);while(await removers.count())await removers.first().click();await input.fill('');
       if(kind==='web-copy') {
+        putNative('text'); // A stale previous image must never satisfy the copy assertion.
         await source.bringToFront();await source.locator('#fixture').click();await source.evaluate(()=>{const r=document.createRange();r.selectNode(document.querySelector('img'));const s=getSelection();s.removeAllRanges();s.addRange(r);});await source.keyboard.press('Control+c');await sleep(170);entry.nativeFormats='Copied in Edge with Ctrl+C';
       } else entry.nativeFormats=putNative(kind);
       await page.bringToFront();await input.click();const before=await page.evaluate(()=>window.nativePaste.length);
@@ -68,8 +71,12 @@ try {
       entry.event=await page.evaluate(n=>window.nativePaste[n]||null,before);
       if(expect.length){try{await page.waitForFunction(({box,n})=>{const all=[...document.querySelectorAll(box+' .att.done img')];return all.length>=n&&all.every(i=>i.complete&&i.naturalWidth>0);},{box,n:expect.length},{timeout:4200});}catch{}}
       entry.pixels=await page.locator(`${box} .att.done img`).evaluateAll(images=>images.map(i=>{if(!i.naturalWidth)return null;const c=document.createElement('canvas');c.width=c.height=1;const ctx=c.getContext('2d');ctx.drawImage(i,Math.floor(i.naturalWidth/2),Math.floor(i.naturalHeight/2),1,1,0,0,1,1);return [i.naturalWidth,i.naturalHeight,...ctx.getImageData(0,0,1,1).data];}));
+      entry.savedPixels=await page.evaluate(async({manager,row,roomId})=>{
+        const files=manager?JSON.parse(localStorage.getItem('clawchat.managerAttachments')||'[]'):(JSON.parse(localStorage.getItem('clawchat.attachDrafts')||'{}')[row]||[]);
+        return Promise.all(files.map(async f=>{const url=(manager?'/api/manager-bot':'/api/rooms/'+roomId)+'/uploads/'+encodeURIComponent(f.id);const res=await fetch(url);if(!res.ok)return null;const pic=await createImageBitmap(await res.blob());const c=document.createElement('canvas');c.width=c.height=1;const ctx=c.getContext('2d');ctx.drawImage(pic,Math.floor(pic.width/2),Math.floor(pic.height/2),1,1,0,0,1,1);const value=[pic.width,pic.height,...ctx.getImageData(0,0,1,1).data];pic.close();return value;}));
+      },{manager,row,roomId:room.id});
       entry.attachments=await page.locator(`${box} .att`).count();entry.text=await input.inputValue();entry.canSend=await page.locator(button).isEnabled();
-      entry.pass=entry.event?.trusted===true && entry.event.target===id.slice(1) && entry.attachments===expect.length && JSON.stringify(entry.pixels)===JSON.stringify(expect) && (kind==='text'?entry.text==='clipboard-text-084':entry.text==='') && entry.canSend;
+      entry.pass=entry.event?.trusted===true && entry.event.target===id.slice(1) && entry.attachments===expect.length && JSON.stringify(entry.pixels)===JSON.stringify(expect) && JSON.stringify(entry.savedPixels)===JSON.stringify(expect) && (kind==='text'?entry.text==='clipboard-text-084':entry.text==='') && entry.canSend;
       console.log(JSON.stringify(entry));save();
     }
   }

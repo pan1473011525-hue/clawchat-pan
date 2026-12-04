@@ -43,6 +43,8 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Installer failed ($($p.ExitCode))" }
           "CLAWCHAT_TEST_BACKEND=$env:LOCALAPPDATA\Programs\ClawChat\app" >> $env:GITHUB_ENV
       - name: Exercise native Windows clipboard in Edge
+        env:
+          CLIPBOARD_EXPECTED_VERSION: ${{ inputs.install_tag || '0.8.2' }}
         shell: pwsh
         run: node scripts/windows-clipboard-ci/verify.mjs
       - name: Save synthetic verification results
