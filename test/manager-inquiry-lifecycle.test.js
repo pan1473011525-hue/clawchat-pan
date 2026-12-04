@@ -204,7 +204,7 @@ test('制作已经结束时，老板仍能停止正在进行的负责人问询',
 test('问询未能启动时原请求要收尾，错批继续拦住', async t => {
   const f = await scenario(t);
   const post = f.hub.postManagerTask.bind(f.hub);
-  f.hub.postManagerTask = (...args) => args.at(-1) === 'question' ? null : post(...args);
+  f.hub.postManagerTask = (...args) => args[6] === 'question' ? null : post(...args);
   f.maker.finish(wrongReceipt);
   await until(() => f.task().verification?.status === 'unavailable', '已记录负责人不可用');
   assert.notEqual(f.current().state, 'working');

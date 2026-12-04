@@ -11,6 +11,8 @@ const SOURCES = ['public/app.js', 'public/manager-bot.js', 'public/message-histo
 
 SOURCES.push('lib/work-version.js','lib/manager-authority.js','lib/manager-recovery.js','lib/manager-close-guard.js','lib/room-work.js','lib/manager-work-planning.js','lib/manager-work-revisions.js','lib/task-plan.js', 'public/task-plan.js', 'public/run-diagnostics.js');
 
+SOURCES.push('lib/manager-memory.js', 'lib/manager-todos.js', 'lib/message-events.js');
+
 function loadDict(lang) {
   const dir = path.join(LOCALES, lang);
   const dict = {};

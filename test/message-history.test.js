@@ -37,6 +37,7 @@ test('历史索引覆盖旧发言，按会话和增量游标取简短预览', { 
   store.appendMessage(room.id, { from: 'user', text: '丢失的记录', lost: true });
   const longText = store.appendMessage(room.id, { from: 'user', text: `  ${'长'.repeat(400)}` });
   const image = store.appendMessage(room.id, { from: 'user', images: [{ id: 'image.png' }] });
+  const remoteDelivery = store.appendMessage(room.id, { from: 'gpt', node: 'peer', files: [{ name: '公开附件.txt' }] });
 
   const port = 20000 + Math.floor(Math.random() * 20000);
   const host = `http://127.0.0.1:${port}`;
@@ -74,6 +75,9 @@ test('历史索引覆盖旧发言，按会话和增量游标取简短预览', { 
     { seq: image.seq, ts: image.ts, text: '', image: true },
   ]);
   assert.deepEqual(await history('&conv=d%3Agpt'), [{ seq: privateText.seq, ts: privateText.ts, text: '提纲.txt' }]);
+  const nodes = await (await fetch(host + '/api/rooms/' + room.id + '/messages?history=1')).json();
+  assert.ok(nodes.keyNodes.some(n => n.seq === remoteDelivery.seq && n.event.kind === 'delivery'));
+  assert.equal(nodes.through, remoteDelivery.seq);
   assert.deepEqual(await history(`&conv=g&after=${longText.seq}`), [{ seq: image.seq, ts: image.ts, text: '', image: true }]);
 
   const snapshot = await (await fetch(host + '/api/state')).json();

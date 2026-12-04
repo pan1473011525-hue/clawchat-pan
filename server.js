@@ -8,6 +8,7 @@ import { isProtectedMediaPath, samePath, underViewRoot, underProtectedRoot } fro
 import { guidanceView, harnessGuidance, projectReference } from './lib/harness-guidance.js';
 import { geminiKey } from './lib/gemini.js';
 import { isPlanRoom, RoomTaskPlans, taskPlanView } from './lib/task-plan.js';
+import { visibleWorks } from './lib/room-work.js';
 import { readTaskBrief, updateTaskBrief } from './lib/task-brief.js';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -32,11 +33,13 @@ import { agyShown } from './lib/antigravity.js';
 import { dshBinary, HARNESS_MODEL } from './lib/acp.js';
 import { refreshHarnessBalance } from './lib/dsh-balance.js';
 import { WeChatBridge } from './lib/wechat.js';
+import { allTodos, roomTodos, actOnTodo } from './lib/manager-todos.js';
 import { ManagerBot } from './lib/manager-bot.js';
 import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readChatImage, saveAttachment } from './lib/attachments.js';
 import { agentWorkspace, archiveGroupMessage, roomForAgent, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
 import { imageGroupRecords } from './lib/image-groups.js';
+import { messageEvents, conversationOf } from './lib/message-events.js';
 import { managerWorkTest, workbenchTest } from './lib/build-profile.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -864,7 +867,6 @@ async function api(req, res, url) {
     const onlyRoom = String(url.searchParams.get('room') || '');
     if (!q) return send(res, 200, { hits: [], total: 0, facets: { from: {}, rooms: {} } });
     // 消息显示在哪个会话：和用户的私聊、AI 之间的私聊（放在被找的那一位那里），其余在群里（和前端的 convOf 一样）
-    const convOf = (m) => (m.dm ? `d:${m.dm}` : m.pm ? `d:${m.pmIn || m.pm}` : 'g');
     const flat = (t) => String(t).replace(/\s+/g, ' ').trim();
     const facets = { from: {}, rooms: {} };
     const found = [];
@@ -885,11 +887,11 @@ async function api(req, res, url) {
       const at = m.text.toLowerCase().indexOf(q);
       const start = Math.max(0, at - 40);
       const end = at + q.length + 140;
-      const conv = convOf(m);
+      const conv = conversationOf(m);
       let prev = null;
       for (let j = i - 1; j >= 0; j--) {
         const p = msgs[j];
-        if (p.from === 'system' || !p.text || convOf(p) !== conv) continue;
+        if (p.from === 'system' || !p.text || conversationOf(p) !== conv) continue;
         const t = flat(p.text);
         prev = { from: p.from, pm: p.pm || null, text: t.length > 80 ? t.slice(-80) : t, cut: t.length > 80 };
         break;
@@ -961,6 +963,19 @@ async function api(req, res, url) {
     return send(res, 200, getUsage());
   }
   if (parts[0] === 'manager-bot') {
+    if (parts[1] === 'todos') {
+      const opts = { includeSnoozed: url.searchParams.get('includeSnoozed') === '1' };
+      const roomId = url.searchParams.get('roomId');
+      if (method === 'GET' && parts.length === 2) {
+        if (roomId && !manager.grant(roomId, 'read')) throw httpError(403, tr('该群未授权总管 Bot 查看公开消息。'));
+        return send(res, 200, { todos: roomId ? roomTodos(manager, roomId, '', opts) : allTodos(manager, opts) });
+      }
+      if (method === 'POST' && parts.length === 4) {
+        const body = await readBody(req);
+        return send(res, 200, actOnTodo(manager, body?.roomId, parts[2], { ...body, action: parts[3] }));
+      }
+      return send(res, 404, { error: 'not found' });
+    }
     if (method === 'GET' && parts[1] === 'avatar' && parts.length === 2) {
       return sendPrivateAvatar(res, manager.avatarFile(url.searchParams.get('v')));
     }
@@ -1263,8 +1278,16 @@ async function api(req, res, url) {
     };
     if (sub === 'task-plan' && parts.length === 3) {
       if (!isPlanRoom(room)) return send(res, 403, { error: tr('只能在当前普通群里安排任务步骤。') });
-      if (method === 'GET') return send(res, 200, taskPlanView(taskPlans.read(room.id)));
-      if (method === 'POST') return send(res, 200, taskPlanView(taskPlans.change(room, await readBody(req))));
+      const input = method === 'POST' ? await readBody(req) : null;
+      const ids = new Set(visibleWorks(store.getState(room.id), '', true).map(w => w.id));
+      const visible = step => !step.workId || ids.has(step.workId);
+      const plan = taskPlans.read(room.id);
+      if (input && plan.steps.some(s => s.id === input.id && !visible(s)))
+        throw httpError(404, tr('当前群里找不到这个步骤。'));
+      if (method === 'GET' || method === 'POST') {
+        const next = method === 'GET' ? plan : taskPlans.change(room, input);
+        return send(res, 200, taskPlanView({ ...next, steps: next.steps.filter(visible) }));
+      }
     }
     if (sub === 'task-brief' && parts.length === 3) {
       if (method === 'GET') return send(res, 200, { brief: readTaskBrief(store, room.id) });
@@ -1363,6 +1386,17 @@ async function api(req, res, url) {
       hub.emitRooms();
       return send(res, 200, { ok: true });
     }
+    if (sub === 'todos') {
+      if (!manager.grant(room.id, 'read')) throw httpError(403, tr('该群未授权总管 Bot 查看公开消息。'));
+      if (method === 'GET' && parts.length === 3) return send(res, 200, {
+        todos: roomTodos(manager, room.id, '', { publicOnly: true, includeSnoozed: url.searchParams.get('includeSnoozed') === '1' }),
+      });
+      if (method === 'POST' && parts.length === 5) {
+        const body = await readBody(req);
+        return send(res, 200, actOnTodo(manager, room.id, parts[3], { ...body, action: parts[4] }, '', true));
+      }
+      return send(res, 404, { error: 'not found' });
+    }
     // 某条回复的干活过程（分页取消息时不带，点开「过程」时再要）
     if (sub === 'messages' && parts[4] === 'steps' && method === 'GET') {
       const seq = Number(parts[3]);
@@ -1377,24 +1411,33 @@ async function api(req, res, url) {
       // conv：只取某一个会话的（g 群里、d:<成员> 和它的私聊，算法和搜索里的 convOf 一样），私聊翻页不会被群消息挤掉
       const history = q.get('history') === '1';
       const conv = q.get('conv') || (history ? 'g' : null);
-      const convOf = (m) => (m.dm ? `d:${m.dm}` : m.pm ? `d:${m.pmIn || m.pm}` : 'g');
       const messages = store.getMessages(room.id);
+      const markers = messageEvents(store.getState(room.id), messages, { read: manager.grant(room.id, 'read'), conv });
+      const { eventRevision, annotate } = markers;
       if (history) {
         // 历史索引只传本机用户的发言和短摘要，新发言按消息编号增量读取。
         const after = Number(q.get('after') ?? -1);
         const start = Number.isSafeInteger(after) && after >= 0 ? after + 1 : 0;
-        const entries = [];
-        for (let i = start; i < messages.length; i++) {
+        const entries = [], keyNodes = [];
+        const prior = q.get('eventRevision');
+        const resetKeyNodes = prior !== null && prior !== eventRevision;
+        const resetHistory = prior !== null && prior.split('.')[0] !== markers.epoch;
+        let through = resetKeyNodes ? -1 : start - 1;
+        for (let i = resetKeyNodes ? 0 : start; i < messages.length; i++) {
           const m = messages[i];
-          if (m.lost || m.from !== 'user' || convOf(m) !== conv) continue;
+          if (m.lost || conversationOf(m) !== conv) continue;
+          through = Math.max(through, m.seq);
+          const event = markers.event(m);
+          if (event.keyNode) keyNodes.push({ seq: m.seq, ts: m.ts, event });
+          if (m.from !== 'user' || (!resetHistory && i < start)) continue;
           if (room.archivedJoint && m.node && m.node !== room.archivedJoint.selfNode) continue;
           const text = (String(m.text || '').trimStart() || m.files?.[0]?.name || '').slice(0, 240);
           entries.push({ seq: m.seq, ts: m.ts, text, ...(!text && m.images?.length && { image: true }) });
         }
-        return send(res, 200, { entries });
+        return send(res, 200, { entries, keyNodes, eventRevision, resetKeyNodes, resetHistory, through });
       }
-      const all = messages.filter((m) => !m.lost && (!conv || convOf(m) === conv));
-      if (!q.has('limit') && !q.has('before') && !q.has('around')) return send(res, 200, { messages: all });
+      const all = messages.filter((m) => !m.lost && (!conv || conversationOf(m) === conv));
+      if (!q.has('limit') && !q.has('before') && !q.has('around')) return send(res, 200, { messages: all.map(annotate), eventRevision });
       const rows = all.filter((m) => !m.imageGroup || m.seq === m.imageGroup.updateSeq);
       const limit = Math.min(1000, Math.max(1, Math.round(Number(q.get('limit'))) || 150));
       const at = (seq) => {
@@ -1420,7 +1463,8 @@ async function api(req, res, url) {
         return { ...rest, stepCount: steps.length };
       };
       const page = rows.slice(start, end);
-      return send(res, 200, { messages: page.map(light), imageGroups: imageGroupRecords(all, page), hasEarlier: start > 0, hasLater: end < rows.length });
+      return send(res, 200, { messages: page.map(m => annotate(light(m))), imageGroups: imageGroupRecords(all, page).map(annotate),
+        eventRevision, hasEarlier: start > 0, hasLater: end < rows.length });
     }
     // 清空聊天记录（forget：连 AI 的记忆也清掉）
     if (sub === 'clear' && method === 'POST') {

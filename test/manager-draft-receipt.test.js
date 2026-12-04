@@ -51,6 +51,20 @@ const plan=(f,id)=>f.store.getState(f.room.id).taskPlan.steps.find(s=>s.id===id)
 const posts=f=>f.store.getMessages(f.room.id).filter(m=>m.managerTaskId);
 const pre=m=>m.managerKind==='draft-retry';
 
+test('同一作者补交正文时，独立回合重新获得写作偏好', async t => {
+  const f = await fixture(t, [raw, body]);
+  f.m.memory.handle(f.room, { binding: '', id: 'style', text: '以后默认署名竹影编辑部。' });
+  const request = await waitResult(f, f.m.submit(input));
+  assert.equal(request.tasks[0].executed, true);
+  for (const call of f.calls.slice(1)) {
+    assert.match(call.o.prompt, /默认署名竹影编辑部/);
+    assert.doesNotMatch(call.order.text, /默认署名竹影编辑部/);
+  }
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls[2].order.managerKind, 'draft-retry');
+  assert.equal(f.calls[2].o.session, null);
+});
+
 test('结构化英文缺料只向同一作者补一次，补稿用新派单编号，显式失败不重派',async t=>{
   const wrap=(status,text)=>order=>text+'\n'+String.fromCharCode(96).repeat(3)+'clawchat-receipt\n'+JSON.stringify({
     v:1,attempt:order.managerTaskId,version:order.managerWork.version,status,evidence:status==='delivered'?[{type:'body'}]:[]
