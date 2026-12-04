@@ -1,0 +1,77 @@
+// Windows-only integration test. All clipboard writes and files live on a disposable runner.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import net from 'node:net';
+import { once } from 'node:events';
+import { spawn, execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+const require = createRequire(import.meta.url);
+if (process.platform !== 'win32') throw Error('This check requires a disposable Windows desktop.');
+const runner = process.env.RUNNER_TEMP;
+if (!runner || process.env.GITHUB_ACTIONS !== 'true') throw Error('This check replaces the clipboard of a GitHub-hosted test runner.');
+const scratch = fs.mkdtempSync(path.join(runner,'clawchat-clipboard-'));
+const backend = path.resolve(process.env.CLAWCHAT_TEST_BACKEND || process.cwd());
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const { chromium } = require(path.join(runner,'clipboard-driver','node_modules','playwright-core'));
+const [wA,hA,wB,hB] = [13,9,7,11];
+const orange = [wA,hA,240,112,24,255], blue = [wB,hB,24,112,240,255];
+const version = JSON.parse(fs.readFileSync(path.join(backend,'package.json'),'utf8')).version;
+const baseline = version === '0.8.2';
+const report = {version,baseline,installed:!!process.env.CLAWCHAT_TEST_BACKEND,windows:os.version(),architecture:os.arch(),results:[]};
+const resultPath = path.join(runner,'clipboard-result.json');
+const save = () => fs.writeFileSync(resultPath,JSON.stringify(report,null,2));
+const sleep = ms => new Promise(r => setTimeout(r,ms));
+async function availablePort() { const srv=net.createServer().listen(0,'127.0.0.1'); await once(srv,'listening'); const {port}=srv.address(); await new Promise(r=>srv.close(r)); return port; }
+const port = await availablePort();
+const base = `http://127.0.0.1:${port}`;
+const home = path.join(scratch,'data'), projects = path.join(scratch,'work');
+fs.mkdirSync(projects,{recursive:true});
+const node = report.installed ? path.join(backend,'runtime','node.exe') : process.execPath;
+const child=spawn(node,['server.js'],{cwd:backend,env:{...process.env,CLAWCHAT_PORT:String(port),CLAWCHAT_HOME:home,CLAWCHAT_PROJECTS:projects},stdio:['ignore','pipe','pipe'],windowsHide:true});
+let serverLog=''; for (const stream of [child.stdout,child.stderr]) stream.on('data',d=>{serverLog=(serverLog+d).slice(-3000);});
+async function api(route,body) { const r=await fetch(base+route,body?{method:'POST',headers:{'Content-Type':'application/json','X-ClawChat':'1'},body:JSON.stringify(body)}:{}); if(!r.ok)throw Error(`${route} ${r.status}: ${await r.text()}`);return r.json(); }
+let browser,sourceServer;
+function putNative(kind) { return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-STA','-ExecutionPolicy','RemoteSigned','-File',path.join(testDir,'clipboard.ps1'),kind,scratch],{encoding:'utf8',timeout:20000}).trim(); }
+try {
+  let ready=false; for(let i=0;i<120;i++){try{if((await fetch(base)).ok){ready=true;break;}}catch{}if(child.exitCode!=null)break;await sleep(250);} if(!ready)throw Error('Backend did not start: '+serverLog);
+  const {room}=await api('/api/rooms',{name:'Clipboard verification',members:['gpt','gemini'],cwd:projects});
+  await api('/api/manager-bot',{action:'settings',enabled:true});
+  putNative('bitmap'); // also creates the two input PNGs
+  const bluePng=fs.readFileSync(path.join(scratch,'blue photo.png')).toString('base64');
+  sourceServer=http.createServer((_req,res)=>{res.writeHead(200,{'Content-Type':'text/html'});res.end(`<html><body contenteditable="true"><img id="fixture" src="data:image/png;base64,${bluePng}"></body></html>`);}).listen(0,'127.0.0.1');await once(sourceServer,'listening');
+  const edge=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles].filter(Boolean).map(p=>path.join(p,'Microsoft','Edge','Application','msedge.exe')).find(p=>fs.existsSync(p));
+  if(!edge)throw Error('Microsoft Edge is missing');
+  browser=await chromium.launch({executablePath:edge,headless:false,args:['--no-first-run','--no-default-browser-check',`--app=${base}/`]});
+  report.edge=browser.version();const context=await browser.newContext({viewport:{width:1280,height:850}});
+  const source=await context.newPage();await source.goto(`http://127.0.0.1:${sourceServer.address().port}`);
+  const page=await context.newPage();page.setDefaultTimeout(12000);
+  await page.addInitScript(()=>{window.nativePaste=[];document.addEventListener('paste',e=>{const d=e.clipboardData;window.nativePaste.push({trusted:e.isTrusted,target:e.target.id,types:[...d.types],items:[...d.items].map(i=>[i.kind,i.type]),files:[...d.files].map(i=>[i.name,i.type]),inlineHtml:/<img\b[^>]*\bsrc\s*=\s*["']?data:image\//i.test(d.getData('text/html'))});},true);});
+  await page.goto(base);report.userAgent=await page.evaluate(()=>navigator.userAgent);
+  for (const channel of ['room','manager']) {
+    const manager=channel==='manager', id=manager?'#manager-input':'#input', box=manager?'#manager-attachments':'#attachments', button=manager?'#manager-submit':'#btn-send';
+    const row=manager?'m:manager-bot':'g:'+room.id;
+    await page.locator(`[data-key="${row}"] .conv-open`).first().click();const input=page.locator(id);await input.waitFor();
+    for (const [kind,expect] of [['bitmap',[orange]],['file',[orange]],['files',[orange,blue]],['html-image',[blue]],['web-copy',[blue]],['text',[]]]) {
+      const entry={channel,kind,expected:expect};report.results.push(entry);
+      const removers=page.locator(`${box} .att-remove`);while(await removers.count())await removers.first().click();await input.fill('');
+      if(kind==='web-copy') {
+        await source.bringToFront();await source.locator('#fixture').click();await source.evaluate(()=>{const r=document.createRange();r.selectNode(document.querySelector('img'));const s=getSelection();s.removeAllRanges();s.addRange(r);});await source.keyboard.press('Control+c');await sleep(170);entry.nativeFormats='Copied in Edge with Ctrl+C';
+      } else entry.nativeFormats=putNative(kind);
+      await page.bringToFront();await input.click();const before=await page.evaluate(()=>window.nativePaste.length);
+      await page.keyboard.press('Control+v');
+      try {await page.waitForFunction(n=>window.nativePaste.length>n,before,{timeout:2500});} catch {}
+      entry.event=await page.evaluate(n=>window.nativePaste[n]||null,before);
+      if(expect.length){try{await page.waitForFunction(({box,n})=>{const all=[...document.querySelectorAll(box+' .att.done img')];return all.length>=n&&all.every(i=>i.complete&&i.naturalWidth>0);},{box,n:expect.length},{timeout:4200});}catch{}}
+      entry.pixels=await page.locator(`${box} .att.done img`).evaluateAll(images=>images.map(i=>{if(!i.naturalWidth)return null;const c=document.createElement('canvas');c.width=c.height=1;const ctx=c.getContext('2d');ctx.drawImage(i,Math.floor(i.naturalWidth/2),Math.floor(i.naturalHeight/2),1,1,0,0,1,1);return [i.naturalWidth,i.naturalHeight,...ctx.getImageData(0,0,1,1).data];}));
+      entry.attachments=await page.locator(`${box} .att`).count();entry.text=await input.inputValue();entry.canSend=await page.locator(button).isEnabled();
+      entry.pass=entry.event?.trusted===true && entry.event.target===id.slice(1) && entry.attachments===expect.length && JSON.stringify(entry.pixels)===JSON.stringify(expect) && (kind==='text'?entry.text==='clipboard-text-084':entry.text==='') && entry.canSend;
+      console.log(JSON.stringify(entry));save();
+    }
+  }
+  const required=report.results.filter(e=>!baseline || e.kind==='text');
+  if(required.some(e=>!e.pass) || report.results.some(e=>!e.event?.trusted))throw Error('One or more native clipboard checks failed.');
+  console.log(`${report.results.filter(e=>e.pass).length}/${report.results.length} native clipboard scenarios passed (baseline=${baseline}).`);
+} catch(e){report.error=String(e);console.error(e);process.exitCode=1;} finally {save();await browser?.close().catch(()=>{});sourceServer?.close();child.kill();}

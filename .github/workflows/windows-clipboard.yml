@@ -1,0 +1,54 @@
+name: Windows clipboard
+on:
+  push:
+    branches: ['ci/windows-clipboard-*']
+  workflow_dispatch:
+    inputs:
+      install_tag:
+        description: 'Optional published installer tag (e.g. v0.8.4)'
+        required: false
+        type: string
+      installer_sha256:
+        description: 'Required SHA-256 when testing a published installer'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  clipboard:
+    runs-on: windows-2022
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare browser driver
+        shell: pwsh
+        run: npm install --prefix "$env:RUNNER_TEMP/clipboard-driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+      - name: Install the requested release
+        if: ${{ inputs.install_tag != '' }}
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.install_tag }}
+          EXPECTED_HASH: ${{ inputs.installer_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $env:EXPECTED_HASH -notmatch '^[a-fA-F0-9]{64}$') { throw 'Invalid tag or digest' }
+          gh release download $env:TAG -p '*.exe' --dir "$env:RUNNER_TEMP/clipboard-installer"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = @(Get-ChildItem "$env:RUNNER_TEMP/clipboard-installer/*.exe")
+          if ($exe.Count -ne 1 -or (Get-FileHash $exe[0]).Hash -ne $env:EXPECTED_HASH) { throw 'Unexpected installer' }
+          $p = Start-Process -FilePath $exe[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer failed ($($p.ExitCode))" }
+          "CLAWCHAT_TEST_BACKEND=$env:LOCALAPPDATA\Programs\ClawChat\app" >> $env:GITHUB_ENV
+      - name: Exercise native Windows clipboard in Edge
+        shell: pwsh
+        run: node scripts/windows-clipboard-ci/verify.mjs
+      - name: Save synthetic verification results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-clipboard-results
+          path: ${{ runner.temp }}/clipboard-result.json
+          if-no-files-found: ignore
