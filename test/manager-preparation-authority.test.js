@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {makeWork, preparationDecision} from '../lib/room-work.js';
+import {explicitItems, makeWork, preparationDecision} from '../lib/room-work.js';
 import {prepareWork} from '../lib/manager-work-planning.js';
 
 function fixture(){
@@ -22,6 +22,50 @@ function fixture(){
   }
   return {run,state,record};
 }
+
+test('沿用以前选定的对象可以明确开工，过去的交付、转述、假设和外发仍各按原授权', () => {
+  assert.equal(explicitItems('请给上次选定的题材各写一段，留在群内。'),null);
+  assert.equal(explicitItems('请给上次选定的有声书各写一段，留在群内。'),null);
+  assert.equal(explicitItems('请给上次选定的是非题各写一条，留在群内。'),null);
+  assert.deepEqual(explicitItems('我选定的两项是：铜盘、木梳。'),['铜盘','木梳']);
+  for (const text of [
+    '请给上次选定的题材各写一段说明。',
+    '请让撰稿人给先前圈定的栏目分别写两段。',
+    '请给之前挑中的题材各写两段，写完后再交给我。',
+  ]) assert.equal(preparationDecision(text,'prepare'),'start',text);
+  for (const text of [
+    '先前各写过的两段说明呢？',
+    '请把我上次选定的对象各写过的说明发给我。',
+    '请把上次选定的两项分别写的说明发给我。',
+    '请把上次选定的两项分别写成的说明发给我。',
+    '请找出之前挑中的两件各写二十字的旧稿，原样发给我。',
+    '请把上次选定的两项各写二十字的旧稿发给我。',
+    '同事说，请给上次选定的题材各写一段说明。',
+    '如果给上次选定的题材各写一段说明呢？',
+    '之前挑好的题材，先别写正文。',
+    '分别整理旧资料，别写正文。',
+    '请把目录写完，正文部分别写。',
+    '请写图例，争议部分别写正文。',
+    '请把上次选定的写作资料发给我。',
+  ]) assert.notEqual(preparationDecision(text,'prepare'),'start',text);
+  const f=fixture();
+  f.record();
+  const r=f.run('请给上次选定的题材各写一段说明，发布前等我确认。',[
+    ['gpt','make','为已选题材分别写一段内部说明。'],
+  ]);
+  assert.equal(r.held,false);
+  assert.deepEqual(r.w.items,['折页','徽章']);
+  assert.equal(r.w.publicationHeld,true);
+  for (const text of ['请把上次选定的两项分别写的说明发给我。','请写图例，争议部分别写正文。',
+    '请找出之前挑中的两件各写二十字的旧稿，原样发给我。','请把上次选定的两项各写二十字的旧稿发给我。']) {
+    const held=fixture();
+    held.record();
+    const attempt=held.run(text,[['gpt','make','请撰写展览正文。']]);
+    assert.equal(attempt.held,true,text);
+    assert.equal(held.state.taskPlan.steps.length,0);
+  }
+});
+
 test('多群拦截只归因于实际受限群，正反顺序均保留每个群自己的原因和决定', () => {
   const rooms = {a:{id:'a',name:'海棠组',members:['gpt','gemini']}, b:{id:'b',name:'松林组',members:['gpt','gemini']}};
   function run(order,words,taskTexts) {
