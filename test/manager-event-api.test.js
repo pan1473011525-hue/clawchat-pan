@@ -14,7 +14,11 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-event-api-'));
   process.env.CLAWCHAT_HOME = home;
   const { Store, saveManagerBotState } = await import('../lib/store.js');
+  const { publicGoalMessage } = await import('../lib/room-work.js');
   const store = new Store();
+  const ordinary = store.createRoom({ name: '普通编辑群', members: ['claude', 'gpt'], cwd: home });
+  const nativeMessage = store.appendMessage(ordinary.id, { from: 'user', text: '外发前必须先给我确认。' });
+  const nativeWork = publicGoalMessage(store, { emit() {} }, ordinary, nativeMessage);
   const room = store.createRoom({ name: '画册样本', members: ['claude', 'gpt'], cwd: home });
   const add = m => store.appendMessage(room.id, m);
   const m0 = add({ from: 'user', text: '群里决定制作封面' });
@@ -24,6 +28,8 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
   add({ from: 'gpt', generatedImage: true, sourceWork: { id: 'public-book', version: 1 }, text: '旧图' });
   add({ from: 'gpt', generatedImage: true, imageRequestSeq: m0.seq });
   add({ from: 'user', text: '公开操作', managerKind: 'make', managerTaskId: 'public-order' });
+  const managedResult = add({ from: 'gpt', text: '群内原话可以保留', managerResultId: 'public-order',
+    memberReceipt: { status: 'needs_input', reason: '仅随总管授权展示的回执', attempt: 'public-order' } });
   add({
     from: 'gpt',
     text: '普通记录',
@@ -61,6 +67,8 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
   });
   const desktopScope = createHash('sha256').update('manager:desktop').digest('hex');
   const pub = work('public-book', 'public', '群公开事项');
+  pub.authority.decisions.push({ id: 'private-publish', type: 'needs_you', status: 'open', action: 'publish',
+    opened: { source: { kind: 'manager', id: 'manager-question' }, version: 2 } });
   pub.authority.entries.push({
     action: 'make',
     effect: 'allow',
@@ -180,6 +188,13 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
   const group = '/rooms/' + room.id,
     messages = group + '/messages',
     inbox = '/manager-bot/todos';
+  const ordinaryGroup = '/rooms/' + ordinary.id;
+  assert.equal((await fetch(base + inbox + '?roomId=' + ordinary.id)).status, 403);
+  const nativeCard = (await get(ordinaryGroup + '/todos')).todos[0];
+  assert.equal(nativeCard.workId, nativeWork.id);
+  assert.ok(nativeCard.allowedActions.includes('resolve'));
+  const localEvents = await get(ordinaryGroup + '/messages?conv=g&history=1');
+  assert.equal(localEvents.keyNodes[0].event.kind, 'owner_decision');
   const visible = await get(group + '/todos');
   assert.doesNotMatch(JSON.stringify(visible), /hidden-work|other-owner|只在总管|隐藏文件名/);
   const all = await get(inbox);
@@ -188,6 +203,7 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
   assert.doesNotMatch(JSON.stringify(all), /other-owner/);
   const choice = visible.todos.find(c => c.kind === 'needs_you'),
     step = visible.todos.find(c => c.kind === 'step');
+  const managerChoice = visible.todos.find(c => c.why.includes('发布成品'));
   const privateChoice = all.todos.find(c => c.workId === 'hidden-work' && c.kind === 'needs_you');
   const fields = [
     'id',
@@ -229,6 +245,7 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
   );
   assert.equal((await post(group + '/todos/' + step.id + '/dismiss', cas)).status, 200);
   const list = await get(messages + '?conv=g');
+  assert.equal(list.messages.find(m => m.seq === managedResult.seq).event.kind, 'needs_input');
   assert.doesNotMatch(
     JSON.stringify(list),
     /单独给校对|成员私下|hidden-work|other-owner|私有步骤|隐藏文件名/
@@ -288,15 +305,32 @@ test('HTTP 群审批条、总管收件箱、消息分页与增量历史的 CAS�
     200
   );
   assert.deepEqual((await get(inbox)).todos, []);
-  for (const url of [group + '/todos', inbox + '?roomId=' + room.id])
-    assert.equal((await fetch(base + url)).status, 403);
+  assert.equal((await fetch(base + inbox + '?roomId=' + room.id)).status, 403);
+  assert.ok(!(await get(group + '/todos')).todos.some(c => c.id === managerChoice.id));
+  assert.equal((await post(group + '/todos/' + managerChoice.id + '/resolve',
+    { ...cas, authorityRevision: disk.authorityRevision, decision: 'allow' })).status, 409);
   assert.equal((await post(prefix + 'snooze', { ...cas, snoozedUntil: until })).status, 403);
   const chat = await get('/manager-bot?view=chat');
   assert.doesNotMatch(JSON.stringify(chat), /hidden-work|public-book|隐藏的回执名|internal-ledger-hash/);
-  assert.doesNotMatch(JSON.stringify(await get(messages + '?conv=g')), /public-book|hidden-work/);
+  const masked = await get(messages + '?conv=g');
+  assert.doesNotMatch(JSON.stringify(masked), /hidden-work|public-order|仅随总管授权展示的回执/);
+  assert.equal(masked.messages.find(m => m.seq === m0.seq).event.workId, pub.id);
+  const maskedResult = masked.messages.find(m => m.seq === managedResult.seq);
+  assert.equal(maskedResult.event.kind, 'discussion');
+  assert.equal(maskedResult.text, '群内原话可以保留');
   const revoked = await get(incremental);
   assert.equal(revoked.resetKeyNodes, true);
-  assert.ok(revoked.keyNodes.every(n => n.event.workId === null));
+  assert.ok(revoked.keyNodes.some(n => n.seq === m0.seq && n.event.kind === 'owner_decision' && n.event.workId === pub.id));
+  assert.ok(!revoked.keyNodes.some(n => n.seq === managedResult.seq));
+  await post('/manager-bot', { action: 'settings', enabled: false, agent: 'gpt', grants: [] });
+  const localCas = { expectedVersion: nativeCard.workVersion, authorityRevision: nativeCard.authorityRevision,
+    decision: 'allow' };
+  const resolveNative = ordinaryGroup + '/todos/' + nativeCard.id + '/resolve';
+  assert.equal((await post(resolveNative, localCas, false)).status, 403);
+  assert.equal((await post(inbox + '/' + nativeCard.id + '/resolve', { roomId: ordinary.id, ...localCas })).status, 403);
+  assert.equal((await post(resolveNative, localCas)).status, 200);
+  assert.deepEqual((await get(ordinaryGroup + '/todos')).todos, []);
+  assert.equal((await post(resolveNative, localCas)).status, 409);
   assert.equal((await post(group + '/clear', { forget: false })).status, 200);
   const cleared = await get(incremental);
   assert.equal(cleared.resetHistory, true);

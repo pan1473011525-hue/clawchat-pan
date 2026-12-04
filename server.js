@@ -1222,7 +1222,7 @@ async function api(req, res, url) {
     if (!room) return send(res, 404, { error: tr('群聊不存在') });
     const sub = parts[2];
     // 历史归档只提供本机已经保存的内容，旧消息动作和恢复入口都在这里拦截。
-    if (room.archivedJoint && (method !== 'GET' || !['messages', 'uploads', 'attachments', 'avatar'].includes(sub))) {
+    if (room.archivedJoint && (method !== 'GET' || !['messages', 'todos', 'uploads', 'attachments', 'avatar'].includes(sub))) {
       return send(res, 409, { error: tr('历史联合群仅供查看') });
     }
     if (sub === 'guidance' && !room.archivedJoint) {
@@ -1387,7 +1387,6 @@ async function api(req, res, url) {
       return send(res, 200, { ok: true });
     }
     if (sub === 'todos') {
-      if (!manager.grant(room.id, 'read')) throw httpError(403, tr('该群未授权总管 Bot 查看公开消息。'));
       if (method === 'GET' && parts.length === 3) return send(res, 200, {
         todos: roomTodos(manager, room.id, '', { publicOnly: true, includeSnoozed: url.searchParams.get('includeSnoozed') === '1' }),
       });
@@ -1412,7 +1411,9 @@ async function api(req, res, url) {
       const history = q.get('history') === '1';
       const conv = q.get('conv') || (history ? 'g' : null);
       const messages = store.getMessages(room.id);
-      const markers = messageEvents(store.getState(room.id), messages, { read: manager.grant(room.id, 'read'), conv });
+      const markers = messageEvents(store.getState(room.id), messages, {
+        read: manager.grant(room.id, 'read'), archivedJoint: !!room.archivedJoint, conv,
+      });
       const { eventRevision, annotate } = markers;
       if (history) {
         // 历史索引只传本机用户的发言和短摘要，新发言按消息编号增量读取。

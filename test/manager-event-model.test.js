@@ -257,6 +257,100 @@ test('拍板双版本 CAS，稍后提醒跨重启、到期及授权修订重现�
   assert.deepEqual(f.calls, []);
 });
 
+test('普通群主按实际来源看待办，同一未决期间的群内追问可以直接拍板', t => {
+  const { manager, room, store, state, work, grant, hub } = fixture(t);
+  const say = text => store.appendMessage(room.id, { from: 'user', text });
+  const first = say('先确定公开画册。');
+  let w = work({ source: first.text, update: { goal: '公开画册', requestedDecision: 'send' } });
+  const amend = fields => w = work({ prior: state.roomWorks[0], ...fields });
+  amend({ group: false, sourceId: 'request-1', sourceSeq: null, source: '',
+    update: { goal: '仅总管私聊的新标题', requestedDecision: 'publish' } });
+  const approve = say('允许筹备。');
+  amend({ sourceId: 'group:' + approve.seq, sourceSeq: approve.seq, authorityOnly: true,
+    resolvedActions: [{ action: 'prepare', effect: 'allow', quote: approve.text }] });
+  const pages = say('这次只做两页。');
+  amend({ sourceId: 'group:' + pages.seq, sourceSeq: pages.seq, update: { detail: pages.text } });
+  grant(false, false);
+  const local = () => roomTodos(manager, room.id, '', { publicOnly: true });
+  const post = (c, action, extra) => actOnTodo(manager, room.id, c.id, {
+    expectedVersion: c.workVersion, authorityRevision: c.authorityRevision, action, ...extra,
+  }, '', true);
+  assert.deepEqual(allTodos(manager), []);
+  assert.deepEqual(allTodos(manager, { publicOnly: true }), []);
+  assert.equal(local().length, 1);
+  assert.equal(local()[0].title, '公开画册');
+  assert.ok(local()[0].allowedActions.includes('resolve'));
+  const again = say('发布前也给我确认。');
+  amend({ sourceId: 'group:' + again.seq, sourceSeq: again.seq, authorityOnly: true,
+    resolvedActions: [{ action: 'publish', effect: 'ask', quote: again.text }] });
+  const card = local().find(x => x.why.includes('发布成品'));
+  assert.equal(card.at, again.ts);
+  assert.doesNotMatch(JSON.stringify(local()), /仅总管私聊|request-1/);
+  const events = [];
+  hub.on('event', ev => {
+    if (ev.type !== 'task-plan') return;
+    const disk = new Store().getState(room.id).roomWorks[0];
+    events.push({ ev, effect: currentDecision(disk, 'publish').effect, revision: disk.authorityRevision });
+  });
+  assert.throws(() => post(card, 'resolve', { expectedVersion: card.workVersion - 1, decision: 'deny' }), { status: 409 });
+  post(card, 'snooze', { snoozedUntil: Date.now() + 100000 });
+  assert.deepEqual(events, []);
+  const receipt = post(card, 'resolve', { decision: 'deny' });
+  assert.deepEqual(events, [{ ev: { type: 'task-plan', roomId: room.id, revision: state.taskPlan.revision },
+    effect: 'deny', revision: receipt.authorityRevision }]);
+  assert.equal(receipt.workVersion, w.version);
+  assert.throws(() => post(card, 'resolve', { decision: 'allow' }), { status: 409 });
+  assert.equal(events.length, 1);
+  amend({ group: false, sourceId: 'request-2', sourceSeq: null, authorityOnly: true,
+    resolvedActions: [{ action: 'publish', effect: 'ask', quote: '' }] });
+  assert.ok(!local().some(x => x.why.includes('发布成品')), '先前已解决的群内提问不可公开新私聊待办');
+});
+
+test('撤权时保留群步骤和手工派单的真实回执，隔离同事项的总管步骤、恢复及其派生图', t => {
+  const { state, manager, room, grant } = fixture(t);
+  const m = (seq, from, fields) => ({ seq, from, text: '公开记录', ...fields });
+  const messages = [
+    m(0, 'user', {}), m(1, 'user', { managerTaskId: 'auto-run', managerKind: 'review' }),
+    m(2, 'gpt', { managerResultId: 'auto-run', memberReceipt: { status: 'changes', reason: '总管回执' } }),
+    m(3, 'user', { taskStepId: 'manual', managerTaskId: 'step:old' }),
+    m(4, 'gpt', { managerResultId: 'step:old', memberReceipt: { status: 'delivered' } }),
+    m(5, 'gpt', { imageRequestSeq: 1, generatedImage: true }), m(6, 'gpt', { generatedImage: true, imageRequestSeq: 3 }),
+    m(7, 'user', {}), m(8, 'gpt', {}), m(9, 'user', {}),
+  ];
+  state.roomWorks = [{ id: 'book', scope: 'public', version: 1, authority: { entries: [
+    { version: 1, source: { kind: 'group', seq: 0 } }, { version: 1, source: { kind: 'manager', seq: 9 } },
+  ] } }];
+  const base = { workId: 'book', workVersion: 1, status: 'partial', files: [] };
+  state.taskPlan = { steps: [
+    { ...base, id: 'manual', attempt: 'step:new', title: '手工步骤', resultSeq: 4, status: 'blocked' },
+    { ...base, id: 'group-step', auto: true, origin: 'group', title: '群内校审', role: 'review', sourceSeq: 7,
+      resultSeq: 8, verdict: 'changes' },
+    { ...base, id: 'auto-run', auto: true, origin: 'manager', title: '总管步骤', role: 'review',
+      sourceSeq: 1, resultSeq: 2, verdict: 'pass' },
+  ] };
+  manager.state.requests.push({ id: 'r', state: 'interrupted', tasks: [
+    { ...base, id: 'recover', roomId: room.id, state: 'interrupted', recovery: { delivery: 'unknown' } },
+  ] });
+  const local = () => roomTodos(manager, room.id, '', { publicOnly: true });
+  assert.ok(local().some(c => c.kind === 'recovery'));
+  grant(false, false);
+  assert.deepEqual(local().map(c => c.title).sort(), ['手工步骤','群内校审'].sort());
+  const { annotate } = messageEvents(state, messages, { read: false });
+  const archived = messageEvents(state, messages, { read: false, archivedJoint: true });
+  assert.notEqual(archived.eventRevision, messageEvents(state, messages, { read: false }).eventRevision);
+  assert.equal(archived.event({ ...messages[0], node: 'peer' }).kind, 'owner_decision');
+  const marked = messages.map(annotate);
+  assert.deepEqual(marked.map(r => r.event.kind), ['owner_decision', 'discussion', 'discussion',
+    'dispatch_make', 'delivery', 'discussion', 'delivery', 'dispatch_review', 'review_changes', 'discussion']);
+  for (const i of [1,2,5]) {
+    assert.equal(marked[i].event.workId, null);
+    assert.equal(marked[i].event.keyNode, false);
+    assert.doesNotMatch(JSON.stringify(marked[i]), /总管回执|auto-run/);
+  }
+  for (const i of [0,3,4,6,7,8]) assert.equal(marked[i].event.workId, 'book');
+  assert.equal(marked[4].memberReceipt.status, 'delivered');
+});
+
 test('恢复的三种证据独立聚合，只能跳转、预填和知悉；步骤可以忽略，版本更新后重现', t => {
   const f = fixture(t),
     { manager: m, room, state } = f;

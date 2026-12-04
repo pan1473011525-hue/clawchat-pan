@@ -33,11 +33,16 @@ test('历史索引覆盖旧发言，按会话和增量游标取简短预览', { 
   const privateText = store.appendMessage(room.id, { from: 'user', dm: 'gpt', text: '', files: [{ name: '提纲.txt' }] });
   store.appendMessage(room.id, { from: 'user', dm: 'claude', text: '另一个私聊' });
   store.appendMessage(room.id, { from: 'claude', pm: 'gpt', text: 'AI 私信' });
-  store.appendMessage(room.id, { from: 'user', node: 'peer', text: '对端发言' });
+  const peer = store.appendMessage(room.id, { from: 'user', node: 'peer', text: '对端发言' });
   store.appendMessage(room.id, { from: 'user', text: '丢失的记录', lost: true });
   const longText = store.appendMessage(room.id, { from: 'user', text: `  ${'长'.repeat(400)}` });
   const image = store.appendMessage(room.id, { from: 'user', images: [{ id: 'image.png' }] });
   const remoteDelivery = store.appendMessage(room.id, { from: 'gpt', node: 'peer', files: [{ name: '公开附件.txt' }] });
+  const groupSource = { kind: 'group', id: 'group:' + peer.seq, seq: peer.seq };
+  store.getState(room.id).roomWorks = [{ id: 'archived-proof', scope: 'public', goal: '原群公开决定', version: 1,
+    authority: { entries: [{ action: 'publish', effect: 'ask', source: groupSource, version: 1 }],
+      decisions: [{ id: 'archive-ask', type: 'needs_you', action: 'publish', status: 'open', opened: { source: groupSource } }] } }];
+  store.saveState(room.id);
 
   const port = 20000 + Math.floor(Math.random() * 20000);
   const host = `http://127.0.0.1:${port}`;
@@ -77,6 +82,13 @@ test('历史索引覆盖旧发言，按会话和增量游标取简短预览', { 
   assert.deepEqual(await history('&conv=d%3Agpt'), [{ seq: privateText.seq, ts: privateText.ts, text: '提纲.txt' }]);
   const nodes = await (await fetch(host + '/api/rooms/' + room.id + '/messages?history=1')).json();
   assert.ok(nodes.keyNodes.some(n => n.seq === remoteDelivery.seq && n.event.kind === 'delivery'));
+  assert.ok(nodes.keyNodes.some(n => n.seq === peer.seq && n.event.kind === 'owner_decision' && n.event.workId === 'archived-proof'));
+  const archiveTodos = await (await fetch(host + '/api/rooms/' + room.id + '/todos')).json();
+  assert.deepEqual(archiveTodos.todos[0].allowedActions, []);
+  const archiveAction = await fetch(host + '/api/rooms/' + room.id + '/todos/' + archiveTodos.todos[0].id + '/resolve',
+    { method: 'POST', headers: { 'X-ClawChat': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedVersion: 1, authorityRevision: 0, decision: 'allow' }) });
+  assert.equal(archiveAction.status, 409);
   assert.equal(nodes.through, remoteDelivery.seq);
   assert.deepEqual(await history(`&conv=g&after=${longText.seq}`), [{ seq: image.seq, ts: image.ts, text: '', image: true }]);
 
