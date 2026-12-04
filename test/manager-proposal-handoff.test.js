@@ -29,6 +29,8 @@ test('私聊开立的事项能读到后来署名的公开提案，区分提案�
   const id=m.submit(instruction);await until(()=>m.state.requests.some(r=>r.id===id&&['done','failed'].includes(r.state)));
   const r=m.state.requests.find(r=>r.id===id);assert.equal(r.state,'done',r.reply);assert.deepEqual(r.tasks.map(t=>[t.agent,t.kind,t.role]),[['gpt','assignment','make']]);assert.equal(r.tasks[0].draftRequired,true);assert.equal(r.tasks[0].draftProposal.sourceSeq,p.seq);assert.match(r.tasks[0].text,/旧书循环/);assert.doesNotMatch(r.tasks[0].text,/屋顶风向|不能取/);assert.equal(calls[1].已核实的公开选项.来源消息,p.seq);
   const current=workIn(st.getState(room.id),'');assert.equal(current.adoptedFrom.from,'gemini');assert.equal(current.adoptedFrom.seq,p.seq);
+  m.configure({enabled:true,agent:'gpt',grants:[{roomId:room.id,read:false,assign:true,stop:false}]});
+  const hidden=m.view('chat').requests.find(q=>q.id===id);assert.equal(hidden.result,'');assert.equal(hidden.reply,'');assert.equal(hidden.tasks[0].draftProposal,undefined);assert.doesNotMatch(JSON.stringify(hidden),/旧书循环/);assert.doesNotMatch(JSON.stringify(m.view('preview').last),/旧书循环/);
 });
 
 test('组合命令、多事项、旧提案、缺权限及没有提出者姓名时不能强行恢复派单',async t=>{
