@@ -9,7 +9,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCALES = path.join(ROOT, 'public', 'locales');
 const SOURCES = ['public/app.js', 'public/manager-bot.js', 'public/message-history.js', 'server.js', 'lib/hub.js', 'lib/task-brief.js', 'lib/store.js', 'lib/updater.js', 'lib/agents.js', 'lib/gemini.js', 'lib/antigravity.js', 'lib/providers.js', 'lib/cursor.js', 'lib/workbuddy.js', 'lib/manager-bot.js', 'lib/wechat.js'];
 
-SOURCES.push('lib/room-work.js','lib/manager-work-planning.js','lib/manager-work-revisions.js','lib/task-plan.js', 'public/task-plan.js', 'public/run-diagnostics.js');
+SOURCES.push('lib/work-version.js','lib/manager-authority.js','lib/manager-recovery.js','lib/manager-close-guard.js','lib/room-work.js','lib/manager-work-planning.js','lib/manager-work-revisions.js','lib/task-plan.js', 'public/task-plan.js', 'public/run-diagnostics.js');
 
 function loadDict(lang) {
   const dir = path.join(LOCALES, lang);

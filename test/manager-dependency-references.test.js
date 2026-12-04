@@ -43,9 +43,14 @@ test('以成员编号引用制作步骤时，审核人收到该次公开交付�
 });
 test('老板自己说按现有样式生图后发到群里，换成员也不会误入只读取件',async t=>{
   const f=setup(t,r=>[assign(r,'gemini','make','按现有样式开始生图。出图后发到群里。'),assign(r,'claude','review','核对这次图稿',{after:'gemini'})]);
+  const projects=path.join(home,'projects');fs.mkdirSync(projects,{recursive:true});
+  const project=fs.realpathSync(fs.mkdtempSync(path.join(projects,'drawing-')));
+  f.store.updateRoom(f.room.id,{cwd:project});
   const get=f.submit('请让 Gemini 按现有样式开始生图，出图后发到群里，Claude 负责把关。');await until(()=>f.calls.length||get().state==='failed');
   assert.equal(f.calls[0]?.agent,'gemini',get().reply);assert.equal(get().tasks[0].retrieval,false);assert.equal(get().tasks[0].role,'make');assert.ok(get().tasks[0].workId);assert.equal(orders(f).length,1);
-  f.calls[0].finish('本轮交付的新图稿。');await until(()=>f.calls.length===2);assert.equal(f.calls[1].agent,'claude');f.calls[1].finish('审核结论：通过');await until(()=>get().state==='done');
+  const png=path.join(project,'图稿.png');
+  fs.writeFileSync(png,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJ4kAAAAASUVORK5CYII=','base64'));
+  f.calls[0].finish('本轮交付的新图稿。\n交付文件：'+png);await until(()=>f.calls.length===2);assert.equal(f.calls[1].agent,'claude');f.calls[1].finish('审核结论：通过');await until(()=>get().state==='done');
 });
 test('老板明确重发上回制成的原图依旧只读，规划器的取件说法不能创造无依据的调取',async t=>{
   const f=setup(t,r=>[assign(r,'gpt','make','把上次的成品原图重发到群里。'),assign(r,'dsh','review','核对文稿',{after:'gpt'})]);

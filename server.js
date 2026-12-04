@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { scheduleRestore } from './lib/manager-recovery.js';
 import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, recovered } from './lib/store.js';
 import { Hub, dmRoom } from './lib/hub.js';
 import { AGENTS, runAgent, IS_WIN, setupPath, which, detectEngines, deepseekModels, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, setMemberName, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
@@ -69,7 +70,7 @@ const hub = new Hub(store, {
 });
 const taskPlans = new RoomTaskPlans(store, hub);
 const manager = new ManagerBot({ hub, store });
-hub.on('manager-result-saved', (roomId) => manager.restoreTaskResults(roomId));
+hub.on('manager-result-saved', (roomId) => { void scheduleRestore(manager,roomId); });
 const wechat = new WeChatBridge({ hub, store, manager, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
 const clients = new Set();
 let engines = {}; // 启动后异步检测，检测完之前界面显示「检测中」
@@ -1762,7 +1763,7 @@ server.listen(PORT, HOST, () => {
   }, 60 * 1000).unref();
   hub.noticeInterrupted();
   taskPlans.start();
-  manager.restoreTaskResults();
+  void scheduleRestore(manager);
   pruneExtraMembers(); // 以前在设置里开了、但哪个群都没用上的多开成员
   if (!bundledBuild) ensureIcons(); // 安装包自带头像，运行时保持已签名的资源目录
   refreshEngines().then(() => {
