@@ -1492,6 +1492,8 @@ test('先选择讲堂器材，再制作并按指定顺序交七张，旧图不�
 test('群内与总管沿用同一件事，改后旧回执不会结算，新任务自然续办；查进度不改版',async t=>{
   const old=held(), next=held(), stages=[old,next];
   const f=fixture(t,{plan:({first},i)=>i.本轮请求.includes('起草')?[assign(first,'gpt','起草文案')]:[{type:'reply',text:'知道了'}],worker:()=>stages.shift()||answer('进度已报告')});
+  const title='让颜色自己说话',ask=f.manager.ask.bind(f.manager);
+  f.manager.ask=(p,d,...rest)=>d.kind==='draft'&&d.publicReply===title?Promise.resolve(JSON.stringify({status:'delivered',quote:title})):ask(p,d,...rest);
   f.store.updateRoom(f.first.id,{name:'跨渠道动态文案群'});
   f.manager.configure(config([grant(f.first)]));const room=f.first.id,binding='A';
   const id=f.manager.submit('让跨渠道动态文案群起草主视觉文案',{binding});
@@ -1502,9 +1504,9 @@ test('群内与总管沿用同一件事，改后旧回执不会结算，新任�
   const updated=state.roomWorks[0];assert.equal(updated.id,w.id);assert.equal(updated.version,w.version+1);
   old.finish('旧版长文已经完成');await until(()=>f.workerCalls.length===2);
   assert.match(f.workerCalls[1].prompt,/只写一行标题/);assert.equal(f.manager.state.requests.find(r=>r.id===id).state,'working');
-  next.finish('新版标题');await completeState(f,id);
+  next.finish(title);await completeState(f,id);
   const done=state.taskPlan.steps.filter(s=>s.workId===w.id);
-  assert.equal(done[0].superseded,true);assert.equal(done.at(-1).resultText,'新版标题');assert.ok(!done.at(-1).superseded);
+  assert.equal(done[0].superseded,true);assert.equal(done.at(-1).resultText,title);assert.ok(!done.at(-1).superseded);
   f.hub.postUserMessage(room,'目标改成对称构图，只取实景局部');
   await until(()=>state.roomWorks[0].version===updated.version+1);
   assert.equal(state.roomWorks[0].id,w.id);assert.match(state.roomWorks[0].goal,/对称构图/);

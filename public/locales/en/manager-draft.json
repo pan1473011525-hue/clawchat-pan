@@ -1,4 +1,9 @@
 {
+  "成员报告执行失败。": "The assignee reported that the task failed.",
+  "成员需要补充资料，尚未交付。": "The assignee needs more information before delivering.",
+  "尚未收到可核对的交付内容。": "No verifiable deliverable has been received.",
+  "审校依据不足，未确认本版通过。": "There is insufficient review evidence to approve this version.",
+  "文件与已核对的成员回执不一致，未发送。": "The file does not match the verified receipt and was not sent.",
   "尚未收到可核对的草稿正文。": "No verifiable draft text has been received.",
   "这条回执尚无草稿正文，已请原负责人补交一次。": "This reply contains no draft text. The original assignee has been asked once to provide it."
 }

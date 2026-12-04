@@ -15,6 +15,10 @@ function setup(t,members=['gpt','gemini']){
   const st=new Store(),room=st.createRoom({name:'公共艺术核对'+Math.random().toString(36).slice(2,7),members,permission:'project',cwd:tmp});const calls=[];
   let worked=0;const h=new Hub(st,{run:()=>({done:Promise.resolve({ok:true,text:worked++?'旧书循环让读完的书遇见新的读者。把封面翻过来，写下一句给下一位读者的留言，让一个故事在社区里多一次相遇。':own,steps:[]}),kill(){}})});
   const m=new ManagerBot({store:st,hub:h,load:()=>null,save(){},run:(_a,p)=>{const q=JSON.parse(p.prompt);calls.push(q);return{done:Promise.resolve({ok:true,text:JSON.stringify({actions:calls.length===1?[{type:'brief',roomId:room.id,workId:'new',goal:'筹备海报主题'},{type:'assign',roomId:room.id,agent:'gpt',role:'plan',text:'整理备选主题供选。'}]:[{type:'question',roomId:room.id,agent:'gemini',text:'你说的第二项是否等于其他人列出的第二项？'}]})}),kill(){}};}});
+  // 交稿后的只读理解独立于派单规划。核对员只看实际派出后写回的公开正文。
+  const ask=m.ask.bind(m);
+  m.ask=(prompt,data,...args)=>data.kind==='draft'&&st.getMessages(room.id).some(row=>row.managerResultId&&row.text===data.publicReply)
+    ? Promise.resolve(JSON.stringify({status:'delivered',quote:data.publicReply})):ask(prompt,data,...args);
   m.configure({enabled:true,agent:'gpt',grants:[{roomId:room.id,read:true,assign:true,stop:true}]});t.after(()=>{m.close();h.shutdown()});return{m,st,room,calls};
 }
 async function open(f){const id=f.m.submit(f.room.name+'先筹备海报主题，等我选定再写正文。');await until(()=>f.m.state.requests.some(r=>r.id===id&&r.state==='done'));return workIn(f.st.getState(f.room.id),'');}

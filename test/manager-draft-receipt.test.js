@@ -26,7 +26,7 @@ async function fixture(t,replies){
     const done=new Promise(resolve=>end=resolve);const finish=text=>end({ok:true,text,steps:[],session:n===0?'main-session':'ephemeral-session-'+n});
     releases[n]=finish;
     const reply=n===0?'待选方向有水面慢行和石刻观察。':replies[n-1];
-    if(reply!==null)finish(reply||'请把路线发给我，我会起草初稿。');
+    if(reply!==null)finish(typeof reply==='function'?reply(order):reply||'请把路线发给我，我会起草初稿。');
     return{done,kill(){stops.push(n);end({ok:false,error:'测试停止',steps:[]});},steer(){throw Error('补稿不允许插话');}};
   }});
   let plans=0;
@@ -34,6 +34,10 @@ async function fixture(t,replies){
     [{type:'brief',roomId:room.id,workId:'new',goal:'筹备海报主题'},{type:'assign',roomId:room.id,agent:'gpt',role:'plan',text:'整理备选主题供选。'}]:
     [{type:'question',roomId:room.id,agent:'gemini',text:'是否需要先核对是哪条路线？'}]})}),kill(){}})});
   const configure=(read,assign=true)=>m.configure({enabled:true,agent:'gpt',grants:[{roomId:room.id,read,assign,stop:true}]});
+  const ask=m.ask.bind(m);
+  m.ask=(prompt,data,...args)=>data.kind==='draft'
+    ? Promise.resolve(JSON.stringify({status:data.publicReply.includes(body)?'delivered':'needs_input',quote:data.publicReply}))
+    : ask(prompt,data,...args);
   configure(true);t.after(()=>{m.close();hub.shutdown();});
   const f={store,room,m,hub,calls,releases,stops,configure,saved:()=>saved};
   const prep=m.submit(room.name+'先筹备海报主题，等我选定再写正文。');
@@ -46,6 +50,17 @@ const work=(f,id)=>f.store.getState(f.room.id).roomWorks.find(w=>w.id===id);
 const plan=(f,id)=>f.store.getState(f.room.id).taskPlan.steps.find(s=>s.id===id);
 const posts=f=>f.store.getMessages(f.room.id).filter(m=>m.managerTaskId);
 const pre=m=>m.managerKind==='draft-retry';
+
+test('结构化英文缺料只向同一作者补一次，补稿用新派单编号，显式失败不重派',async t=>{
+  const wrap=(status,text)=>order=>text+'\n'+String.fromCharCode(96).repeat(3)+'clawchat-receipt\n'+JSON.stringify({
+    v:1,attempt:order.managerTaskId,version:order.managerWork.version,status,evidence:status==='delivered'?[{type:'body'}]:[]
+  })+'\n'+String.fromCharCode(96).repeat(3);
+  const f=await fixture(t,[wrap('needs_input','Waiting for the site notes.'),wrap('delivered',body)]);
+  const r=await waitResult(f,f.m.submit(input)),task=r.tasks[0];assert.equal(task.executed,true);assert.equal(task.memberReceipt.status,'delivered');
+  const again=posts(f).filter(pre);assert.equal(again.length,1);assert.deepEqual(again[0].to,['gpt']);assert.equal(task.attemptId,again[0].managerTaskId);
+  const failed=await fixture(t,[wrap('failed','The source could not be opened.')]);const q=await waitResult(failed,failed.m.submit(input));
+  assert.equal(q.tasks[0].executed,false);assert.equal(q.tasks[0].memberReceipt.status,'failed');assert.equal(posts(failed).filter(pre).length,0);
+});
 
 test('索要资料并承诺稍后写作不能算正文，只让同一原负责人在本事项只读补交一次',async t=>{
  const f=await fixture(t,[raw,null]),id=f.m.submit(input);
@@ -119,7 +134,7 @@ test('重启只收已有公开回执，不因原先的承诺自动再派',async 
  const task=f.m.state.requests.find(r=>r.id===id).tasks[0];const saved=f.saved();f.m.close();f.releases[1](raw);
  await until(()=>f.store.getState(f.room.id).managerOutcome?.id===task.id);
  const fresh=new ManagerBot({store:f.store,hub:f.hub,load:()=>saved,save(){},run:()=>{throw Error('不该重新规划');}});t.after(()=>fresh.close());
- fresh.restoreTaskResults(f.room.id);const r=fresh.state.requests.find(r=>r.id===id);
+ await fresh.restoreTaskResults(f.room.id);const r=fresh.state.requests.find(r=>r.id===id);
  assert.equal(r.tasks[0].executed,false);assert.equal(r.state,'failed');assert.match(r.result,/尚未收到可核对的草稿正文/);assert.equal(posts(f).filter(pre).length,0);
 });
 

@@ -59,7 +59,10 @@ test('同一成员负责两个步骤时，审核能精确引用具名步骤',asy
   const f=setup(t,r=>[assign(r,'gemini','plan','拟定宣传方案',{step:'准备文字'}),assign(r,'gemini','make','撰写本轮对外文稿',{step:'制作稿',after:'准备文字'}),assign(r,'claude','review','审核成稿',{after:'制作稿'})]);
   const get=f.submit('请让 Gemini 先拟方案然后撰写文稿，Claude 负责审核。');await until(()=>f.calls.length||get().state==='failed');assert.equal(f.calls.length,1,get().reply);
   const [a,b,c]=get().tasks;assert.deepEqual(b.dependsOn,[a.id]);assert.deepEqual(c.dependsOn,[b.id]);
-  f.calls[0].finish('方案已检查。');await until(()=>f.calls.length===2);f.calls[1].finish('清稿第七行。');await until(()=>f.calls.length===3);assert.match(f.calls[2].prompt,/清稿第七行/);f.calls[2].finish('审核结论：通过');await until(()=>get().state==='done');
+  const copy='沿着河岸走到第七盏灯下，就能看见桥墩旁的水面亮了起来。';
+  const ask=f.manager.ask.bind(f.manager);
+  f.manager.ask=(p,d,...rest)=>d.kind==='draft'&&d.publicReply===copy?Promise.resolve(JSON.stringify({status:'delivered',quote:copy})):ask(p,d,...rest);
+  f.calls[0].finish('方案已检查。');await until(()=>f.calls.length===2);f.calls[1].finish(copy);await until(()=>f.calls.length===3);assert.ok(f.calls[2].prompt.includes(copy));f.calls[2].finish('审核结论：通过');await until(()=>get().state==='done');
 });
 test('同群分别取回旧稿和独立复核时，旧件权限只给老板指名的取件人',async t=>{
   const f=setup(t,r=>[assign(r,'gpt','make','把上次的文稿原件发到群里。'),assign(r,'gemini','review','复核本轮材料，在群里公开审核结论。')]);
