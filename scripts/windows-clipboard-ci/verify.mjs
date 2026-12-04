@@ -67,6 +67,17 @@ try {
   if(!report.installed)await startEdge(path.join(scratch,'edge-profile'),[`--app=${base}/`]);
   browser=await chromium.connectOverCDP(dev);report.edge=browser.version();const context=browser.contexts()[0];
   let page;for(let i=0;i<70;i++){page=context.pages().find(p=>p.url().startsWith(base));if(page)break;await sleep(200);}if(!page)throw Error('Edge did not open the ClawChat app window');page.setDefaultTimeout(12000);
+  // 新安装首次启动可能询问是否安装 Claude Code。只取消这一个可选提示，其余弹窗保留为失败证据。
+  const startupTitles = new Set(['这台电脑还没装 Claude Code', "Claude Code Isn't Installed"]);
+  report.dialogs = [];
+  await page.addLocatorHandler(page.locator('#dlg-confirm[open]'), async dialog => {
+    const title = (await dialog.locator('#confirm-title').innerText()).trim();
+    const known = startupTitles.has(title) && await dialog.getAttribute('data-destructive') === null;
+    report.dialogs.push({title, action: known ? 'cancel startup offer' : 'unexpected confirmation'});
+    save();
+    if (!known) throw Error('Unexpected application confirmation: ' + title);
+    await dialog.locator('#btn-confirm-cancel').click();
+  });
   const source=await context.newPage();await source.goto(`http://127.0.0.1:${sourceServer.address().port}`);
   await page.addInitScript(()=>{window.nativePaste=[];document.addEventListener('paste',e=>{const d=e.clipboardData;window.nativePaste.push({trusted:e.isTrusted,target:e.target.id,types:[...d.types],items:[...d.items].map(i=>[i.kind,i.type]),files:[...d.files].map(i=>[i.name,i.type]),inlineHtml:/<img\b[^>]*\bsrc\s*=\s*["']?data:image\//i.test(d.getData('text/html'))});},true);});
   await page.reload();report.userAgent=await page.evaluate(()=>navigator.userAgent);
