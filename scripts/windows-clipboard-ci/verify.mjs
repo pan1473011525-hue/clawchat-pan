@@ -33,23 +33,25 @@ const node = report.installed ? path.join(backend,'runtime','node.exe') : proces
 const child=spawn(node,['server.js'],{cwd:backend,env:{...process.env,CLAWCHAT_PORT:String(port),CLAWCHAT_HOME:home,CLAWCHAT_PROJECTS:projects},stdio:['ignore','pipe','pipe'],windowsHide:true});
 let serverLog=''; for (const stream of [child.stdout,child.stderr]) stream.on('data',d=>{serverLog=(serverLog+d).slice(-3000);});
 async function api(route,body) { const r=await fetch(base+route,body?{method:'POST',headers:{'Content-Type':'application/json','X-ClawChat':'1'},body:JSON.stringify(body)}:{}); if(!r.ok)throw Error(`${route} ${r.status}: ${await r.text()}`);return r.json(); }
-let browser,sourceServer;
+let browser,sourceServer,edgeProcess;
 function putNative(kind) { return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-STA','-ExecutionPolicy','RemoteSigned','-File',path.join(testDir,'clipboard.ps1'),kind,scratch],{encoding:'utf8',timeout:20000}).trim(); }
 try {
   let ready=false; for(let i=0;i<120;i++){try{if((await fetch(base)).ok){ready=true;break;}}catch{}if(child.exitCode!=null)break;await sleep(250);} if(!ready)throw Error('Backend did not start: '+serverLog);
   const {room}=await api('/api/rooms',{name:'Clipboard verification',members:['gpt','gemini'],cwd:projects});
-  await api('/api/manager-bot',{action:'settings',enabled:true});
+  await api('/api/manager-bot',{action:'settings',enabled:true,grants:[]});
   putNative('bitmap'); // also creates the two input PNGs
   const bluePng=fs.readFileSync(path.join(scratch,'blue photo.png')).toString('base64');
   sourceServer=http.createServer((_req,res)=>{res.writeHead(200,{'Content-Type':'text/html'});res.end(`<html><body contenteditable="true"><img id="fixture" src="data:image/png;base64,${bluePng}"></body></html>`);}).listen(0,'127.0.0.1');await once(sourceServer,'listening');
   const edge=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles].filter(Boolean).map(p=>path.join(p,'Microsoft','Edge','Application','msedge.exe')).find(p=>fs.existsSync(p));
   if(!edge)throw Error('Microsoft Edge is missing');
-  browser=await chromium.launch({executablePath:edge,headless:false,args:['--no-first-run','--no-default-browser-check',`--app=${base}/`]});
-  report.edge=browser.version();const context=await browser.newContext({viewport:{width:1280,height:850}});
+  const dp=await availablePort();const dev=`http://127.0.0.1:${dp}`;
+  edgeProcess=spawn(edge,[`--user-data-dir=${path.join(scratch,'edge-profile')}`,`--remote-debugging-port=${dp}`,'--no-first-run','--no-default-browser-check',`--app=${base}/`],{stdio:'ignore'});
+  for(let i=0;i<140;i++){try{if((await fetch(dev+'/json/version')).ok)break;}catch{}await sleep(200);}
+  browser=await chromium.connectOverCDP(dev);report.edge=browser.version();const context=browser.contexts()[0];
+  let page;for(let i=0;i<70;i++){page=context.pages().find(p=>p.url().startsWith(base));if(page)break;await sleep(200);}if(!page)throw Error('Edge did not open the ClawChat app window');page.setDefaultTimeout(12000);
   const source=await context.newPage();await source.goto(`http://127.0.0.1:${sourceServer.address().port}`);
-  const page=await context.newPage();page.setDefaultTimeout(12000);
   await page.addInitScript(()=>{window.nativePaste=[];document.addEventListener('paste',e=>{const d=e.clipboardData;window.nativePaste.push({trusted:e.isTrusted,target:e.target.id,types:[...d.types],items:[...d.items].map(i=>[i.kind,i.type]),files:[...d.files].map(i=>[i.name,i.type]),inlineHtml:/<img\b[^>]*\bsrc\s*=\s*["']?data:image\//i.test(d.getData('text/html'))});},true);});
-  await page.goto(base);report.userAgent=await page.evaluate(()=>navigator.userAgent);
+  await page.reload();report.userAgent=await page.evaluate(()=>navigator.userAgent);
   for (const channel of ['room','manager']) {
     const manager=channel==='manager', id=manager?'#manager-input':'#input', box=manager?'#manager-attachments':'#attachments', button=manager?'#manager-submit':'#btn-send';
     const row=manager?'m:manager-bot':'g:'+room.id;
@@ -74,4 +76,4 @@ try {
   const required=report.results.filter(e=>!baseline || e.kind==='text');
   if(required.some(e=>!e.pass) || report.results.some(e=>!e.event?.trusted))throw Error('One or more native clipboard checks failed.');
   console.log(`${report.results.filter(e=>e.pass).length}/${report.results.length} native clipboard scenarios passed (baseline=${baseline}).`);
-} catch(e){report.error=String(e);console.error(e);process.exitCode=1;} finally {save();await browser?.close().catch(()=>{});sourceServer?.close();child.kill();}
+} catch(e){report.error=String(e);console.error(e);process.exitCode=1;} finally {save();await browser?.close().catch(()=>{});edgeProcess?.kill();sourceServer?.close();child.kill();}
