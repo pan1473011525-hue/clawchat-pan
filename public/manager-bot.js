@@ -349,10 +349,10 @@ function initManagerAttachments(input) {
     if (file?.url) URL.revokeObjectURL(file.url);
     renderManagerAttachments();
   });
-  input.addEventListener('paste', (event) => {
-    if (!event.clipboardData?.files.length) return;
-    if (!event.clipboardData.getData('text/plain')) event.preventDefault();
-    add(event.clipboardData.files);
+  ClawChatClipboard.bind(input,{
+    scope:()=>managerChatActive()&&!button.disabled&&!input.disabled?{chat:conversationOpen,draft:managerUI.attachments}:null,
+    add,read:IS_WIN && window.isSecureContext && navigator.clipboard?.read ? ()=>navigator.clipboard.read() : null,
+    unavailable:()=>toast(tr('没有读到可粘贴的图片，请重新复制或用附件按钮选择文件。')),
   });
   let dragDepth = 0;
   chat.addEventListener('dragenter', (event) => {

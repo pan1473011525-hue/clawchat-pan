@@ -44,9 +44,13 @@ jobs:
           "CLAWCHAT_TEST_BACKEND=$env:LOCALAPPDATA\Programs\ClawChat\app" >> $env:GITHUB_ENV
       - name: Exercise native Windows clipboard in Edge
         env:
-          CLIPBOARD_EXPECTED_VERSION: ${{ inputs.install_tag || '0.8.2' }}
+          CLIPBOARD_EXPECTED_VERSION: ${{ inputs.install_tag || '0.8.4' }}
         shell: pwsh
         run: node scripts/windows-clipboard-ci/verify.mjs
+      - name: Check Kimi command discovery on Windows
+        if: ${{ hashFiles('test/kimi.test.js') != '' }}
+        shell: pwsh
+        run: node --test --test-name-pattern="Windows 的 Kimi" test/kimi.test.js
       - name: Save synthetic verification results
         if: always()
         uses: actions/upload-artifact@v4

@@ -8538,18 +8538,19 @@ function bind() {
   // 粘贴的文字里有 @成员：换成带头像的标签再放进去（输入框和改消息的框都一样）
   document.addEventListener('paste', (e) => {
     const el = e.target;
-    if (!(el === input || el.classList?.contains('edit-input')) || [...(e.clipboardData?.files || [])].length) return;
+    if (!(el === input || el.classList?.contains('edit-input')) || e.defaultPrevented || e.isComposing || ClawChatClipboard.composing(el)
+      || ClawChatClipboard.handled(e) || e.clipboardData?.files?.length) return;
     const text = e.clipboardData?.getData('text/plain') || '';
     const fixed = pastedMentions(text);
     if (fixed === text) return;
     e.preventDefault();
     editInput(el, el.selectionStart, el.selectionEnd, fixed);
   });
-  input.addEventListener('paste', (e) => {
-    const files = [...(e.clipboardData?.files || [])].filter((f) => imageType(f));
-    if (!files.length) return;
-    if (!e.clipboardData.getData('text/plain')) e.preventDefault();
-    addFiles(files);
+  ClawChatClipboard.bind(input,{
+    scope:()=>{const c=currentConv();return c&&!c.room.archivedAt&&!input.disabled?{chat:conversationOpen,draft:S.attachments}:null;},
+    add:addFiles,accept:file=>!!imageType(file),
+    read:IS_WIN && window.isSecureContext && navigator.clipboard?.read ? ()=>navigator.clipboard.read() : null,
+    unavailable:()=>toast(tr('没有读到可粘贴的图片，请重新复制或用附件按钮选择文件。')),
   });
   let dragDepth = 0;
   const chat = $('#chat');
