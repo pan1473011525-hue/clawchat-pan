@@ -3,7 +3,6 @@ function bindRoomEvents({ api, current, redraw, pageHtml, renderAll, focusSeq, k
   const titles = { all: tr('全部'), delivery: tr('交付结果'), review: tr('审核与驳回'), dispatch: tr('派单与决定') };
   const topics = { delivery: 'delivery', review_pass: 'review', review_changes: 'review', review_insufficient: 'review',
     dispatch_plan: 'dispatch', dispatch_make: 'dispatch', dispatch_review: 'dispatch', owner_decision: 'dispatch' };
-  const solid = new Set(['review_changes', 'review_insufficient', 'needs_input', 'failed']);
   let key = null, epoch = 0, revision = null, through = -1, count = 0, selected = 'all', limit = 80;
   let pending = null, again = false, timer, fetchId = 0, filterLoading = false, error = false;
   let events = new Map();
@@ -33,8 +32,8 @@ function bindRoomEvents({ api, current, redraw, pageHtml, renderAll, focusSeq, k
     const e = eventOf(m);
     if (!e) return { head: '', summary: '', classes: '' };
     const kind = e.kind, show = kind !== 'discussion' && !!e.label;
-    const tag = show ? '<span class="r13-event '+(solid.has(kind)?'solid ':'')+'e-'+esc(kind)+'">'+esc(e.label)+'</span>' : '';
-    const old = e.superseded ? '<span class="r13-old">'+esc(tr('旧版作废'))+'</span>' : '';
+    const tag = show ? '<span class="r13-event e-'+esc(kind)+'">'+esc(e.label)+'</span>' : '';
+    const old = e.superseded ? '<span class="r13-event r13-old">'+esc(tr('旧版作废'))+'</span>' : '';
     return { head: tag + old, summary: e.summary ? '<blockquote class="r13-summary" title="'+esc(e.summary)+'">'+esc(e.summary)+'</blockquote>' : '',
       classes: (e.superseded?' r13-superseded':'') + (e.statusOnly?' r13-status':'') };
   }

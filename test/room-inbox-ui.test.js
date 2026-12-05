@@ -7,13 +7,13 @@ import {readFileSync} from 'node:fs';
 const next=()=>new Promise(setImmediate);
 // 模拟浮窗和一份始终挂载的群聊，事件按捕获、冒泡的顺序传递。
 function uiHarness({current, rooms, api, openGroup, insertDraft, jumpWork, local=true}) {
-  const els=new Map(), timers=new Map(), events=new Map();
+  const els=new Map(), timers=new Map(), events=new Map(), dragStates=[];
   let serial=0, activeElement;
   const $=key=>{
     if(!els.has(key)) els.set(key,{
-      innerHTML:'', hidden:true, contains(){return false}, style:{setProperty(){}}, fields:{}, offsetWidth:420,
-      setAttribute(k,v){this.fields[k]=v}, getBoundingClientRect(){return {top:700,right:272}},
-      querySelector:s=>$(key+' '+s), addEventListener(){}, focus(){activeElement=this},
+      innerHTML:'', hidden:true, contains(){return false}, style:{setProperty(){}}, fields:{}, listeners:{},
+      setAttribute(k,v){this.fields[k]=v}, getBoundingClientRect(){return {top:90,bottom:440,left:200,right:760}},
+      querySelector:s=>$(key+' '+s), addEventListener(k,fn){this.listeners[k]=fn}, dispatch(k,extra={}){this.listeners[k]?.({target:this,preventDefault(){},stopImmediatePropagation(){},...extra})}, focus(){activeElement=this},
       replaceChildren(){this.innerHTML=''}, showModal(){this.open=true},close(){this.open=false},
       get firstChild(){return $(key+' textarea')}
     });
@@ -21,7 +21,7 @@ function uiHarness({current, rooms, api, openGroup, insertDraft, jumpWork, local
   };
   const doc={get activeElement(){return activeElement},querySelector:s=>s==='dialog[open]' && $('#r13-dialog').open?$('#r13-dialog'):null,querySelectorAll:()=>[],
     addEventListener(k,f,capture){const l=events.get(k)||[];if(capture)l.unshift(f);else l.push(f);events.set(k,l)}};
-  const ctx={$,document:doc,window:{addEventListener(){}},ResizeObserver:class{observe(){}},innerWidth:1360,innerHeight:900,I18N:{lang:'zh-CN'},CSS:{escape:String},
+  const ctx={$,document:doc,reportDragRegions:()=>dragStates.push(!!$('#r13-workbench').open),window:{addEventListener(){}},ResizeObserver:class{observe(){}},innerWidth:1360,innerHeight:900,I18N:{lang:'zh-CN'},CSS:{escape:String},
     esc:String,tr:s=>s,URLSearchParams,setTimeout:(fn,ms)=>{timers.set(++serial,{fn,ms});return serial},clearTimeout:i=>timers.delete(i),isLocalHost:()=>local};
   vm.createContext(ctx);
   ctx.setHtml=(el,html)=>{if(el._html!==html){el._html=html;el.innerHTML=html}};
@@ -34,7 +34,7 @@ function uiHarness({current, rooms, api, openGroup, insertDraft, jumpWork, local
     fire('click',{target:{closest:s=>s==='button'?b:inside && s.includes('#r13-workbench')?$('#r13-workbench'):null}});
   };
   const runTimer=async()=>{const [k,{fn}]=[...timers.entries()].find(([,t])=>t.ms===0);timers.delete(k);await fn()};
-  return {a,$,fire,click,runTimer,focus:()=>activeElement};
+  return {a,$,fire,click,runTimer,dragStates,focus:()=>activeElement};
 }
 
 function harness(scope, mode) {
@@ -89,17 +89,23 @@ const decision=(id,roomId='r1')=>({id,kind:'needs_you',roomId,roomName:'本地�
   title:id,why:'等群主确认',allowedActions:['resolve','snooze'],options:['allow','deny']});
 test('工作台浮窗保持当前群、审批页码和草稿，外部点按、Esc 与重复点击均可收起',async()=>{
   const room={id:'r1'}, c={key:'g:r1',roomId:'r1',room}, calls=[];
-  const {a,$,click,fire,runTimer,focus}=uiHarness({current:()=>c,rooms:()=>[room],
+  const {a,$,click,fire,runTimer,dragStates,focus}=uiHarness({current:()=>c,rooms:()=>[room],
     api:async()=>({todos:[decision('短标题'),decision('长标题')]}),openGroup:id=>calls.push(id),insertDraft:s=>calls.push(s)});
   a.conversation();a.schedule(null,0);await runTimer();click({turn:'1'},['data-turn']);
   const bar=$('#r13-approval').innerHTML;assert.match(bar,/title="长标题"/);assert.match(bar,/title="等群主确认"/);
   const trigger=$('#r13-work-button');
   trigger.onclick();assert.equal(trigger.fields['aria-expanded'],'true');await runTimer();
   assert.equal($('#r13-approval').innerHTML,bar);assert.equal($('#r13-approval').hidden,false);
-  fire('pointerdown',{target:{closest:()=>null}});assert.equal(a.board(),false);
+  const panel=$('#r13-workbench');
+  assert.equal(panel.open,true);
+  const inside={clientX:220,clientY:115},outside={clientX:120,clientY:115};
+  panel.dispatch('pointerdown',inside);panel.dispatch('click',outside);assert.equal(a.board(),true);
+  panel.dispatch('pointerdown',outside);panel.dispatch('click',outside);
+  assert.equal(panel.open,false);assert.equal(focus(),trigger);assert.deepEqual(dragStates,[true,false]);
   trigger.onclick();$('#r13-dialog').open=true;fire('keydown',{key:'Escape'});assert.equal(a.board(),true);
-  $('#r13-dialog').open=false;fire('keydown',{key:'Escape'});assert.equal(a.board(),false);assert.equal(focus(),trigger);
+  $('#r13-dialog').open=false;panel.dispatch('cancel');assert.equal(a.board(),false);assert.equal(focus(),trigger);
   trigger.onclick();trigger.onclick();assert.equal(trigger.fields['aria-expanded'],'false');
+  trigger.onclick();panel.close();panel.dispatch('close');assert.equal(a.board(),false);assert.equal(focus(),trigger);
   assert.deepEqual(calls,[]);
 });
 

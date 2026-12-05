@@ -982,14 +982,14 @@
   <div id="toast" hidden></div>
   <script src="/i18n-dict.js"></script>
   <div id="r13-preview" role="dialog" aria-label="群待办预览" hidden></div>
-  <section id="r13-workbench" role="dialog" aria-labelledby="r13-board-title" hidden>
-    <header>
+  <dialog id="r13-workbench" class="spot" aria-labelledby="r13-board-title">
+    <header class="spot-head">
       <h2 id="r13-board-title" tabindex="-1">工作台</h2>
       <div id="r13-board-tabs"></div>
       <button type="button" class="icon-btn" id="r13-board-close" aria-label="关闭工作台" title="关闭工作台"><svg class="ui-icon" width="15" height="15" aria-hidden="true"><use href="/ui-icons/interface.svg#close"/></svg></button>
     </header>
     <div class="r13-board-page"><div id="r13-board-hint"></div><div id="r13-board-list"></div></div>
-  </section>
+  </dialog>
   <dialog id="r13-dialog" aria-labelledby="r13-dialog-title"><header><h3 id="r13-dialog-title"></h3><button type="button" id="r13-dialog-close" class="icon-btn" aria-label="关闭">×</button></header><div id="r13-dialog-body"></div></dialog>
   <script src="/i18n.js"></script>
   <script src="/matrix-glyphs.js"></script>

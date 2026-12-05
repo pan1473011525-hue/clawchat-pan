@@ -16,14 +16,17 @@ function setup() {
   return {view,state,node,requests,jumps,run:()=>queue.shift()?.()};
 }
 const meta=(kind,x={})=>({kind,label:kind,tone:'info',summary:null,superseded:false,statusOnly:false,...x});
-test('修订 02 消息头轻重、独立修饰及引文转义',()=>{
+test('所有事件在消息头共用胶囊结构，旧版修饰、普通探讨与引文保持独立',()=>{
   const {view}=setup();
   assert.equal(view.decoration({seq:0,event:meta('discussion')}).head,'');
-  for(const kind of ['dispatch_plan','dispatch_make','dispatch_review','verify','draft_retry','owner_decision','delivery','review_pass'])
-    assert.doesNotMatch(view.decoration({seq:2,event:meta(kind)}).head,/solid /);
-  for(const kind of ['review_changes','review_insufficient','failed','needs_input']){
+  const kinds=['dispatch_plan','dispatch_make','dispatch_review','verify','draft_retry','owner_decision',
+    'delivery','review_pass','review_changes','review_insufficient','failed','needs_input'];
+  for(const kind of kinds){
+    const badge='<span class="r13-event e-'+kind+'">'+kind+'</span>';
+    assert.equal(view.decoration({seq:2,event:meta(kind)}).head,badge);
     const x=view.decoration({seq:7,event:meta(kind,{summary:'<新依据>',superseded:true,statusOnly:true})});
-    assert.match(x.head,/solid /);assert.match(x.head,/旧版作废/);assert.match(x.classes,/r13-status/);
+    assert.equal(x.head,badge+'<span class="r13-event r13-old">旧版作废</span>');
+    assert.match(x.classes,/r13-status/);assert.match(x.classes,/r13-superseded/);
     assert.match(x.summary,/&lt;新依据/);assert.doesNotMatch(x.summary,/<新依据/);
   }
 });

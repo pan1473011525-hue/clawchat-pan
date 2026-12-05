@@ -45,3 +45,31 @@ test('同一帧内连续增高，贴底意图延续至最后一次布局',()=>{
   b.composer.offsetHeight=270;b.sync();b.frame();
   assert.equal(b.scroller.scrollHeight-b.scroller.scrollTop-b.scroller.clientHeight,0);
 });
+
+test('消息头每行居中，普通、警示与旧版胶囊共用尺寸和玻璃底',()=>{
+  const css=readFileSync(new URL('../public/room-events.css',import.meta.url),'utf8');
+  const base=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
+  const event=readFileSync(new URL('../public/room-events.js',import.meta.url),'utf8');
+  assert.match(base,/\.msg-name\s*\{[^}]*flex-wrap: wrap; align-items: center/);
+  assert.match(css,/\.r13-event\s*\{[^}]*height:19px;[^}]*border-radius:6px;[^}]*currentColor/);
+  assert.match(event,/class="r13-event r13-old"/);
+  assert.doesNotMatch(css,/\.r13-event\.solid|\.r13-event::before/);
+});
+
+test('工作台入口整行居中，浮窗横纵居中并与搜索共用玻璃、遮罩和顶栏',()=>{
+  const css=readFileSync(new URL('../public/room-events.css',import.meta.url),'utf8');
+  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+  assert.match(css,/#r13-work-button \{[^}]*width:100%;[^}]*align-items:center; justify-content:center/);
+  assert.doesNotMatch(css.match(/#r13-work-count \{[^}]*}/)[0],/margin-inline-start/);
+  const panel=css.match(/#r13-workbench\s*\{([^}]+)}/)[1];
+  assert.match(panel,/position:\s*fixed/);
+  assert.match(panel,/inset:\s*0;/);
+  assert.match(panel,/margin:\s*auto;/);
+  assert.match(panel,/height:\s*fit-content/);
+  assert.match(panel,/width:\s*min\(560px,\s*calc\(100vw - 24px\)\)/);
+  assert.match(panel,/70dvh/);
+  for (const edge of ['top','bottom','left','right']) assert.ok(panel.includes('safe-area-inset-'+edge));
+  assert.match(html,/<dialog id="r13-workbench" class="spot"[^>]*>\s*<header class="spot-head">/);
+  assert.match(css,/dialog\.spot::backdrop/);
+  assert.doesNotMatch(css,/--board-left|--board-bottom/);
+});

@@ -155,22 +155,19 @@ function bindRoomInbox({ api, current, rooms, openGroup, insertDraft, jumpWork }
     }
     drawBar();
   }
-  function positionBoard() {
-    if(!board) return;
-    const side=$('#sidebar').getBoundingClientRect(), anchor=trigger.getBoundingClientRect();
-    panel.style.setProperty('--board-left',Math.max(12,Math.min(side.right+8,innerWidth-panel.offsetWidth-12))+'px');
-    panel.style.setProperty('--board-bottom',Math.max(12,Math.min(innerHeight-anchor.top,innerHeight*.3-8))+'px');
-  }
   function showBoard(on,restoreFocus=false) {
     if(board===on || (on && !isLocalHost())) return;
-    board=on; boardVisit++; panel.hidden=!on; trigger.setAttribute('aria-expanded',String(on));
+    board=on; boardVisit++; trigger.setAttribute('aria-expanded',String(on));
     clearPreview();
     if(!on) {
+      if(panel.open) panel.close();
+      reportDragRegions();
       dropHint('global');
       if(restoreFocus) trigger.focus({preventScroll:true});
       return;
     }
-    later=false; drawBoard(); positionBoard(); schedule(null,0);
+    panel.showModal(); reportDragRegions();
+    later=false; drawBoard(); schedule(null,0);
     panel.querySelector('.r13-board-page').scrollTop=0;
     $('#r13-board-title').focus({preventScroll:true});
   }
@@ -270,18 +267,24 @@ function bindRoomInbox({ api, current, rooms, openGroup, insertDraft, jumpWork }
   }
   trigger.onclick=()=>showBoard(!board);
   $('#r13-board-close').onclick=()=>showBoard(false,true);
-  const boardAnchor=new ResizeObserver(positionBoard);
-  boardAnchor.observe($('#sidebar')); boardAnchor.observe(trigger);
-  window.addEventListener('resize',positionBoard);
-  function outside(e) {
-    if(board && !$('#r13-dialog').open && !e.target.closest('#r13-workbench,#r13-work-button,#r13-dialog')) showBoard(false);
-  }
-  document.addEventListener('pointerdown',outside,true);
-  document.addEventListener('click',outside,true);
-  document.addEventListener('keydown',e=>{
-    if(e.key!=='Escape' || !board || document.querySelector('dialog[open]')) return;
+  panel.addEventListener('cancel',e=>{
     e.preventDefault(); e.stopImmediatePropagation(); showBoard(false,true);
-  },true);
+  });
+  panel.addEventListener('close',()=>{
+    if(!panel.open && board) showBoard(false,true);
+  });
+  // 遮罩的事件目标也是 dialog。两个端点都在边界外才关闭，避免拖选文字误关。
+  const onBackdrop=e=>{
+    if(e.target!==panel) return false;
+    const r=panel.getBoundingClientRect();
+    return e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom;
+  };
+  let pressedBackdrop=false;
+  panel.addEventListener('pointerdown',e=>{ pressedBackdrop=onBackdrop(e); });
+  panel.addEventListener('click',e=>{
+    if(pressedBackdrop && onBackdrop(e)) showBoard(false,true);
+    pressedBackdrop=false;
+  });
   $('#r13-dialog').addEventListener('close',()=>{dialogCard=null;$('#r13-dialog-body').replaceChildren();});
   $('#r13-dialog-close').onclick=dismissDialog;
   document.addEventListener('click', e=>{
