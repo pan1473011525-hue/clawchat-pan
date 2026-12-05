@@ -2438,152 +2438,177 @@ const plainText = (t) => String(t).replace(/\*\*|`/g, '').replace(/\s+/g, ' ').t
 // 「谁说的」：AI 之间的私聊写成「Claude → DeepSeek」
 const speakerOf = (m) => (m.taskStepId ? tr('任务步骤') : m.managerTaskId ? managerName() : m.from === 'user' ? tr('我') : m.pm ? `${agentName(m.from)} → ${agentName(m.pm)}` : agentName(m.from));
 
-const SP = { q: '', tab: 'all', from: '', room: '', res: null, active: 0, seq: 0, loading: false };
-const SHORT_CONVS = 4; // 「全部」里聊天只列几个，多的点「查看全部」
-
+const reading = ClawRoomReading({
+  api,
+  tr,
+  esc,
+  current: currentConv,
+  convTag: c => convTag(c),
+  jump: jumpTo,
+  toast,
+  updateSend: updateSendButton,
+  name: agentLabel,
+  icon: uiIcon,
+});
+const annotationSending = new Set();
+const SP = { q: '', scope: 'all', event: '', res: null, active: 0, seq: 0, loading: false };
+const searchKinds = () => [
+  ['', tr('全部事件')],
+  ['dispatch_plan', tr('派单·筹备')],
+  ['dispatch_make', tr('派单·制作')],
+  ['dispatch_review', tr('派单·审校')],
+  ['verify', tr('核实事实')],
+  ['draft_retry', tr('补交正文')],
+  ['owner_decision', tr('老板拍板')],
+  ['discussion', tr('探讨')],
+  ['delivery', tr('交付结果')],
+  ['review_pass', tr('审核通过')],
+  ['review_changes', tr('驳回修改')],
+  ['review_insufficient', tr('审校证据不足')],
+  ['needs_input', tr('缺材料')],
+  ['failed', tr('执行失败')],
+];
+function searchParams() {
+  const p = new URLSearchParams({ q: SP.q, scope: SP.scope, event: SP.event });
+  if (SP.scope === 'current') p.set('room', currentConv()?.roomId || '-');
+  return p;
+}
 function openSearch(q = '') {
-  const dlg = $('#dlg-search');
+  const dlg = $('#dlg-search'),
+    input = $('#spot-input');
   if (!dlg.open) {
+    SP.scope = 'all';
+    SP.event = '';
     dlg.showModal();
     requestAnimationFrame(reportDragRegions);
   }
-  const input = $('#spot-input');
   if (q) input.value = q;
   input.focus();
   input.select();
   runSearch();
 }
-
-async function runSearch() {
-  const q = $('#spot-input').value.trim();
-  SP.q = q;
+function clearSearch() {
+  clearTimeout(runSearch.timer);
+  SP.seq++;
+  SP.res = null;
+  SP.q = $('#spot-input').value.trim();
   SP.active = 0;
-  $('#spot-clear').hidden = !q;
-  const seq = ++SP.seq;
-  if (!q) {
-    SP.res = null;
-    SP.loading = false;
-    $('#spot-body').classList.remove('stale');
-    return renderSearch();
-  }
-  SP.loading = true; // 新结果回来之前，列表上的旧结果不算数（回车、点击都不会打开它们）
-  $('#spot-body').classList.add('stale');
-  const params = new URLSearchParams({ q });
-  if (SP.from) params.set('from', SP.from);
-  if (SP.room) params.set('room', SP.room);
-  let res;
-  try {
-    res = await api('GET', `/api/search?${params}`);
-  } catch {
-    res = { hits: [], total: 0, facets: { from: {}, rooms: {} } };
-  }
-  if (seq !== SP.seq) return; // 已经又改了关键词或筛选
-  SP.res = res;
-  SP.loading = false;
-  $('#spot-body').classList.remove('stale');
+  SP.loading = !!SP.q;
+  $('#spot-clear').hidden = !SP.q;
   renderSearch();
 }
-
-// 名字对得上的聊天（群名、私聊对象的名字）；选了「谁说的」就只留有它的聊天，选了群就只留那个群
-function searchConvs(q) {
-  const needle = q.toLowerCase();
-  const out = [];
-  for (const { group, dms } of groupedConversations(null)) {
-    if (SP.room && group.room.id !== SP.room) continue;
-    const nameHit = group.room.name.toLowerCase().includes(needle);
-    // 搜成员的名字，也列出有它的群（比如搜「Claude」，有 Claude 的群也出来）
-    const member = group.room.members.length > 1 && !nameHit ? group.room.members.find((a) => agentLabel(a).toLowerCase().includes(needle)) : null;
-    const groupHit = nameHit || !!member;
-    if (member) group.hasMember = member;
-    if (groupHit && (!SP.from || SP.from === 'user' || group.room.members.includes(SP.from))) out.push(group);
-    for (const d of dms) if ((nameHit || agentLabel(d.dm).toLowerCase().includes(needle)) && (!SP.from || SP.from === 'user' || d.dm === SP.from)) out.push(d);
+async function runSearch() {
+  clearSearch();
+  const seq = SP.seq;
+  if (!SP.q || !$('#dlg-search').open) return;
+  try {
+    const r = await api('GET', '/api/search?' + searchParams());
+    if (seq !== SP.seq) return;
+    SP.res = r;
+  } catch {
+    if (seq !== SP.seq) return;
+    SP.res = { hits: [], roomMatches: [], total: 0 };
   }
-  return out;
+  SP.loading = false;
+  renderSearch();
 }
-
-// 筛选那一行：全部 / 消息 / 聊天，再加「谁说的」「哪个群」两个下拉（用系统自带的菜单，后面带着各有几条）
-function filtersHtml(convs) {
-  const res = SP.res || { total: 0, facets: { from: {}, rooms: {} } };
-  const tab = (id, label, n) => `<button type="button" class="spot-chip${SP.tab === id ? ' on' : ''}" data-tab="${id}">${esc(label)}${SP.q ? `<small>${n}</small>` : ''}</button>`;
-  const opt = (v, label, n, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}${n ? ` · ${n}` : ''}</option>`;
-  const known = ['user', ...AGENT_IDS];
-  const gone = Object.keys(res.facets.from).filter((a) => !known.includes(a)); // 已经删掉的多开成员：历史消息还在，也能按它筛
-  const people = [...known, ...gone].filter((a) => res.facets.from[a] || a === SP.from);
-  const fromLabel = SP.from ? (SP.from === 'user' ? tr('我') : agentName(SP.from)) : tr('谁说的');
-  const fromSel = `<label class="spot-chip pick${SP.from ? ' on' : ''}"><span>${esc(fromLabel)}</span>${CHEVRON}<select id="spot-from">${opt('', tr('所有人说的'), 0, SP.from)}${people.map((a) => opt(a, a === 'user' ? tr('我') : agentName(a), res.facets.from[a], SP.from)).join('')}</select></label>`;
-  const rooms = S.rooms.filter((r) => res.facets.rooms[r.id] || r.id === SP.room);
-  const roomLabel = SP.room ? roomById(SP.room)?.name || tr('哪个群') : tr('哪个群');
-  const roomSel = `<label class="spot-chip pick${SP.room ? ' on' : ''}"><span>${esc(roomLabel)}</span>${CHEVRON}<select id="spot-room">${opt('', tr('所有聊天'), 0, SP.room)}${rooms.map((r) => opt(r.id, r.name, res.facets.rooms[r.id], SP.room)).join('')}</select></label>`;
-  const reset = SP.from || SP.room ? `<button type="button" class="spot-reset" data-reset>${tr('清除筛选')}</button>` : '';
-  return `${tab('all', tr('全部'), res.total + convs.length)}${tab('msgs', tr('消息'), res.total)}${tab('convs', tr('聊天'), convs.length)}<span class="spot-sep"></span>${fromSel}${roomSel}${reset}`;
-}
-
-const CHEVRON = uiIcon('chevron-down', 13);
-const GO_ICON = uiIcon('open', 16);
-
-function convRowHtml(c, i) {
-  const label = c.dm ? `${highlight(agentLabel(c.dm), SP.q)}<span class="dm-tag">${tr('私聊')}</span>` : highlight(c.room.name, SP.q);
-  const name = label + (c.room.archivedAt ? `<span class="dm-tag">${tr('已归档')}</span>` : '');
-  const sub = c.dm
-    ? tr('来自「{room}」', { room: c.room.name })
-    : c.hasMember
-      ? tr('群里有 {name}', { name: agentName(c.hasMember) })
-      : c.room.members.length > 1
-        ? tr('群聊 · 你和 {n} 位 AI', { n: c.room.members.length })
-        : tr('单聊');
-  return `<li class="spot-row conv${i === SP.active ? ' active' : ''}" data-i="${i}" data-conv-key="${esc(c.key)}">
-    <div class="spot-avatar">${convAvatar(c)}</div>
-    <div class="spot-main"><div class="spot-name">${name}</div><div class="spot-where">${esc(sub)}</div></div>
-    <span class="spot-go">${GO_ICON}</span></li>`;
-}
-
-function hitRowHtml(h, i) {
-  const room = roomById(h.roomId);
-  if (!room) return '';
-  const key = convOf(h.roomId, h);
-  const dm = parseKey(key).dm && room.members.length > 1 ? parseKey(key).dm : null;
-  // 关键词前面只留一小段，免得被挤到两行以外看不见
-  let text = plainText(h.text);
-  const pos = text.toLowerCase().indexOf(SP.q.toLowerCase());
-  const cut = h.cut || pos > 30;
-  if (pos > 30) text = text.slice(pos - 30);
-  text = `${cut ? '…' : ''}${text}${h.tail ? '…' : ''}`;
-  const where = esc(room.name) + (dm ? `<span class="spot-dm">${esc(tr('私聊 {name}', { name: agentName(dm) }))}</span>` : '');
-  // 鼠标停一会儿，能看到同一个聊天里的上一条，知道当时在聊什么
-  const ctx = h.prev ? tr('上一条 · {name}：{text}', { name: speakerOf(h.prev), text: (h.prev.cut ? '…' : '') + plainText(h.prev.text) }) : '';
-  return `<li class="spot-row${i === SP.active ? ' active' : ''}" data-i="${i}" data-hit-key="${esc(key)}" data-hit-seq="${h.seq}"${ctx ? ` title="${esc(ctx)}"` : ''}>
-    <div class="spot-avatar">${convAvatar({ room, dm })}</div>
-    <div class="spot-main"><div class="spot-line"><span class="spot-where">${where}</span><span class="spot-time">${fmtShort(h.ts)}</span></div>
-    <div class="spot-text"><span class="spot-who">${esc(tr('{name}：', { name: speakerOf(h) }))}</span>${highlight(text, SP.q)}</div></div>
-    <span class="spot-go">${GO_ICON}</span></li>`;
-}
-
 function renderSearch() {
-  const body = $('#spot-body');
-  const q = SP.q;
-  const convs = q ? searchConvs(q) : [];
-  $('#spot-filters').innerHTML = filtersHtml(convs);
-  if (!q) {
-    body.innerHTML = `<div class="spot-empty">${tr('在所有群聊和私聊里找消息和聊天')}<small>${tr('↑↓ 选择 · 回车打开 · Esc 关闭')}</small></div>`;
+  const choose = (id, label, items, value) =>
+    '<label class="spot-chip pick"><span>' +
+    esc(items.find(x => x[0] === value)?.[1] || label) +
+    '</span>' +
+    uiIcon('chevron-down', 12) +
+    '<select id="' +
+    id +
+    '" aria-label="' +
+    esc(label) +
+    '">' +
+    items
+      .map(
+        ([k, v]) =>
+          '<option value="' + k + '" ' + (value === k ? 'selected' : '') + '>' + esc(v) + '</option>'
+      )
+      .join('') +
+    '</select></label>';
+  const scopes = [
+    ['all', tr('全部群聊')],
+    ['granted', tr('已授权群')],
+  ];
+  if (currentConv() && !currentConv().dm && currentConv().room.members.length > 1)
+    scopes.push(['current', tr('本群')]);
+  $('#spot-filters').innerHTML =
+    choose('spot-scope', tr('搜索范围'), scopes, SP.scope) +
+    choose('spot-event', tr('事件类型'), searchKinds(), SP.event) +
+    (SP.scope !== 'all' || SP.event
+      ? '<button class="spot-reset" data-reset>' + tr('清除筛选') + '</button>'
+      : '');
+  const body = $('#spot-body'),
+    empty = t =>
+      '<div class="spot-empty">' +
+      esc(t) +
+      '<small>' +
+      tr('↑↓ 选择 · 回车打开 · Esc 关闭') +
+      '</small></div>';
+  if (!SP.q || !SP.res) {
+    body.innerHTML = empty(SP.q ? tr('正在搜…') : tr('输入关键词，查找群公开消息'));
     return;
   }
-  if (!SP.res) return void (body.innerHTML = `<div class="spot-empty">${tr('正在搜…')}</div>`);
-  const hits = SP.tab === 'convs' ? [] : SP.res.hits;
-  const shownConvs = SP.tab === 'msgs' ? [] : SP.tab === 'all' ? convs.slice(0, SHORT_CONVS) : convs;
   let i = 0;
-  const out = [];
-  if (shownConvs.length) {
-    const all = SP.tab === 'all' && convs.length > SHORT_CONVS ? `<button type="button" class="spot-more" data-tab="convs">${tr('查看全部 {n} 个', { n: convs.length })}</button>` : '';
-    out.push(`<div class="spot-sec"><span>${tr('聊天')}</span>${all}</div><ul class="spot-list">${shownConvs.map((c) => convRowHtml(c, i++)).join('')}</ul>`);
+  const rows = [];
+  for (const id of SP.res.roomMatches || []) {
+    const room = roomById(id);
+    if (!room) continue;
+    rows.push(
+      '<li class="spot-row" data-i="' +
+        i++ +
+        '" data-room="' +
+        esc(id) +
+        '"><div class="spot-avatar">' +
+        convAvatar({ room }) +
+        '</div><div class="spot-main"><div class="spot-name">' +
+        highlight(room.name, SP.q) +
+        '</div><div class="spot-where">' +
+        tr('群聊') +
+        '</div></div></li>'
+    );
   }
-  if (hits.length) {
-    const more = SP.res.more ? `<span class="spot-note">${tr('只列出最近 {n} 条，共 {total} 条', { n: hits.length, total: SP.res.total })}</span>` : '';
-    out.push(`<div class="spot-sec"><span>${tr('消息')}</span>${more}</div><ul class="spot-list">${hits.map((h) => hitRowHtml(h, i++)).join('')}</ul>`);
+  for (const h of SP.res.hits) {
+    const room = roomById(h.roomId);
+    if (!room) continue;
+    rows.push(
+      '<li class="spot-row" data-i="' +
+        i++ +
+        '" data-room="' +
+        esc(room.id) +
+        '" data-seq="' +
+        h.seq +
+        '"><div class="spot-avatar">' +
+        convAvatar({ room }) +
+        '</div><div class="spot-main"><div class="spot-line"><span class="spot-where">' +
+        esc(room.name) +
+        ' · ' +
+        esc(speakerOf(h)) +
+        '</span>' +
+        (h.kind !== 'discussion' ? '<small class="r14-event">' + esc(h.label) + '</small>' : '') +
+        '<span class="spot-time">' +
+        fmtShort(h.ts) +
+        '</span></div><div class="spot-text">' +
+        (h.cut ? '…' : '') +
+        highlight(h.text, SP.q) +
+        (h.tail ? '…' : '') +
+        '</div></div></li>'
+    );
   }
-  body.innerHTML = out.join('') || `<div class="spot-empty">${SP.from || SP.room ? tr('这个筛选下没有找到，换个筛选试试') : tr('没有找到相关的聊天和消息')}</div>`;
+  body.innerHTML = rows.length
+    ? '<div class="spot-sec">' +
+      esc(tr('命中 {n} 条消息', { n: SP.res.total })) +
+      '</div><ul class="spot-list">' +
+      rows.join('') +
+      '</ul>'
+    : empty(tr('没有找到相关消息，可缩短关键词或清除筛选'));
+  body.querySelector('.spot-row')?.classList.add('active');
   body.scrollTop = 0;
 }
-
 function moveActive(d) {
   const rows = [...$('#spot-body').querySelectorAll('.spot-row')];
   if (!rows.length) return;
@@ -2591,26 +2616,35 @@ function moveActive(d) {
   rows.forEach((r, i) => r.classList.toggle('active', i === SP.active));
   rows[SP.active].scrollIntoView({ block: 'nearest' });
 }
-
-// 换了关键词或筛选、新结果还没回来时，列表上的是旧结果：键盘、鼠标都不让打开（列表也淡下去）
-const searchStale = () => SP.loading || $('#spot-input').value.trim() !== SP.q;
-
 async function openSearchRow(li) {
-  if (searchStale()) return;
-  const q = SP.q;
-  closeDialog($('#dlg-search'));
-  if (li.dataset.convKey) return openConv(li.dataset.convKey);
-  await openConv(li.dataset.hitKey);
-  const el = await jumpTo(Number(li.dataset.hitSeq));
-  if (el) markFound(el, q);
+  if (!li || SP.loading) return;
+  const seq = SP.seq,
+    q = SP.q,
+    id = li.dataset.room,
+    n = li.dataset.seq,
+    params = searchParams();
+  try {
+    const r = await api('GET', '/api/search?' + params);
+    if (seq !== SP.seq) return;
+    if (n != null ? !r.hits.some(h => h.roomId === id && h.seq === Number(n)) : !r.roomMatches.includes(id)) {
+      runSearch();
+      return;
+    }
+    closeDialog($('#dlg-search'));
+    await openConv('g:' + id);
+    if (n != null && currentConv()?.key === 'g:' + id) {
+      const el = await jumpTo(Number(n));
+      if (el) markFound(el, q);
+    }
+  } catch (err) {
+    toast(err.message);
+  }
 }
-
 function bindSearch() {
-  const dlg = $('#dlg-search');
-  const input = $('#spot-input');
-  // 侧栏的搜索框只是个入口：点一下（或者聚焦后直接打字）就打开面板
-  const side = $('#search');
-  side.addEventListener('mousedown', (e) => {
+  const dlg = $('#dlg-search'),
+    input = $('#spot-input'),
+    side = $('#search');
+  side.addEventListener('mousedown', e => {
     e.preventDefault();
     openSearch();
   });
@@ -2619,67 +2653,61 @@ function bindSearch() {
     openSearch();
   });
   $('#search-key').textContent = IS_WIN ? 'Ctrl K' : '⌘K';
-  document.addEventListener('keydown', (e) => {
-    if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
-    if (document.querySelector('dialog[open]:not(#dlg-search)')) return;
-    e.preventDefault();
-    openSearch();
-  });
-  input.addEventListener('input', () => {
-    SP.loading = true; // 刚改了字：等新结果
-    $('#spot-body').classList.add('stale');
-    clearTimeout(runSearch.timer);
-    runSearch.timer = setTimeout(runSearch, 150);
-  });
-  input.addEventListener('keydown', (e) => {
-    if (e.isComposing) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+  document.addEventListener('keydown', e => {
+    if (
+      e.key.toLowerCase() === 'k' &&
+      (e.metaKey || e.ctrlKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      !document.querySelector('dialog[open]:not(#dlg-search)')
+    ) {
       e.preventDefault();
-      moveActive(e.key === 'ArrowDown' ? 1 : -1);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      const li = $('#spot-body').querySelectorAll('.spot-row')[SP.active];
-      if (li) openSearchRow(li);
+      openSearch();
     }
   });
+  input.oninput = () => {
+    clearSearch();
+    runSearch.timer = setTimeout(runSearch, 130);
+  };
+  input.onkeydown = e => {
+    if (e.isComposing) return;
+    if (['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) {
+      e.preventDefault();
+      if (e.key === 'Enter') openSearchRow($('#spot-body').querySelectorAll('.spot-row')[SP.active]);
+      else moveActive(e.key === 'ArrowDown' ? 1 : -1);
+    }
+  };
   $('#spot-clear').onclick = () => {
     input.value = '';
     input.focus();
     runSearch();
   };
   $('#spot-close').onclick = () => closeDialog(dlg);
-  dlg.addEventListener('click', (e) => {
-    if (e.target === dlg) return closeDialog(dlg); // 点面板外面也关
-    const tab = e.target.closest('[data-tab]');
-    if (tab) {
-      SP.tab = tab.dataset.tab;
-      SP.active = 0;
-      renderSearch();
-      return input.focus();
-    }
+  dlg.onclick = e => {
+    if (e.target === dlg) return closeDialog(dlg);
     if (e.target.closest('[data-reset]')) {
-      SP.from = SP.room = '';
-      return runSearch();
-    }
-    const row = e.target.closest('.spot-row');
-    if (row) openSearchRow(row);
-  });
-  dlg.addEventListener('change', (e) => {
-    if (e.target.id === 'spot-from') SP.from = e.target.value;
-    else if (e.target.id === 'spot-room') SP.room = e.target.value;
+      SP.scope = 'all';
+      SP.event = '';
+      runSearch();
+      input.focus();
+    } else openSearchRow(e.target.closest('.spot-row'));
+  };
+  dlg.onchange = e => {
+    if (e.target.id === 'spot-scope') SP.scope = e.target.value;
+    else if (e.target.id === 'spot-event') SP.event = e.target.value;
     else return;
     runSearch();
     input.focus();
-  });
-  dlg.addEventListener('mousemove', (e) => {
+  };
+  dlg.onmousemove = e => {
     const row = e.target.closest('.spot-row');
-    if (!row || Number(row.dataset.i) === SP.active) return;
-    SP.active = Number(row.dataset.i);
-    dlg.querySelectorAll('.spot-row').forEach((r) => r.classList.toggle('active', r === row));
-  });
-  // 关掉再打开：标签和筛选回到默认（关键词留着，方便接着搜）
+    if (row && Number(row.dataset.i) !== SP.active) {
+      SP.active = Number(row.dataset.i);
+      dlg.querySelectorAll('.spot-row').forEach(r => r.classList.toggle('active', r === row));
+    }
+  };
   dlg.addEventListener('close', () => {
-    Object.assign(SP, { tab: 'all', from: '', room: '' });
+    clearSearch();
     reportDragRegions();
   });
 }
@@ -2741,7 +2769,7 @@ function renderAgentCompanionSettings() {
 function renderShell() {
   const conv = currentConv();
   const manager = managerChatActive();
-  roomEvents.conversation(conv); roomInbox.conversation();
+  roomEvents.conversation(conv); roomInbox.conversation(); reading.conversation(conv);
   $('#r13-work-button').hidden = !isLocalHost();
   $('#welcome').hidden = !!conv || manager;
   $('#chat').hidden = !conv;
@@ -3095,7 +3123,7 @@ function messageHtml(roomId, m, prev, conv) {
   const content = conv.room.archivedJoint ? m.text : LocalLinks.deliveryText(m.text);
   const body = content?.includes('](') && !conv.room.archivedJoint
     ? md(content, LocalLinks.presentation(attachmentRoot, m)) : mdCached(content || '');
-  const bubble = body ? `<div class="bubble">${body}</div>` : '';
+  const bubble = body ? `<div class="bubble" ${!m.pm&&!archived?'data-annotation-prose':''}>${body}</div>` : '';
   const generated = m.generatedImage && m.images?.length;
   const visuals = generated ? imageGroupHtml(conv, m) : imagesHtml(attachmentRoot, m.images);
   return `${sep}<div class="msg agent from-${esc(baseOf(m.from))}${mark.classes}${m.pm ? ' pm' : ''}${generated ? ' image-message' : ''}" data-seq="${m.seq}">${avatar}<div class="msg-body"><div class="msg-name">${who}${sideTag}${model}${mark.head}</div>${mark.summary}${visuals}${filesHtml(attachmentRoot, m.files)}${bubble}<div class="msg-foot">${foot}<span class="msg-ago" data-ts="${m.ts}" title="${full}">${esc(msgAgo(m.ts))}</span></div>${actions}</div></div>`;
@@ -4546,6 +4574,8 @@ function onMessage(roomId, m) {
 }
 
 function handleEvent(ev) {
+  reading.event(ev);
+  if ($('#dlg-search').open && (ev.accessChanged || ['rooms','cleared','edited','task-plan'].includes(ev.type))) runSearch();
   switch (ev.type) {
     case 'message':
       onMessage(ev.roomId, ev.message);
@@ -4962,7 +4992,7 @@ function updateSendButton() {
   const hasText = !!$('#input').value.trim();
   const uploading = S.attachments.some((a) => a.status === 'uploading');
   const ready = S.attachments.some((a) => a.status === 'done');
-  $('#btn-send').disabled = uploading || (!hasText && !ready);
+  $('#btn-send').disabled = uploading || (!hasText && !ready && !reading.ready());
 }
 
 function stopControlWho(r) {
@@ -5044,11 +5074,19 @@ async function sendMessage() {
   const payload = { text: cleanMentions(raw).trim(), dm: conv.dm || undefined,
     images: sent.filter(a => a.kind !== 'file').map(a => a.id), files: sent.filter(a => a.kind === 'file').map(a => a.id),
     replyTo: reply?.seq, imageAction: reply?.imageAction };
+  const annotations = reading.take();
+  if (annotations.length) {
+    if (annotationSending.has(conv.key)) return;
+    if (reply?.imageAction || (!payload.text && !annotations.every(a=>a.instruction.trim()))) return toast(tr('请填写批注意见'));
+    payload.annotations = annotations;
+    if (!payload.text) payload.text = tr('请按批注仅修改选段。');
+  }
   if (!payload.text && !sent.length) return;
   preparingSend.add(conv.key);
   try {
     if (boundsOf(conv).hasLater && !await loadLatestWindow()) return;
     if (S.current !== conv.key || el.value !== raw || S.replyTo !== reply
+      || (annotations.length && JSON.stringify(annotations)!==JSON.stringify(reading.take()))
       || kept.length !== S.attachments.length || kept.some((a,i) => a !== S.attachments[i])) return;
     releaseLiveHold();
     askNotifyPermission();
@@ -5061,11 +5099,13 @@ async function sendMessage() {
     saveAttachDrafts();
   } finally { preparingSend.delete(conv.key); }
 
+  if (annotations.length) annotationSending.add(conv.key);
   const signature = JSON.stringify(payload);
   const previous = retryDraft.get(conv.key);
   const clientId = previous?.signature === signature ? previous.clientId : requestKey();
   try {
     await api('POST', `/api/rooms/${conv.roomId}/messages`, { ...payload, clientId });
+    reading.sent(conv.key,annotations);
     if (retryDraft.get(conv.key)?.clientId === clientId) retryDraft.delete(conv.key);
     for (const a of kept) if (a.url?.startsWith('blob:')) URL.revokeObjectURL(a.url);
   } catch (err) {
@@ -5091,7 +5131,7 @@ async function sendMessage() {
     }
     saveAttachDrafts();
     toast(err.message);
-  }
+  } finally { if (annotations.length) annotationSending.delete(conv.key); }
 }
 
 // ---------------- 输入 @ 时弹出的成员菜单 ----------------
@@ -5494,8 +5534,8 @@ function closeFind() {
 // 命中里带着会话归属，按当前是群还是私聊筛一下
 async function findHits(conv, q) {
   if (!conv || !q) return [];
-  const params = new URLSearchParams({ q, room: conv.roomId });
-  const res = await api('GET', `/api/search?${params}`);
+  const params = new URLSearchParams({ q, conv: convTag(conv) });
+  const res = await api('GET', `/api/rooms/${conv.roomId}/find?${params}`);
   return (res.hits || []).filter((h) => inConv(conv, h));
 }
 
@@ -8793,6 +8833,7 @@ const managerMessageHistory = bindMessageHistory({
 });
 
 function refreshRoomAccess(reload = true) {
+  if (!reload) { reading.event({accessChanged:true}); if ($('#dlg-search').open) runSearch(); }
   // 先撤下旧视图和待处理请求，再读取群自身仍可见的公开记录。
   const c=currentConv(), anchor=c && !S.pinned ? readerAnchor() : null;
   for (const r of S.rooms) S.clearGen.set(r.id,(S.clearGen.get(r.id)||0)+1);
@@ -8830,7 +8871,7 @@ async function init() {
   trackChrome();
   bindScrollbar();
   bindFind();
-  bindSearch();
+  reading.bind(); bindSearch();
   try {
     const state = await api('GET', '/api/state');
     setApprovalMode(state.approvalMode);

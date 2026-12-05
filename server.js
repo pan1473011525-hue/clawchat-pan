@@ -39,6 +39,8 @@ import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readC
 import { agentWorkspace, archiveGroupMessage, roomForAgent, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
 import { imageGroupRecords } from './lib/image-groups.js';
+import { roomDrawer, drawerPreview, sendDrawerArtifact } from './lib/room-drawer.js';
+import { searchReading, annotationSource, checkedAnnotations, annotationContext } from './lib/room-reading.js';
 import { messageEvents, conversationOf } from './lib/message-events.js';
 import { managerWorkTest, workbenchTest } from './lib/build-profile.js';
 
@@ -75,6 +77,7 @@ const taskPlans = new RoomTaskPlans(store, hub);
 const manager = new ManagerBot({ hub, store });
 hub.on('manager-result-saved', (roomId) => { void scheduleRestore(manager,roomId); });
 const wechat = new WeChatBridge({ hub, store, manager, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
+hub.annotationContext=(roomId,agent,m)=>annotationContext(manager,roomId,agent,m);
 const clients = new Set();
 let engines = {}; // 启动后异步检测，检测完之前界面显示「检测中」
 
@@ -868,47 +871,7 @@ async function api(req, res, url) {
   }
   // commit：跑的是哪个版本（升级后的重启脚本用它确认起来的是新版本，不是还没退出的旧服务）
   if (method === 'GET' && parts[0] === 'health') return send(res, 200, { ok: true, commit: await bootCommit, ...(bundledBuild && { bundledBuild }) });
-  // 搜聊天内容：所有群、私聊里的消息，最新的在前；每条只带命中位置前后的一小段，再带上同一个会话里的上一条（看得出是在聊什么）。
-  // 可以按谁说的（from）、哪个群（room）筛；facets 是筛选前每个人、每个群各命中几条，给筛选菜单用
-  if (method === 'GET' && parts[0] === 'search') {
-    const q = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 100);
-    const onlyFrom = String(url.searchParams.get('from') || '');
-    const onlyRoom = String(url.searchParams.get('room') || '');
-    if (!q) return send(res, 200, { hits: [], total: 0, facets: { from: {}, rooms: {} } });
-    // 消息显示在哪个会话：和用户的私聊、AI 之间的私聊（放在被找的那一位那里），其余在群里（和前端的 convOf 一样）
-    const flat = (t) => String(t).replace(/\s+/g, ' ').trim();
-    const facets = { from: {}, rooms: {} };
-    const found = [];
-    for (const room of store.listRooms()) {
-      const msgs = store.getMessages(room.id);
-      for (let i = msgs.length - 1; i >= 0; i--) {
-        const m = msgs[i];
-        if (m.from === 'system' || !m.text || !m.text.toLowerCase().includes(q)) continue;
-        facets.from[m.from] = (facets.from[m.from] || 0) + 1;
-        facets.rooms[room.id] = (facets.rooms[room.id] || 0) + 1;
-        if ((onlyFrom && m.from !== onlyFrom) || (onlyRoom && room.id !== onlyRoom)) continue;
-        found.push({ room, msgs, i });
-      }
-    }
-    found.sort((x, y) => y.msgs[y.i].ts - x.msgs[x.i].ts);
-    const hits = found.slice(0, 200).map(({ room, msgs, i }) => {
-      const m = msgs[i];
-      const at = m.text.toLowerCase().indexOf(q);
-      const start = Math.max(0, at - 40);
-      const end = at + q.length + 140;
-      const conv = conversationOf(m);
-      let prev = null;
-      for (let j = i - 1; j >= 0; j--) {
-        const p = msgs[j];
-        if (p.from === 'system' || !p.text || conversationOf(p) !== conv) continue;
-        const t = flat(p.text);
-        prev = { from: p.from, pm: p.pm || null, text: t.length > 80 ? t.slice(-80) : t, cut: t.length > 80 };
-        break;
-      }
-      return { roomId: room.id, seq: m.seq, from: m.from, dm: m.dm || null, pm: m.pm || null, pmIn: m.pmIn || null, ts: m.ts, text: m.text.slice(start, end), cut: start > 0, tail: end < m.text.length, prev };
-    });
-    return send(res, 200, { hits, total: found.length, more: found.length > hits.length, facets });
-  }
+  if (method==='GET' && parts.length===1 && parts[0]==='search') return send(res,200,searchReading(manager,url.searchParams));
   if (method === 'GET' && parts[0] === 'events') return events(req, res);
   if (method === 'GET' && parts[0] === 'state') {
     return send(res, 200, {
@@ -1237,7 +1200,7 @@ async function api(req, res, url) {
     if (!room) return send(res, 404, { error: tr('群聊不存在') });
     const sub = parts[2];
     // 历史归档只提供本机已经保存的内容，旧消息动作和恢复入口都在这里拦截。
-    if (room.archivedJoint && (method !== 'GET' || !['messages', 'todos', 'uploads', 'attachments', 'avatar'].includes(sub))) {
+    if (room.archivedJoint && (method !== 'GET' || !['messages', 'todos', 'find', 'uploads', 'attachments', 'avatar'].includes(sub))) {
       return send(res, 409, { error: tr('历史联合群仅供查看') });
     }
     if (sub === 'guidance' && !room.archivedJoint) {
@@ -1401,6 +1364,23 @@ async function api(req, res, url) {
       hub.emitRooms();
       return send(res, 200, { ok: true });
     }
+    if (sub === 'drawer') {
+      if (parts.length === 3 && method === 'GET') return send(res, 200, roomDrawer(manager, wechat, room));
+      if (parts.length === 5 && method === 'GET' && parts[4] === 'preview') {
+        const {bytes,mime} = await drawerPreview(manager,wechat,room,parts[3]);
+        res.writeHead(200, {'Content-Type':mime,'Content-Length':bytes.length,'Cache-Control':'private, no-store',
+          'X-Content-Type-Options':'nosniff','Content-Security-Policy':"sandbox; default-src 'none'",
+          'Content-Disposition':mime==='application/octet-stream'?'attachment':'inline'}); return res.end(bytes);
+      }
+      if (parts.length === 5 && method === 'POST' && parts[4] === 'wechat')
+        return send(res,200,await sendDrawerArtifact(manager,wechat,room,parts[3],await readBody(req)));
+      return send(res,404,{error:'not found'});
+    }
+    if(method==='GET' && parts.length===3 && sub==='find') return send(res,200,searchReading(manager,url.searchParams,room));
+    if(method==='GET' && parts.length===3 && sub==='annotation-anchor') {
+      const n=url.searchParams.get('seq');
+      return send(res,200,annotationSource(manager,room,url.searchParams.get('conv')||'g',/^\d+$/.test(n||'')?Number(n):-1));
+    }
     if (sub === 'todos') {
       if (method === 'GET' && parts.length === 3) return send(res, 200, {
         todos: roomTodos(manager, room.id, '', { publicOnly: true, includeSnoozed: url.searchParams.get('includeSnoozed') === '1' }),
@@ -1556,7 +1536,10 @@ async function api(req, res, url) {
         if (!target || target.from !== 'user' || !sameConv) return send(res, 400, { error: tr('要修改的消息找不到了') });
         editOf = { seq: target.seq, text: (target.text || (target.images?.length ? tr('[图片]') : '')).slice(0, 140) };
       }
-      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, null, files, '', imageAction, body.clientId);
+      const notes=body.annotations===undefined?[]:checkedAnnotations(manager,room,dm?'d:'+dm:'g',body.annotations);
+      if(notes.length && (imageAction || editOf))throw httpError(400,tr('请单独发送段落批注'));
+      const anchors=notes.map(({quote,...anchor})=>anchor);
+      hub.postUserMessage(room.id, text, images, dm, replyTo, editOf, notes.length?[...new Set(notes.map(n=>n.from))]:null, files, '', imageAction, body.clientId, anchors);
       return send(res, 200, { ok: true });
     }
     if (sub === 'uploads' && !parts[3] && method === 'POST') return send(res, 201, await saveUpload(store.uploadsDir(room.id), req));
