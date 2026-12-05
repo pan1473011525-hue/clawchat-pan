@@ -170,12 +170,17 @@ function trackChrome() {
   const composer = $('#composer');
   const roof = composer.querySelector('.composer-roof');
   const approval = $('#r13-approval');
+  const board = $('#r13-workbench');
   const input = $('#input');
   const scroller = $('#scroller');
   let pendingBottom = null;
   const canFollow = pin => pin && pin.key === S.current && chat.clientHeight &&
     scroller.scrollTop >= Math.min(pin.top, scroller.scrollHeight - scroller.clientHeight) - 2 && !liveAnchor();
   const sync = () => {
+    // 浮窗固定顶边，只用可见审批条的位置限制列表高度。切到侧栏或总管时解除限制。
+    const permit = !approval.hidden && approval.getBoundingClientRect();
+    if (permit?.height) board.style.setProperty('--board-approval-top', permit.top+'px');
+    else board.style.removeProperty('--board-approval-top');
     if (!chat.clientHeight) return;
     // 先读旧的滚动边界，再写新高度。已经向上读了几行也不应被审批条拽到底。
     const stay = (nearBottom(2) && !liveAnchor()) || canFollow(pendingBottom);
@@ -187,7 +192,7 @@ function trackChrome() {
       composer.style.setProperty('--composer-input-space', available);
       if (input.parentElement.classList.contains('mirrored')) renderInputMirror();
     }
-    if (!approval.hidden) chat.style.setProperty('--permit-actual-width', approval.getBoundingClientRect().width+'px');
+    if (permit) chat.style.setProperty('--permit-actual-width', permit.width+'px');
     const height = `${composer.offsetHeight}px`;
     if (chat.style.getPropertyValue('--composer-h') !== height) {
       const pin = { key:S.current, top:scroller.scrollTop };

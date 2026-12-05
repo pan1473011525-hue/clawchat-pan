@@ -87,6 +87,20 @@ for (const [scope,label] of [['r1','群内'],['global','跨群']]) {
 
 const decision=(id,roomId='r1')=>({id,kind:'needs_you',roomId,roomName:'本地群',workVersion:2,authorityRevision:4,
   title:id,why:'等群主确认',allowedActions:['resolve','snooze'],options:['allow','deny']});
+test('切换不同长度的待办列表只重置列表滚动，页签持有焦点，底部关闭提示常驻',async()=>{
+  const items=[decision('等印刷确认'),decision('等用图确认'),{...decision('稍后核定'),snoozedUntil:Date.now()+3600000}];
+  const {a,$,click,runTimer,focus}=uiHarness({current:()=>null,rooms:()=>[],api:async()=>({todos:items})});
+  const panel=$('#r13-workbench'), page=panel.querySelector('.r13-board-page'), list=$('#r13-board-list');
+  a.showBoard(true);await runTimer();
+  for(const [index,shown,hidden] of [['1','稍后核定','等用图确认'],['0','等用图确认','稍后核定']]){
+    page.scrollTop=90;click({boardTab:index},['data-board-tab']);
+    assert.equal(panel.open,true);assert.equal(page.scrollTop,0);
+    assert.equal(focus(),panel.querySelector('[data-board-tab="'+index+'"]'));
+    assert.match($('#r13-board-tabs').innerHTML,new RegExp('data-board-tab="'+index+'" aria-pressed="true"'));
+    assert.ok(list.innerHTML.includes(shown) && !list.innerHTML.includes(hidden));
+    assert.equal(panel.querySelector('.r13-board-foot').textContent,'Esc 关闭');
+  }
+});
 test('工作台浮窗保持当前群、审批页码和草稿，外部点按、Esc 与重复点击均可收起',async()=>{
   const room={id:'r1'}, c={key:'g:r1',roomId:'r1',room}, calls=[];
   const {a,$,click,fire,runTimer,dragStates,focus}=uiHarness({current:()=>c,rooms:()=>[room],

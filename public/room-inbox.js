@@ -13,6 +13,7 @@ function bindRoomInbox({ api, current, rooms, openGroup, insertDraft, jumpWork }
   const rows = scope => scope === 'global' ? globalRows : (byRoom.get(scope) || []);
   const currentGroup = () => { const c=current(); return c && !c.dm ? c.roomId : null; };
   const panel=$('#r13-workbench'), trigger=$('#r13-work-button');
+  panel.querySelector('.r13-board-foot').textContent=tr('Esc 关闭');
   let boardVisit=0, conversationVisit=0;
   const identity = c => JSON.stringify([c.roomId,c.id,c.workVersion,c.authorityRevision]);
   const same = (a,b) => a && b && identity(a) === identity(b);

@@ -7,19 +7,19 @@ import { readFileSync } from 'node:fs';
 const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 const track=app.match(/function trackChrome\(\) \{[\s\S]*?\n\}/)[0];
 function mount(gap=0) {
-  const style=()=>{const v=new Map();return {setProperty:(k,a)=>v.set(k,a),getPropertyValue:k=>v.get(k)}};
+  const style=()=>{const v=new Map();return {setProperty:(k,a)=>v.set(k,a),removeProperty:k=>v.delete(k),getPropertyValue:k=>v.get(k)}};
   const roof={offsetHeight:48},chat={style:style(),clientHeight:900}, head={offsetHeight:52};
   const composer={style:style(),offsetHeight:246,scrollHeight:246,querySelector:()=>roof};
-  const approval={hidden:false,getBoundingClientRect:()=>({width:720})},input={offsetHeight:30,parentElement:{classList:{contains:()=>false}}};
+  const board={style:style()}, approval={hidden:false,getBoundingClientRect:()=>({width:720,height:48,top:chat.clientHeight-composer.offsetHeight})},input={offsetHeight:30,parentElement:{classList:{contains:()=>false}}};
   const scroller={scrollHeight:5000,clientHeight:741,scrollTop:4259-gap};
-  const els={'#scroller':scroller,'#r13-approval':approval,'#composer':composer,'#room-head':head,'#input':input,'#chat':chat};
+  const els={'#scroller':scroller,'#r13-approval':approval,'#r13-workbench':board,'#composer':composer,'#room-head':head,'#input':input,'#chat':chat};
   const frames=new Map(),observed=new Set(),S={current:'g:校样'};let sync,n=0,hold=false;
   chat.style.setProperty('--composer-h','159px');
   vm.runInNewContext(track+';trackChrome()',{S,$:s=>els[s],ResizeObserver:class{constructor(cb){sync=cb}observe(el){observed.add(el)}},
     nearBottom:slack=>scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=slack, liveAnchor:()=>hold,
     scrollToBottom:()=>scroller.scrollTop=scroller.scrollHeight-scroller.clientHeight,
     requestAnimationFrame:cb=>{frames.set(++n,cb);return n},cancelAnimationFrame:id=>frames.delete(id),updateScrollbar(){},updateToBottom(){}});
-  return {S,scroller,composer,approval,observed,chat,sync,hold:()=>hold=true,frame(){
+  return {S,scroller,composer,approval,board,observed,chat,sync,hold:()=>hold=true,frame(){
     scroller.clientHeight=chat.clientHeight-parseFloat(chat.style.getPropertyValue('--composer-h'));
     scroller.scrollTop=Math.min(scroller.scrollTop,scroller.scrollHeight-scroller.clientHeight);
     for(const [k,cb] of frames){frames.delete(k);cb()}
@@ -56,20 +56,54 @@ test('消息头每行居中，普通、警示与旧版胶囊共用尺寸和玻�
   assert.doesNotMatch(css,/\.r13-event\.solid|\.r13-event::before/);
 });
 
-test('工作台入口整行居中，浮窗横纵居中并与搜索共用玻璃、遮罩和顶栏',()=>{
-  const css=readFileSync(new URL('../public/room-events.css',import.meta.url),'utf8');
-  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+const css=readFileSync(new URL('../public/room-events.css',import.meta.url),'utf8');
+const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+test('输入框变高时工作台给可见审批条留位，收起审批条或隐藏聊天就解除高度限制',()=>{
+  const b=mount(),top=()=>b.board.style.getPropertyValue('--board-approval-top');
+  b.sync();assert.equal(top(),'654px');
+  b.composer.offsetHeight+=40;b.sync();assert.equal(top(),'614px');
+  b.approval.hidden=true;b.sync();assert.equal(top(),undefined);
+  b.approval.hidden=false;b.sync();assert.equal(top(),'614px');
+  b.chat.clientHeight=0;b.approval.getBoundingClientRect=()=>({width:0,height:0,top:0});b.sync();assert.equal(top(),undefined);
+  assert.match(css,/--board-height-limit:\s*max\(176px,calc\(var\(--board-approval-top\) - var\(--board-top\) - 24px\)\)/);
+  assert.match(css,/var\(--board-height-limit,540px\)/);
+});
+test('工作台入口整行居中，浮窗水平居中并从安全区以下的固定顶边向下展开',()=>{
   assert.match(css,/#r13-work-button \{[^}]*width:100%;[^}]*align-items:center; justify-content:center/);
   assert.doesNotMatch(css.match(/#r13-work-count \{[^}]*}/)[0],/margin-inline-start/);
   const panel=css.match(/#r13-workbench\s*\{([^}]+)}/)[1];
   assert.match(panel,/position:\s*fixed/);
-  assert.match(panel,/inset:\s*0;/);
-  assert.match(panel,/margin:\s*auto;/);
+  assert.match(panel,/inset:\s*var\(--board-top\) 0 auto/);
+  assert.match(panel,/margin:\s*0 auto/);
   assert.match(panel,/height:\s*fit-content/);
   assert.match(panel,/width:\s*min\(560px,\s*calc\(100vw - 24px\)\)/);
-  assert.match(panel,/70dvh/);
+  assert.match(panel,/clamp\(64px,12vh,116px\)/);
+  assert.match(css,/@supports \(height:100dvh\)\s*\{\s*#r13-workbench\s*\{[^}]*clamp\(64px,12dvh,116px\)[^}]*70dvh[^}]*100dvh - var\(--board-top\) - var\(--board-clearance\)/);
   for (const edge of ['top','bottom','left','right']) assert.ok(panel.includes('safe-area-inset-'+edge));
   assert.match(html,/<dialog id="r13-workbench" class="spot"[^>]*>\s*<header class="spot-head">/);
-  assert.match(css,/dialog\.spot::backdrop/);
   assert.doesNotMatch(css,/--board-left|--board-bottom/);
+});
+
+test('工作台以浮窗宽度 480px 为双栏断点，动作可折行，触屏保留点击高度',()=>{
+  assert.match(css,/#r13-workbench\s*\{[^}]*container:inbox \/ inline-size/);
+  assert.match(css,/\.r13-inbox-row\s*\{[^}]*grid-template-columns:minmax\(0,1fr\);/);
+  assert.match(css,/@container inbox \(min-width:480px\)\s*\{\s*\.r13-inbox-row\s*\{[^}]*minmax\(0,1fr\) fit-content\([^)]*%\)[^}]*align-items:center/);
+  assert.match(css,/\.r13-inbox-row \.r13-actions\s*\{[^}]*justify-content:flex-end/);
+  assert.match(css,/\.r13-actions\s*\{[^}]*flex-wrap:wrap/);
+  assert.match(css,/@media\(pointer:coarse\)\s*\{[^}]*\.r13-actions \.r13-action[^}]*min-height:44px/);
+  assert.match(css,/@container inbox \(max-width:360px\)\s*\{[^}]*\}[^}]*#r13-board-title\s*\{[^}]*min-width:0/);
+});
+
+test('工作台只滚动中间列表，顶栏和底栏各有渐隐分割线，末行不重复画线',()=>{
+  const dialog=html.match(/<dialog id="r13-workbench"[\s\S]*?<\/dialog>/)[0];
+  assert.match(dialog,/<\/header>\s*<div class="r13-board-page"><div id="r13-board-hint"><\/div><div id="r13-board-list"><\/div><\/div>\s*<footer class="r13-board-foot"><\/footer>/);
+  assert.match(css,/\.r13-board-page\s*\{[^}]*min-height:0;overflow:auto/);
+  assert.match(css,/#r13-board-tabs \.r13-action\s*\{[^}]*font-weight:\d+;font-variant-numeric:tabular-nums/);
+  assert.match(css,/#r13-workbench header::after,\.r13-board-foot::before,\.r13-inbox-row::after\s*\{[^}]*linear-gradient/);
+  assert.match(css,/\.r13-inbox-row:last-child::after\s*\{display:none/);
+});
+
+test('工作台单独加深遮罩，在减少透明度时关闭背景模糊',()=>{
+  assert.match(css,/#r13-workbench::backdrop\s*\{[^}]*light-dark\([^}]*backdrop-filter:blur\(3px\)/);
+  assert.match(css,/@media\(prefers-reduced-transparency:reduce\)\s*\{\s*#r13-workbench::backdrop\s*\{[^}]*backdrop-filter:none/);
 });
