@@ -401,7 +401,7 @@ mark.found { background: rgba(255, 204, 0, 0.45); color: inherit; border-radius:
 
 /* ---------- 头像 ---------- */
 .avatar {
-  width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  width: var(--avatar-size, 30px); height: var(--avatar-size, 30px); border-radius: 50%; flex: none; display: grid; place-items: center;
   color: #fff; font-size: 13px; font-weight: 600; background-size: 58% 58%; background-position: center; background-repeat: no-repeat;
 }
 .av-companion { background: var(--accent-soft); }
@@ -494,7 +494,11 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
   --chat-inline: max(16px, calc((100% - 1040px) / 2));
   display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative;
 }
-/* 顶栏和输入区浮在消息上面：消息从后面滚过去，透过玻璃隐约看得见（app.js 的 trackChrome 量好高度留出空间） */
+#chat {
+  --avatar-size: 30px; --msg-gap: 10px; --run-text-width: min(70%, 680px);
+  --run-indent: calc(var(--avatar-size) + var(--msg-gap));
+}
+/* 顶栏浮在消息上方，输入区的高度由 trackChrome 同步给滚动区。 */
 #room-head {
   position: absolute; top: 0; left: 0; right: 0; z-index: 6;
   display: flex; align-items: center; gap: 10px; padding: 0 12px 0 20px; height: 52px;
@@ -607,8 +611,8 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .model-more { display: inline-flex; gap: 4px; }
 .model-more .chip-stack .avatar { width: 18px; height: 18px; }
 
-#scroller { flex: 1; overflow-y: auto; padding: calc(var(--head-h, 52px) + 18px) var(--chat-inline) calc(var(--composer-h, 96px) + 12px); min-height: 0; -webkit-user-select: text; user-select: text; }
-.msg { display: flex; gap: 10px; margin: 0 0 16px; align-items: flex-start; }
+#scroller { flex: 1; overflow-y: auto; margin-block-end: var(--composer-h, 96px); padding: calc(var(--head-h, 52px) + 18px) var(--chat-inline) 12px; min-height: 0; -webkit-user-select: text; user-select: text; }
+.msg { display: flex; gap: var(--msg-gap, 10px); margin: 0 0 16px; align-items: flex-start; }
 .msg.live { margin-bottom: 12px; }
 .load-earlier { display: block; margin: 0 auto 14px; border: 0; background: none; color: var(--muted); font-size: 12px; padding: 4px 10px; border-radius: 8px; }
 .load-earlier:hover { background: var(--fill); color: var(--text); }
@@ -790,11 +794,15 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 /* 几个头像并排稍微叠一点：只叠 3 像素，每个都露出中间的标志（叠多了 Claude 只剩一条橙边） */
 .chip-stack { gap: 0; }
 .chip-stack .avatar + .avatar { margin-left: -3px; box-shadow: 0 0 0 1.5px var(--bg); }
-#composer > .stop-controls {
-  position: relative; z-index: 1; display: flex; justify-content: flex-end;
-  min-width: 0; margin-block-end: 8px; pointer-events: none;
+#composer > .composer-top-row {
+  display: flex; align-items: flex-start; gap: 10px; margin-block-end: 6px; pointer-events: none;
 }
+.composer-top-row:not(:has(> :not([hidden]))) { display: none !important; }
+.composer-top-row > .stop-controls { flex: 0 0 auto; display: flex; justify-content: flex-end; margin-inline-start: auto; min-width: 0; max-width: 100%; }
+.composer-top-row:has(#r13-approval:not([hidden])) > .stop-controls { max-width: 30%; }
+.stop-controls .chip-stack { flex-shrink: 1; min-width: 0; overflow: hidden; }
 .stop-controls > .chip { height: var(--ui-composer-key); max-width: 100%; pointer-events: auto; white-space: nowrap; }
+.stop-controls .stop-compact { display: none; }
 .stop-controls .stop-label { overflow: hidden; text-overflow: ellipsis; }
 .target {
   font-size: 12px; color: var(--muted); display: inline-flex; gap: 2px; align-items: center; height: 24px; padding: 0 4px 0 10px;
@@ -1538,7 +1546,7 @@ dialog.prefs {
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .side-tag { color: #d0a2ff; } }
 
 /* ---------- 正在干活的气泡：宽度固定在消息区里，过程文字在气泡里截断，不会撑出去 ---------- */
-.msg.live .msg-body { width: min(70%, 680px); }
+.msg.live .msg-body { width: var(--run-text-width, min(70%, 680px)); }
 .msg.live .bubble { min-width: 0; overflow: hidden; }
 .live-head { flex-wrap: nowrap; min-width: 0; }
 .live-head > span:nth-child(2) { white-space: nowrap; }
@@ -1808,7 +1816,7 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   .attachments .att:not(.att-file) { width: 56px; height: 56px; }
 
   /* 干活卡片：手机上按钮换到下一行，别挤成竖排；停止这类按钮也留出手指大小 */
-  .msg.live .msg-body { width: min(92%, 680px); }
+  #chat { --run-text-width: min(92%, 680px); }
   .live-head { flex-wrap: wrap; row-gap: 6px; gap: 6px; }
   .live-head > span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
   .live-head button { min-height: 44px; padding: 0 10px; font-size: 13px; white-space: nowrap; flex: none; }

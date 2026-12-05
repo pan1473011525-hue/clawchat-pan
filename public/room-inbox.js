@@ -1,9 +1,9 @@
 // 群待办与总管跨群待办不能共用计数、权限或请求结果。写入以点击时所见的两项版本为准。
-function bindRoomInbox({ api, current, rooms, openGroup, openBoard, closeBoard, insertDraft, jumpWork }) {
+function bindRoomInbox({ api, current, rooms, openGroup, insertDraft, jumpWork }) {
   const byRoom = new Map();
   let globalRows = [], security = 0, changeEpoch = 0, generation = 0, timer, expiry, lastKey, index = 0, board = false, later = false;
-  let preview = null, previewTimer, approved = null, proofTurn = 0, dialogCard = null, readError = false, globalReady = false, nextRoom = new Set();
-  const writes = new Set();
+  let preview = null, previewTimer, dialogCard = null, readError = false, globalReady = false, nextRoom = new Set();
+  const writes = new Set(), approvals = new Map(), pendingHints = new Map();
   const name = { needs_you: tr('待我拍板'), recovery: tr('恢复待核对'), step: tr('步骤卡点') };
   const verbs = { allow: tr('批准'), deny: tr('拒绝'), snooze: tr('稍后'), jump: tr('跳到群'), prefill: tr('预填话术'),
     acknowledge: tr('已知悉'), dismiss: tr('忽略') };
@@ -11,7 +11,9 @@ function bindRoomInbox({ api, current, rooms, openGroup, openBoard, closeBoard, 
   const active = a => !a.snoozedUntil || a.snoozedUntil <= Date.now();
   const path = (scope,id) => scope === 'global' ? '/api/manager-bot/todos' : '/api/rooms/'+encodeURIComponent(id)+'/todos';
   const rows = scope => scope === 'global' ? globalRows : (byRoom.get(scope) || []);
-  const currentGroup = () => { const c=current(); return !board && c && !c.dm ? c.roomId : null; };
+  const currentGroup = () => { const c=current(); return c && !c.dm ? c.roomId : null; };
+  const panel=$('#r13-workbench'), trigger=$('#r13-work-button');
+  let boardVisit=0, conversationVisit=0;
   const identity = c => JSON.stringify([c.roomId,c.id,c.workVersion,c.authorityRevision]);
   const same = (a,b) => a && b && identity(a) === identity(b);
   const readable = c => policy[c.kind] && Array.isArray(c.allowedActions);
@@ -54,30 +56,46 @@ function bindRoomInbox({ api, current, rooms, openGroup, openBoard, closeBoard, 
     preview=null; drawPreview(); clearTimeout(previewTimer);
   }
   function hint(scope) {
-    return approved?.scope === scope && approved.ready ? '<div class="r13-handoff">'+esc(tr('已放行许可'))+
-      ' · '+btn(tr('填入外发指令'),'data-r13-draft','link')+'</div>' : '';
+    return approvals.get(scope)?.ready ? '<div class="r13-handoff" role="status">'+esc(tr('已放行许可'))+
+      ' · '+btn(tr('填入外发指令'),'data-r13-draft data-scope="'+esc(scope)+'"','link')+'</div>' : '';
+  }
+  // 实时更新会替换旧按钮。只在它本来持有焦点时恢复，避免跳到另一张卡的批准键。
+  function paintControls(el,html,fallback) {
+    const old=document.activeElement, hadFocus=old && el.contains(old);
+    setHtml(el,html);
+    if(!hadFocus || old.isConnected) return;
+    const attrs=['data-card','data-r13-op','data-board-tab','data-turn','data-r13-draft'];
+    const selector=attrs.filter(k=>old.hasAttribute(k)).map(k=>'['+k+'="'+CSS.escape(old.getAttribute(k))+'"]').join('');
+    const replacement=selector && el.querySelector('button:not(:disabled)'+selector);
+    (replacement || fallback()).focus({preventScroll:true});
   }
   function drawBar() {
     const el=$('#r13-approval'), id=currentGroup(), list=id?visibleRoom(id).filter(c=>c.kind==='needs_you' && c.allowedActions.length):[];
     index=Math.min(index,Math.max(0,list.length-1));
     const c=list[index], note=id?hint(id):'';
-    if (!c && !note) { el.hidden=true; setHtml(el,''); return; }
+    if (!c && !note) {
+      paintControls(el,'',()=>$('#scroller'));
+      if(document.activeElement===el) $('#scroller').focus({preventScroll:true});
+      el.hidden=true; return;
+    }
     el.hidden=false;
-    setHtml(el,(c?'<div class="r13-permit"><div class="r13-permit-text"><div class="r13-eyebrow">'+esc(name.needs_you)+
-      (c.workVersion==null?'':' <small>v'+esc(String(c.workVersion))+'</small>')+'</div><strong>'+esc(c.title)+'</strong><small>'+esc(c.why)+'</small></div>'+
-      '<div class="r13-actions">'+(list.length>1?btn('‹','data-turn="-1" aria-label="'+esc(tr('上一项'))+'"')+'<small>'+(index+1)+' / '+list.length+'</small>'+btn('›','data-turn="1" aria-label="'+esc(tr('下一项'))+'"'):'')+actions(c,id)+'</div></div>':'')+note);
+    const pager=list.length>1?'<span class="r13-page-turn">'+btn('‹','data-turn="-1" aria-label="'+esc(tr('上一项'))+'"')+
+      '<span>'+(index+1)+' / '+list.length+'</span>'+btn('›','data-turn="1" aria-label="'+esc(tr('下一项'))+'"')+'</span>':'';
+    paintControls(el,(c?'<div class="r13-permit"><div class="r13-permit-text"><div class="r13-eyebrow">'+esc(name.needs_you)+
+      (c.workVersion==null?'':' <small>v'+esc(String(c.workVersion))+'</small>')+pager+'</div><strong title="'+esc(c.title)+'">'+esc(c.title)+'</strong>'+
+      '<small title="'+esc(c.why)+'">'+esc(c.why)+'</small></div><div class="r13-actions">'+actions(c,id)+'</div></div>':'')+note,()=>el);
   }
   function drawBoard() {
     const live=globalRows.filter(active), delayed=globalRows.filter(c=>!active(c)), badge=$('#r13-work-count');
     badge.textContent=String(live.length); badge.hidden=!live.length;
     if(!board) return;
-    setHtml($('#r13-board-meta'),esc(tr('来自已授权群聊的待办')));
     const list=later?delayed:live;
-    setHtml($('#r13-board-tabs'),[tr('待处理'),tr('已稍后')].map((s,i)=>btn(s+' '+(i?delayed:live).length,'data-board-tab="'+i+'" aria-pressed="'+(later===!!i)+'"')).join(''));
-    setHtml($('#r13-board-hint'),hint('global'));
+    const heading=()=>$('#r13-board-title');
+    paintControls($('#r13-board-tabs'),[tr('待处理'),tr('已稍后')].map((s,i)=>btn(s+' '+(i?delayed:live).length,'data-board-tab="'+i+'" aria-pressed="'+(later===!!i)+'"')).join(''),heading);
+    paintControls($('#r13-board-hint'),hint('global'),heading);
     const content=list.map(c=>'<article class="r13-inbox-row"><div><div class="r13-row-meta"><b data-kind="'+esc(c.kind)+'">'+esc(name[c.kind])+'</b><small>'+esc(meta(c))+'</small></div>'+
       '<h3>'+esc(c.title)+'</h3><p>'+esc(c.why)+'</p></div><div class="r13-actions">'+actions(c,'global')+'</div></article>').join('');
-    setHtml($('#r13-board-list'),content || '<div class="r13-blank"><h3>'+esc(readError?tr('暂时无法读取待办'):!globalReady?tr('正在读取…'):later?tr('没有稍后的待办'):tr('暂无待处理事项'))+'</h3><p>'+esc(readError?tr('请重新读取当前权限下的待办。'):tr('有拍板、待核对的送达或步骤卡点时，会在这里出现。'))+'</p>'+(readError?btn(tr('重新读取'),'data-inbox-retry'):'')+'</div>');
+    paintControls($('#r13-board-list'),content || '<div class="r13-blank"><h3>'+esc(readError?tr('暂时无法读取待办'):!globalReady?tr('正在读取…'):later?tr('没有稍后的待办'):tr('暂无待处理事项'))+'</h3><p>'+esc(readError?tr('请重新读取当前权限下的待办。'):tr('有拍板、待核对的送达或步骤卡点时，会在这里出现。'))+'</p>'+(readError?btn(tr('重新读取'),'data-inbox-retry'):'')+'</div>',heading);
   }
   function paint() {
     drawBar(); drawBoard();
@@ -122,48 +140,80 @@ function bindRoomInbox({ api, current, rooms, openGroup, openBoard, closeBoard, 
   }
   function dismissDialog() { if($('#r13-dialog').open) $('#r13-dialog').close(); dialogCard=null; $('#r13-dialog-body').replaceChildren(); }
   function invalidate() {
-    generation++; security++; proofTurn++; clearTimeout(expiry); byRoom.clear(); globalRows=[]; approved=null; globalReady=false; readError=false;
-    for (const selector of ['#r13-board-meta','#r13-board-tabs','#r13-board-hint','#r13-board-list']) setHtml($(selector),'');
+    generation++; security++; approvals.clear(); pendingHints.clear(); clearTimeout(expiry); byRoom.clear(); globalRows=[]; globalReady=false; readError=false;
+    for (const selector of ['#r13-board-tabs','#r13-board-hint','#r13-board-list']) setHtml($(selector),'');
     dismissDialog(); clearPreview(); paint(); schedule(null,0);
   }
-  function dropHint() { approved=null; proofTurn++; drawBar(); drawBoard(); }
+  function dropHint(scope) { if(approvals.delete(scope)) { drawBar(); drawBoard(); } }
   function conversation() {
     const id=current()?.key;
-    if(id!==lastKey) { index=0; lastKey=id; if(!board && approved && approved.scope!==(currentGroup()||'')) dropHint(); clearPreview(); }
+    if(id!==lastKey) {
+      conversationVisit++; index=0; lastKey=id;
+      for(const scope of approvals.keys()) if(scope!==currentGroup() && !(board && scope==='global')) dropHint(scope);
+      if(dialogCard) dismissDialog();
+      clearPreview();
+    }
     drawBar();
   }
-  function showBoard(on) {
-    board=on; $('#r13-workbench').hidden=!on; $('#r13-work-button').setAttribute('aria-pressed',String(on));
-    if(!on) { clearPreview(); return; }
-    later=false; index=0; if(approved?.scope!=='global') dropHint(); clearPreview(); drawBoard(); drawBar(); schedule(null,0);
+  function positionBoard() {
+    if(!board) return;
+    const side=$('#sidebar').getBoundingClientRect(), anchor=trigger.getBoundingClientRect();
+    panel.style.setProperty('--board-left',Math.max(12,Math.min(side.right+8,innerWidth-panel.offsetWidth-12))+'px');
+    panel.style.setProperty('--board-bottom',Math.max(12,Math.min(innerHeight-anchor.top,innerHeight*.3-8))+'px');
+  }
+  function showBoard(on,restoreFocus=false) {
+    if(board===on || (on && !isLocalHost())) return;
+    board=on; boardVisit++; panel.hidden=!on; trigger.setAttribute('aria-expanded',String(on));
+    clearPreview();
+    if(!on) {
+      dropHint('global');
+      if(restoreFocus) trigger.focus({preventScroll:true});
+      return;
+    }
+    later=false; drawBoard(); positionBoard(); schedule(null,0);
+    panel.querySelector('.r13-board-page').scrollTop=0;
     $('#r13-board-title').focus({preventScroll:true});
+  }
+  function visitGroup(id) {
+    showBoard(false);
+    const opening=openGroup(id), visit=boardVisit, chat=conversationVisit;
+    return {opening, stillHere:()=>boardVisit===visit && conversationVisit===chat && currentGroup()===id};
   }
   async function proof(token,fill=false) {
     if(!token) return;
-    const serial=++proofTurn, fence=security;
+    const serial=++token.serial, fence=security, visit=boardVisit;
+    const valid=()=>serial===token.serial && fence===security && approvals.get(token.scope)===token;
     try {
       const c=token.card, query=new URLSearchParams({roomId:c.roomId,expectedVersion:c.workVersion,authorityRevision:token.revision});
       const result=await api('GET',path(token.scope,c.roomId)+'/'+encodeURIComponent(c.id)+'/draft?'+query);
-      if(serial!==proofTurn || fence!==security || approved!==token) return;
-      if(!result.draft) return dropHint();
+      if(!valid()) return;
+      if(!result.draft) return dropHint(token.scope);
       token.ready=true; drawBar(); drawBoard();
       if(fill) {
+        if(visit!==boardVisit) return;
         const text=result.draft;
-        if(!board && currentGroup()!==c.roomId) return;
-        if(board) {
+        let stillHere=()=>boardVisit===visit && currentGroup()===c.roomId;
+        if(token.scope==='global') {
+          if(!board) return;
           // 由群自身入口完成最终核验，合法导航期间保留这次点击的令牌。
-          token.scope=c.roomId; token.ready=false; await openGroup(c.roomId);
-        }
-        if(serial===proofTurn && approved===token && fence===security && currentGroup()===c.roomId && !current().room.archivedAt) {
+          approvals.delete(token.scope); pendingHints.delete(c.roomId);
+          token.scope=c.roomId; token.ready=false; approvals.set(token.scope,token);
+          const target=visitGroup(c.roomId); stillHere=target.stillHere; await target.opening;
+        } else if(currentGroup()!==c.roomId) return;
+        if(valid() && stillHere() && !current().room.archivedAt && !current().room.archivedJoint) {
           // 导航期间可能改版；落进群草稿前再次校验该入口。
           const fresh=await api('GET',path(c.roomId,c.roomId)+'/'+encodeURIComponent(c.id)+'/draft?'+query);
-          if(serial===proofTurn && approved===token && fence===security && currentGroup()===c.roomId && fresh.draft===text) insertDraft(text);
+          if(valid() && stillHere() && !current().room.archivedAt && !current().room.archivedJoint && fresh.draft===text) insertDraft(text);
         }
-        if(serial===proofTurn && approved===token) dropHint();
+        if(valid()) dropHint(token.scope);
       }
-    } catch { if(serial===proofTurn) dropHint(); }
+    } catch { if(valid()) dropHint(token.scope); }
   }
-  function changed(id) { changeEpoch++; if(approved && (!id || id===approved.card.roomId)) { approved.ready=false; drawBar(); drawBoard(); void proof(approved); } schedule(id); }
+  function changed(id) {
+    changeEpoch++;
+    for(const token of approvals.values()) if(!id || id===token.card.roomId) { token.ready=false; void proof(token); }
+    drawBar(); drawBoard(); schedule(id);
+  }
   function openDialog(c,scope,mode) {
     dialogCard={c,scope,mode};
     $('#r13-dialog-title').textContent=mode==='snooze'?tr('稍后提醒'):tr('建议话术');
@@ -174,45 +224,64 @@ function bindRoomInbox({ api, current, rooms, openGroup, openBoard, closeBoard, 
     $('#r13-dialog').showModal();
   }
   async function localAction(c,scope,op,fence) {
-    const revision=changeEpoch;
-    const inScope=()=>scope==='global'?board:currentGroup()===c.roomId;
+    const revision=changeEpoch, visit=boardVisit, chat=conversationVisit;
+    const inScope=()=>visit===boardVisit && (scope==='global'?board:chat===conversationVisit && currentGroup()===c.roomId);
     const data=await api('GET',path(scope,c.roomId)+'?roomId='+encodeURIComponent(c.roomId));
     if(fence!==security || revision!==changeEpoch || !inScope() || !(data.todos||[]).some(r=>same(r,c)&&r.allowedActions.includes(op))) return changed(c.roomId);
-    if(op==='jump') { await openGroup(c.roomId); if(fence===security && currentGroup()===c.roomId) await jumpWork(c.workId,c.workVersion); return; }
+    if(op==='jump') { const target=visitGroup(c.roomId); await target.opening; if(fence===security && target.stillHere()) await jumpWork(c.workId,c.workVersion); return; }
     const pub=await api('GET',path(c.roomId,c.roomId));
     if(fence!==security || revision!==changeEpoch || !inScope()) return;
     const visible=pub.todos?.find(r=>same(r,c)&&r.allowedActions.includes('prefill'));
-    if(!visible || rooms().find(r=>r.id===c.roomId)?.archivedAt) { openDialog(c,scope,'draft'); return; }
-    await openGroup(c.roomId);
-    if(fence!==security || revision!==changeEpoch || currentGroup()!==c.roomId) return;
+    const target=visitGroup(c.roomId);
+    await target.opening;
+    if(fence!==security || revision!==changeEpoch || !target.stillHere()) return;
+    // 私有事项及归档群只在独立草稿窗展示。切群以后重新核对原入口权限。
+    if(!visible || current().room.archivedAt || current().room.archivedJoint) {
+      const checked=await api('GET',path(scope,c.roomId)+'?roomId='+encodeURIComponent(c.roomId));
+      const card=checked.todos?.find(r=>same(r,c)&&r.allowedActions.includes('prefill'));
+      if(card && fence===security && revision===changeEpoch && target.stillHere()) openDialog(card,scope,'draft');
+      return;
+    }
     const fresh=await api('GET',path(c.roomId,c.roomId));
     const valid=fresh.todos?.find(r=>same(r,visible) && r.allowedActions.includes('prefill'));
-    if(valid && fence===security && revision===changeEpoch && currentGroup()===c.roomId) insertDraft(valid.suggestedReply);
+    if(valid && fence===security && revision===changeEpoch && target.stillHere() && !current().room.archivedAt && !current().room.archivedJoint) insertDraft(valid.suggestedReply);
   }
   async function act(c, scope, op, until) {
     if(writes.has(c.id) || !policy[c.kind]?.includes(['allow','deny'].includes(op)?'resolve':op) ||
        !c.allowedActions.includes(['allow','deny'].includes(op)?'resolve':op)) return;
     if(op==='snooze' && !until) return openDialog(c,scope,op);
-    const fence=security;
+    const fence=security, visit=boardVisit, chat=conversationVisit, intent=Symbol();
     try {
       if(op==='jump'||op==='prefill') return await localAction(c,scope,op,fence);
       const decide=op==='allow'||op==='deny';
       if(decide && !c.options.includes(op)) return;
-      writes.add(c.id); dropHint(); drawBar(); drawBoard();
+      writes.add(c.id); pendingHints.set(scope,intent); dropHint(scope); drawBar(); drawBoard();
       const r=await api('POST',path(scope,c.roomId)+'/'+encodeURIComponent(c.id)+'/'+(decide?'resolve':op),
         {roomId:c.roomId,expectedVersion:c.workVersion,authorityRevision:c.authorityRevision,...(decide && {decision:op}),...(until && {snoozedUntil:until})});
       if(fence!==security) return;
-      if(op==='allow' && (scope==='global'?board:currentGroup()===c.roomId)) {
-        approved={card:c,scope,revision:r.authorityRevision,ready:false}; void proof(approved);
+      if(op==='allow' && pendingHints.get(scope)===intent && (scope==='global'?board && boardVisit===visit:conversationVisit===chat && currentGroup()===c.roomId)) {
+        const token={card:c,scope,revision:r.authorityRevision,ready:false,serial:0}; approvals.set(scope,token); void proof(token);
       }
       schedule(c.roomId,0);
     } catch(e) {
       if(e.status===403) invalidate(); else schedule(c.roomId,0);
       toast(e.status===409?tr('事项已变化，请按最新状态重新决定。'):e.message);
-    } finally { writes.delete(c.id); drawBar(); drawBoard(); }
+    } finally { if(pendingHints.get(scope)===intent) pendingHints.delete(scope); writes.delete(c.id); drawBar(); drawBoard(); }
   }
-  $('#r13-work-button').onclick=()=>board?closeBoard():openBoard();
-  $('#r13-board-back').onclick=closeBoard;
+  trigger.onclick=()=>showBoard(!board);
+  $('#r13-board-close').onclick=()=>showBoard(false,true);
+  const boardAnchor=new ResizeObserver(positionBoard);
+  boardAnchor.observe($('#sidebar')); boardAnchor.observe(trigger);
+  window.addEventListener('resize',positionBoard);
+  function outside(e) {
+    if(board && !$('#r13-dialog').open && !e.target.closest('#r13-workbench,#r13-work-button,#r13-dialog')) showBoard(false);
+  }
+  document.addEventListener('pointerdown',outside,true);
+  document.addEventListener('click',outside,true);
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Escape' || !board || document.querySelector('dialog[open]')) return;
+    e.preventDefault(); e.stopImmediatePropagation(); showBoard(false,true);
+  },true);
   $('#r13-dialog').addEventListener('close',()=>{dialogCard=null;$('#r13-dialog-body').replaceChildren();});
   $('#r13-dialog-close').onclick=dismissDialog;
   document.addEventListener('click', e=>{
@@ -220,9 +289,9 @@ function bindRoomInbox({ api, current, rooms, openGroup, openBoard, closeBoard, 
     if(b.dataset.todoRoom) { e.stopPropagation(); preview=b.dataset.todoRoom; clearTimeout(previewTimer); drawPreview(); return; }
     if(b.hasAttribute('data-visit')) { const id=b.dataset.visit; clearPreview(); void openGroup(id); return; }
     if(b.hasAttribute('data-inbox-retry')) return schedule(null,0);
-    if(b.hasAttribute('data-board-tab')) { later=b.dataset.boardTab==='1'; drawBoard(); return; }
-    if(b.hasAttribute('data-r13-draft')) { if(approved?.ready) void proof(approved,true); return; }
-    if(b.hasAttribute('data-turn')) { const n=visibleRoom(currentGroup()).filter(c=>c.kind==='needs_you' && c.allowedActions.length).length; if(n) index=(index+Number(b.dataset.turn)+n)%n; drawBar(); return; }
+    if(b.hasAttribute('data-board-tab')) { later=b.dataset.boardTab==='1'; drawBoard(); panel.querySelector('.r13-board-page').scrollTop=0; panel.querySelector('[data-board-tab="'+b.dataset.boardTab+'"]').focus({preventScroll:true}); return; }
+    if(b.hasAttribute('data-r13-draft')) { const token=approvals.get(b.dataset.scope); if(token?.ready) void proof(token,true); return; }
+    if(b.hasAttribute('data-turn')) { const n=visibleRoom(currentGroup()).filter(c=>c.kind==='needs_you' && c.allowedActions.length).length; if(n) index=(index+Number(b.dataset.turn)+n)%n; drawBar(); $('#r13-approval').querySelector('[data-turn="'+b.dataset.turn+'"]')?.focus({preventScroll:true}); return; }
     if(b.hasAttribute('data-confirm-later') && dialogCard?.mode==='snooze') {
       const {c,scope}=dialogCard, minutes=Number($('#r13-delay').value); dismissDialog(); void act(c,scope,'snooze',Date.now()+minutes*60000); return;
     }
@@ -233,7 +302,7 @@ function bindRoomInbox({ api, current, rooms, openGroup, openBoard, closeBoard, 
   });
   const side=$('#conv-list'), pop=$('#r13-preview');
   function hover(e) { const id=e.target.closest('[data-todo-room]')?.dataset.todoRoom || e.target.closest('li[data-key^="g:"]')?.dataset.key.slice(2);
-    if(e.pointerType==='touch') return;
+    if(board || e.pointerType==='touch') return;
     if(id && visibleRoom(id).length) {
       clearTimeout(previewTimer);
       const show=()=>{preview=id;drawPreview();};

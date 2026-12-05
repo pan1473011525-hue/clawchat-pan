@@ -163,16 +163,22 @@ function detectIcons(bust = '') {
   }
 }
 
-// 顶栏和输入区浮在消息上面（Liquid Glass：消息从它们后面滚过去，透出模糊的内容），
-// 所以消息列表上下要留出它们的高度；输入框变高时，原来在最底下的话继续贴着最底下
+// 顶栏继续透出滚动内容。消息可见区在整个输入区上方结束，审批、停止和伙伴各自留位。
 function trackChrome() {
   const chat = $('#chat');
   const head = $('#room-head');
   const composer = $('#composer');
   const roof = composer.querySelector('.composer-roof');
+  const approval = $('#r13-approval');
   const input = $('#input');
+  const scroller = $('#scroller');
+  let pendingBottom = null;
+  const canFollow = pin => pin && pin.key === S.current && chat.clientHeight &&
+    scroller.scrollTop >= Math.min(pin.top, scroller.scrollHeight - scroller.clientHeight) - 2 && !liveAnchor();
   const sync = () => {
-    const stay = nearBottom() && !liveAnchor(); // 正在看展开的过程时不拽到最底下
+    if (!chat.clientHeight) return;
+    // 先读旧的滚动边界，再写新高度。已经向上读了几行也不应被审批条拽到底。
+    const stay = (nearBottom(2) && !liveAnchor()) || canFollow(pendingBottom);
     chat.style.setProperty('--head-h', `${head.offsetHeight}px`);
     // 键盘弹出时，先压缩伙伴区。按固定行占用的高度为多行草稿留出滚动区。
     const fixed = composer.scrollHeight - roof.offsetHeight - input.offsetHeight;
@@ -181,8 +187,20 @@ function trackChrome() {
       composer.style.setProperty('--composer-input-space', available);
       if (input.parentElement.classList.contains('mirrored')) renderInputMirror();
     }
-    chat.style.setProperty('--composer-h', `${composer.offsetHeight}px`);
-    if (stay) scrollToBottom();
+    if (!approval.hidden) chat.style.setProperty('--permit-actual-width', approval.getBoundingClientRect().width+'px');
+    const height = `${composer.offsetHeight}px`;
+    if (chat.style.getPropertyValue('--composer-h') !== height) {
+      const pin = { key:S.current, top:scroller.scrollTop };
+      chat.style.setProperty('--composer-h', height);
+      if (pendingBottom) cancelAnimationFrame(pendingBottom.frame);
+      // 留白可能下一帧才生效。相邻的高度变化沿用原贴底意图，切群、向上读或展开过程则取消。
+      pendingBottom = stay ? pin : null;
+      if (stay) pin.frame = requestAnimationFrame(() => {
+        if (pendingBottom !== pin) return;
+        pendingBottom = null;
+        if (canFollow(pin)) scrollToBottom();
+      });
+    }
     updateScrollbar();
     updateToBottom();
   };
@@ -190,6 +208,7 @@ function trackChrome() {
   ro.observe(chat);
   ro.observe(head);
   ro.observe(composer);
+  ro.observe(approval);
 }
 
 // ---------------- 文件路径：悬停看缩略图，点击在访达中显示 ----------------
@@ -2722,10 +2741,9 @@ function renderAgentCompanionSettings() {
 function renderShell() {
   const conv = currentConv();
   const manager = managerChatActive();
-  const board = roomInbox.board();
   roomEvents.conversation(conv); roomInbox.conversation();
   $('#r13-work-button').hidden = !isLocalHost();
-  $('#welcome').hidden = !!conv || manager || board;
+  $('#welcome').hidden = !!conv || manager;
   $('#chat').hidden = !conv;
   $('#manager-chat').hidden = !manager;
   if (!manager) managerMessageHistory.setEntries([]);
@@ -3821,10 +3839,10 @@ function renderStopControls(conv) {
   if (runs.length === 1) {
     const r = runs[0];
     const label = tr('停止 {name}', { name: who(r) });
-    setHtml(box, `<button class="chip danger" data-stop="${esc(r.agent)}" data-only="${r.side ? 'side' : 'main'}" title="${esc(label)}">${avatarHtml(r.agent)}<span class="stop-label">${esc(label)}</span></button>`);
+    setHtml(box, `<button class="chip danger" data-stop="${esc(r.agent)}" data-only="${r.side ? 'side' : 'main'}" title="${esc(label)}" aria-label="${esc(label)}">${avatarHtml(r.agent)}<span class="stop-label stop-full">${esc(label)}</span><span class="stop-compact" aria-hidden="true">${tr('停止')}</span></button>`);
   } else if (runs.length > 1) {
     const faces = [...new Set(runs.map((r) => r.agent))].map((a) => avatarHtml(a)).join('');
-    setHtml(box, `<button class="chip danger strong" data-stop="" title="${esc(tr('{names} 正在干活。要单独停某一位，点它气泡里的「停止」', { names: runs.map(who).join(LIST_SEP) }))}"><span class="chip-stack">${faces}</span>${tr('全部停止')}</button>`);
+    setHtml(box, `<button class="chip danger strong" data-stop="" title="${esc(tr('{names} 正在干活。要单独停某一位，点它气泡里的「停止」', { names: runs.map(who).join(LIST_SEP) }))}"><span class="chip-stack">${faces}</span><span class="stop-label">${tr('全部停止')}</span></button>`);
   } else setHtml(box, '');
 }
 
@@ -3926,9 +3944,9 @@ function bindScrollbar() {
   $('#btn-to-bottom').onclick = jumpToBottom;
 }
 
-function nearBottom() {
+function nearBottom(slack = 140) {
   const s = $('#scroller');
-  return s.scrollHeight - s.scrollTop - s.clientHeight < 140;
+  return s.scrollHeight - s.scrollTop - s.clientHeight <= slack;
 }
 
 function scrollToBottom() {
@@ -3937,7 +3955,7 @@ function scrollToBottom() {
 }
 
 function keepBottom(fn) {
-  const near = nearBottom() && !liveAnchor(); // 正在看展开的过程：新消息来了也不把页面拽走
+  const near = nearBottom(2) && !liveAnchor(); // 重绘已有内容时，保留手动阅读位置
   fn();
   if (near) scrollToBottom();
 }
@@ -4138,7 +4156,7 @@ function loadDrafts() {
 }
 
 function saveDraft(key) {
-  if (!key || key === MANAGER_CHAT_KEY || key === 'r13:workbench') return;
+  if (!key || key === MANAGER_CHAT_KEY) return;
   const text = $('#input').value;
   if (text.trim()) S.drafts[key] = text;
   else delete S.drafts[key];
@@ -4267,8 +4285,7 @@ window.addEventListener('popstate', (e) => {
   const key = e.state?.clawchatKey;
   if (key) {
     document.documentElement.classList.add('mobile-chat');
-    if (key === 'r13:workbench') showRoomWorkbench();
-    else if (S.current !== key) openConv(key, { fromHistory: true });
+    if (S.current !== key) openConv(key, { fromHistory: true });
   } else exitMobileChat();
 });
 
@@ -4323,24 +4340,6 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   if (manager) return openManagerConversation({ keepFocus, stayList });
   if (!S.messages.has(c.key)) $('#messages').innerHTML = '';
   if (!(await loadMessages(c)) || S.current !== key || request !== conversationOpen) return;
-  const savedReply=workbenchReplies.get(key);
-  if(savedReply) {
-    workbenchReplies.delete(key);
-    const member=()=>S.imageGroups.get(imageGroupKey(c.roomId,savedReply.groupId))?.get(savedReply.seq);
-    let msg=findMessage(savedReply.seq) || (savedReply.groupId && member());
-    if(!msg && !currentConv()?.room.archivedAt) {
-      const gen=S.clearGen.get(c.roomId) || 0;
-      try {
-        const result=await api('GET','/api/rooms/'+encodeURIComponent(c.roomId)+'/messages?conv='+encodeURIComponent(convTag(c))+'&eventSeqs='+(savedReply.updateSeq ?? savedReply.seq));
-        if (request !== conversationOpen || S.current!==key) return;
-        if (gen===(S.clearGen.get(c.roomId)||0)) {
-          rememberImageGroups(c.roomId,result.imageGroups || []);
-          msg=(savedReply.groupId && member()) || result.messages?.find(m=>m.seq===savedReply.seq);
-        }
-      } catch {}
-    }
-    if(msg) startReplyTo(msg,savedReply.imageAction,false);
-  }
   restoreImageReplyDraft(currentConv());
   if (c.dm) primeGroupMessages(c.roomId); // 私聊里的「发到群里」要看群里有没有这段，顺手把群里的消息取一份
   if (currentConv()) renderTargets(currentConv().room, currentConv().dm); // 消息读到了，才知道「上一位」是谁
@@ -4618,7 +4617,6 @@ function handleEvent(ev) {
     }
     case 'cleared':
       roomInbox.invalidate(); roomEvents.forget(ev.roomId);
-      for(const k of workbenchReplies.keys()) if(parseKey(k)?.roomId===ev.roomId) workbenchReplies.delete(k);
       if (currentConv()?.roomId === ev.roomId) roomEvents.reset(currentConv());
       // 这个群的聊天记录被清空了：本地的也清掉，正在看的话重画
       for (const k of convKeysOfRoom(ev.roomId)) {
@@ -8452,7 +8450,7 @@ function bind() {
     else if (e.target.closest('[data-later]')) loadLatestWindow();
   });
   // 消息列表变高了（比如图片慢慢加载出来）：原来贴着最底下的话（自己往上翻了就不算），继续贴着最底下
-  $('#scroller').addEventListener('scroll', () => (S.pinned = nearBottom()), { passive: true });
+  $('#scroller').addEventListener('scroll', () => (S.pinned = nearBottom(2)), { passive: true });
   // 老板自己滑页面：往上翻离开最底就钉住展开的卡片；只有这次是往下滑、页面真的往下走了、走到了最底才解除。
   // 过程列表里面的滚动、点击不算（会冒泡到这里），光点一下、或者本来就在最底也不算。
   // 滚轮动画、手机的惯性滑动在松手以后还会滚一会，这段时间里滚到底也算
@@ -8794,38 +8792,11 @@ const managerMessageHistory = bindMessageHistory({
   jump: jumpToManagerMessage,
 });
 
-// 工作台独占主区域。切走前保留群草稿、选中的附件和阅读位置。
-let beforeWorkbench = null;
-const workbenchReplies = new Map();
-function showRoomWorkbench() {
-  if (!isLocalHost()) return;
-  if (!roomInbox.board()) {
-    beforeWorkbench = S.current;
-    if (currentConv()) {
-      saveDraft(S.current); stashAttachments(S.current);
-      if(S.replyTo) {
-        const group=S.replyTo.imageMessage?.imageGroup;
-        workbenchReplies.set(S.current,{seq:S.replyTo.seq,imageAction:S.replyTo.imageAction || null,
-          groupId:group?.id,updateSeq:group?.updateSeq});
-      }
-      if (!S.pinned) { const anchor=readerAnchor(); if(anchor) readerPositions.set(S.current,{anchor,from:S.rendered?.from || 0}); }
-    }
-    conversationOpen++; messageJump++; closeMenus(); closeAtPanel(); closeFind(); cancelReply(); S.editMsg=null;
-    S.current = 'r13:workbench'; SIDE_NAV.key = null; roomInbox.showBoard(true);
-    enterMobileChat(S.current); renderShell(); renderConvs();
-  }
-}
-function leaveRoomWorkbench() {
-  roomInbox.showBoard(false);
-  const prev = beforeWorkbench;
-  if (prev === MANAGER_CHAT_KEY || roomById(parseKey(prev)?.roomId)) return openConv(prev);
-  S.current=null; renderShell(); renderConvs(); if (isNarrow()) exitMobileChat();
-}
 function refreshRoomAccess(reload = true) {
   // 先撤下旧视图和待处理请求，再读取群自身仍可见的公开记录。
   const c=currentConv(), anchor=c && !S.pinned ? readerAnchor() : null;
   for (const r of S.rooms) S.clearGen.set(r.id,(S.clearGen.get(r.id)||0)+1);
-  messageJump++; S.rendered=null; S.messages.clear(); S.early.clear(); S.bounds.clear(); S.imageGroups.clear(); workbenchReplies.clear(); roomEvents.forget();
+  messageJump++; S.rendered=null; S.messages.clear(); S.early.clear(); S.bounds.clear(); S.imageGroups.clear(); roomEvents.forget();
   if (S.imageViewer) closeLightbox(false);
   $('#messages').replaceChildren(); roomInbox.invalidate(); roomEvents.reset(c,true);
   const request = messageJump;
@@ -8838,8 +8809,12 @@ const roomEvents = bindRoomEvents({ api, current:currentConv, redraw:()=>keepBot
   pageHtml:(c,rows)=>messageRange(c,rows,0), renderAll:()=>keepBottom(renderMessages), focusSeq:jumpTo, images:rememberImageGroups,
   keepPosition:fn=>{const a=readerAnchor(); fn(); restoreReaderAnchor(a);},
 });
-const roomInbox = bindRoomInbox({api, current:currentConv, rooms:()=>S.rooms, openBoard:showRoomWorkbench, closeBoard:leaveRoomWorkbench,
-  openGroup:id=>openConv('g:'+id), jumpWork:(id,v)=>roomEvents.jumpWork(id,v),
+const roomInbox = bindRoomInbox({api, current:currentConv, rooms:()=>S.rooms,
+  openGroup:id=>{
+    const key='g:'+id;
+    if (S.current!==key) return openConv(key);
+    if (isNarrow() && !document.documentElement.classList.contains('mobile-chat')) enterMobileChat(key);
+  }, jumpWork:(id,v)=>roomEvents.jumpWork(id,v),
   insertDraft:text=>{ const field=$('#input'); if(!text || field.disabled) return;
     field.value += (field.value && !field.value.endsWith('\n') ? '\n' : '')+text;
     field.dispatchEvent(new Event('input',{bubbles:true})); saveDraft(S.current); field.focus(); },
