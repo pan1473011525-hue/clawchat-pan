@@ -30,7 +30,7 @@ elif [[ "${1:-}" == "--manager-work-test" ]]; then
   shift
 elif [[ "${1:-}" == "--agent-lab" ]]; then
   TEST_FLAG=--workbench-test
-  TEST_BUILD=1
+  TEST_BUILD=7
   APP_NAME="ClawChat Agent 隔离版"
   APP_ID=local.clawchat.agent-lab
   EXECUTABLE=ClawChatAgentLab

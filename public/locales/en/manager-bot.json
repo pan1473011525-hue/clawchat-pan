@@ -1,4 +1,6 @@
 {
+  "有多个同名的群或成员，请先区分名称再派单。": "More than one chat or member has this name. Give them distinct names before assigning the task.",
+  "成员的公开回复与本次指定的原文不符。": "The member’s public reply did not match the exact text requested for this task.",
   "总管 Bot": "Coordinator Bot",
   "{name} · 代你派单": "{name} · assigned on your behalf",
   "总管资料": "Coordinator Profile",
@@ -64,6 +66,7 @@
   "我可以查看 {count} 个群聊。": "Group chats I can read ({count})",
   "{name}（已归档）": "{name} (archived)",
   "目前没有授权我查看的群聊。": "I don’t have permission to read any group chats yet.",
+  "该成员跳过了本次派单，没有在群里返回可核对的公开结果。": "This agent skipped the assignment without posting a verifiable public result in the group.",
   "该成员没有在群里返回可核对的公开结果。": "This agent did not post a verifiable public result in the group.",
   "当前 Codex 不支持总管的隔离模式，请更新 Codex 或选择 Claude Code。": "This Codex version does not support the isolated coordinator session. Update Codex or choose Claude Code.",
   "指定的群或成员无法接收这项任务，请核对总管 Bot 的授权。": "The selected chat or agent cannot accept this task. Check the coordinator's permissions.",

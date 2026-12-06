@@ -75,6 +75,62 @@ function fixture(t, opts = {}) {
   });
   return { room, manager, store, hub, task, r, post, end, result, configure };
 }
+
+test('只按老板本轮指定的原文核对当前成员的公开答复，短句无需语义推测，错字和多字都失败', async t => {
+  for (const receiptOutput of [undefined, 'text']) for (const structured of [true, false]) {
+    for (const reply of ['小溪26', '小溪25', '小溪26。']) {
+      const f = fixture(t, {
+        roomName: '虚构展陈', agentName: 'ChatGPT', baseText: '立即在群里回复指定内容。',
+        text: '立即在群里回复指定内容。\n\n上次要求回复“小溪25”。', receiptOutput,
+      });
+      f.r.text = '请立即在虚构展陈派单给 ChatGPT，让它在群里只回复“小溪26”，不要读写文件、执行命令或调用工具。';
+      let calls = 0;
+      f.manager.ask = async () => { calls++; return '{}'; };
+      f.post(structured ? form('delivered', [{ type: 'body' }]) : null, reply);
+      await f.end();
+      assert.equal(calls, 0);
+      assert.equal(f.result().state, reply === '小溪26' ? 'done' : 'failed', reply);
+    }
+  }
+});
+
+test('单独要求原文时，带图回复或分句限制下的错字不算交付', async t => {
+  for (const [reply, extra] of [['小溪25', {}], ['小溪26', {inlineImages:[{id:'extra.png'}]}]]) {
+    const f = fixture(t,{ roomName:'虚构展陈', agentName:'ChatGPT', text:'在群中报告当前版本号' });
+    f.r.text = '请立即在虚构展陈派单给 ChatGPT，让它在群里只回复“小溪26”，不读写文件，不要执行命令。';
+    f.post(null, reply, extra);
+    await f.end();
+    assert.equal(f.result().state, 'failed');
+  }
+});
+
+test('历史里的写稿分工不会把当前问答当成草稿，已修订的要求和明确交稿格式照常核对', async () => {
+  const {expectsDraft} = await import('../lib/manager-draft.js');
+  const baseText = '在群中报告当前版本号';
+  const task = {kind:'assignment',role:'make',baseText,text:baseText+'\n\n上次要求撰写导览词正文。'};
+  assert.equal(expectsDraft(task), false);
+  assert.equal(expectsDraft({...task,receiptOutput:'text'}), true);
+  assert.equal(expectsDraft({...task,attemptId:'revision'}), true);
+});
+
+test('先做事再报口令仍需核实交付，核对员区分当前分工与历史要求', async t => {
+  const duty = '先交付审阅意见再回复“完成”。';
+  const f = fixture(t, {
+    roomName: '虚构展陈', agentName: 'ChatGPT', baseText: duty, text: duty + '\n\n上次要求交付三张图。',
+  });
+  f.r.text = '请立即在虚构展陈派单给 ChatGPT，让它写出审阅意见后只回复“完成”。';
+  let input;
+  f.manager.ask = async (_prompt, data) => {
+    input = data;
+    return JSON.stringify({ status: 'needs_input', quote: '完成' });
+  };
+  f.post(form('delivered', [{type:'body'}]), '完成');
+  await f.end();
+  assert.equal(input.task, duty);
+  assert.equal(input.context, '上次要求交付三张图。');
+  assert.equal(f.result().state, 'failed');
+});
+
 test('专用末尾块才算协议，坏块不得退回正文推断，普通聊天保留代码示例', t => {
   const r = form('delivered', [{ type: 'body' }]),
     encoded = wire(r, '已公开的正文。');

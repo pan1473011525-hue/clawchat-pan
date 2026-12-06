@@ -101,7 +101,12 @@ rl.on('line', (line) => {
       send({ method: 'turn/completed', params: { threadId: stale.threadId, turn: { id: stale.turnId, status: 'completed' } } });
     }
     reply(m.id, { thread: { id: sid, projectId: saved.projectId, name: saved.name, historyMode: 'paginated' }, model: p.model || 'gpt-fake', reasoningEffort: 'medium' });
+  } else if (m.method === 'thread/inject_items') {
+    if (scenario === 'no-inject') return send({ id: m.id, error: { code: -32601, message: 'unknown method' } });
+    if (p.threadId !== sid) return reject(m.id, 'wrong session');
+    reply(m.id, {});
   } else if (m.method === 'turn/start') {
+    if (scenario === 'reject-after-inject') return reject(m.id, 'turn refused');
     turn = crypto.randomUUID();
     extras = [];
     const file = path.join(home, 'fake-replies', 'codex.txt');

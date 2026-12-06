@@ -135,6 +135,47 @@ test('Codex app-server：同一回合接收多次插话和图片，最终只交�
   assert.equal('developerInstructions' in resume, false);
 });
 
+test('代派续聊仅按原编号更新群规，任务和事项内容不提升为开发者指令', async () => {
+  const first = await start().done;
+  clearLog();
+  const systemPrompt = '应用群规：经总管代派给本人的分工须公开答复。';
+  const next = await start({ session: first.session, systemPrompt, refreshGroupRules: true, prompt: '当前任务文字' }).done;
+  assert.ok(next.ok);
+  assert.equal(next.session, first.session);
+  const rpc = logs();
+  const resume = rpc.find(m => m.method === 'thread/resume').params;
+  assert.equal(resume.threadId, first.session);
+  assert.equal('developerInstructions' in resume, false);
+  const rules = rpc.filter(m => m.method === 'thread/inject_items');
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].params.threadId, first.session);
+  assert.equal(rules[0].params.items[0].role, 'developer');
+  assert.match(rules[0].params.items[0].content[0].text, /总管 Bot.*公开群消息/);
+  assert.doesNotMatch(JSON.stringify(rules), /当前任务文字|应用群规/);
+  assert.ok(rpc.indexOf(rules[0]) < rpc.findIndex(m => m.method === 'turn/start'));
+  assert.equal(rpc.filter(m => m.method === 'turn/start').length, 1);
+  const input = rpc.find(m => m.method === 'turn/start').params.input[0].text;
+  assert.match(input, /^【本轮派单校验 [\da-f-]+】\n当前任务文字$/);
+  assert.ok(rules[0].params.items[0].content[0].text.includes(input.split('\n')[0]));
+  assert.ok(!rpc.some(m => m.method === 'thread/start' || m.method === 'thread/fork'));
+  clearLog();
+  process.env.FAKE_CODEX_RPC_SCENARIO = 'no-inject';
+  assert.ok((await start({ session: first.session, refreshGroupRules: true }).done).ok);
+  assert.equal(logs().filter(m => m.method === 'turn/start').length, 1);
+  assert.equal(logs().find(m => m.method === 'turn/start').params.input[0].text, '第一条要求');
+  clearLog();
+  process.env.FAKE_CODEX_RPC_SCENARIO = 'reject-after-inject';
+  assert.equal((await start({ session: first.session, refreshGroupRules: true }).done).ok, false);
+  const rejected = logs().find(m => m.method === 'turn/start').params.input[0].text.split('\n')[0];
+  assert.notEqual(rejected, input.split('\n')[0]);
+  assert.ok(logs().find(m => m.method === 'thread/inject_items').params.items[0].content[0].text.includes(rejected));
+  clearLog();
+  delete process.env.FAKE_CODEX_RPC_SCENARIO;
+  assert.ok((await start({ session: first.session, prompt: '老板私聊你' }).done).ok);
+  assert.ok(!logs().some(m => m.method === 'thread/inject_items'));
+  assert.equal(logs().find(m => m.method === 'turn/start').params.input[0].text, '老板私聊你');
+});
+
 test('Codex 从手动档切回工作台默认，同一会话下一轮明确请求 6.2 Sol 和高思考', async () => {
   clearLog();
   const first = await start({ room: { ...room, efforts: { gpt: 'low' } } }).done;

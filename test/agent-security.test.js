@@ -75,6 +75,14 @@ test('AI 环境：未知凭据、注入入口和别家的令牌默认不继承�
   checkEnv('cursor', cursorEnv(path.join(root, 'isolated-cursor')));
 });
 
+test('Claude 原文复述保留会话，不加载项目须知或开放工具、附件目录', () => {
+  const args = claudeArgs({ permission: 'readonly', literalOnly: true, extraDirs: [root] }, 'original', '群规', root, false, 'fake');
+  assert.equal(args[args.indexOf('--tools') + 1], '');
+  assert.equal(args[args.indexOf('--resume') + 1], 'original');
+  assert.equal(args[args.indexOf('--append-system-prompt') + 1], '群规');
+  assert.ok(!args.includes('--add-dir') && !args.includes('--allowedTools'));
+});
+
 test('Claude 只读和分身：硬工具白名单、配置隔离、禁用 hooks 和 MCP，续会话目录不变', () => {
   for (const [permission, side] of [['readonly', false], ['full', true], ['project', true]]) {
     const args = claudeArgs({ permission }, 'original-session', '群规', null, side, 'fake-model');

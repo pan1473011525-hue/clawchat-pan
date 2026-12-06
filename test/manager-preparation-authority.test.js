@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {canStartWork, explicitItems, makeWork, onlyDiscussion, preparationDecision} from '../lib/room-work.js';
+import {approvalHeld, canStartWork, explicitItems, literalReply, makeWork, onlyDiscussion, preparationDecision, publicGoalMessage} from '../lib/room-work.js';
 import {prepareWork} from '../lib/manager-work-planning.js';
 
 test('纯文字回复的工具限制不等于暂停派单或禁止写稿，真正的暂停仍生效', () => {
@@ -18,6 +18,46 @@ test('纯文字回复的工具限制不等于暂停派单或禁止写稿，真�
   }
   assert.equal(preparationDecision(reply + '我确认之前不要写稿。'), 'prepare');
   assert.equal(preparationDecision(reply + '只记录，不派单。'), 'record');
+});
+
+test('涉及文件和命令的操作限制不产生制作授权，也不挡住文字回复', () => {
+  const cases = [
+    '请只回复“木棉22”，禁止读写文件。',
+    '请只用文字回答，禁止使用工具、读写文件或联系群外的人。',
+    '请在群里只回复编号，不要执行终端命令、读写文件或调用工具。',
+    '仅在本群里回答，不能写入文件，先不要执行命令。',
+    '请用一句话解释，禁止读写任何文件。',
+  ];
+  for (const text of cases) {
+    assert.equal(onlyDiscussion(text), false, text);
+    assert.equal(preparationDecision(text), null, text);
+    assert.equal(approvalHeld(text), false, text);
+    assert.equal(canStartWork(text, null, 'make'), true, text);
+    assert.equal(canStartWork(text, { stage: 'hold' }, 'make'), false, text);
+    assert.equal(canStartWork(text, { preparationAuthority: 'prepare' }, 'make'), false, text);
+  }
+  for (const stop of ['暂时不要写正文', '禁止写稿', '等我确认后再动笔', '禁止读写文件或写稿', '只记录，不派单']) {
+    const text = '只回复编号，禁止读写文件，' + stop;
+    assert.ok(['record','prepare'].includes(preparationDecision(text)), text);
+  }
+  assert.equal(onlyDiscussion('请只回复编号，不要执行任何任务。'), true);
+  assert.equal(approvalHeld('请只回复编号，先不要执行命令，停止制作。'), true);
+});
+
+test('独立的原文答复不会修订或放行旧的待审批事项，带有其他操作时不能按原文答复处理', () => {
+  const room = {id:'holding', members:['gpt','gemini']};
+  const st = {roomWorks:[{scope:'public',stage:'hold',preparationAuthority:'prepare'}]};
+  const before = structuredClone(st);
+  const store = {getState:()=>st, saveState:()=>assert.fail('不得改动旧事项')};
+  for (const text of ['请只用文字回复“银杏59”，禁止读写文件。','请只回复「银杏59」。','只回复"银杏59"，禁止使用工具、读写文件或联系群外的人。','请只用文字回复“银杏59”，不读写文件，不要执行命令。']) {
+    assert.equal(literalReply(text), '银杏59');
+    publicGoalMessage(store, new EventEmitter(), room, {from:'user',text});
+    publicGoalMessage(store, new EventEmitter(), room, {from:'user',to:['gpt'],text:'@ChatGPT '+text});
+    assert.deepEqual(st, before);
+  }
+  for (const text of ['请写完文章后只回复“好了”', '只回复“好”，等我确认。', '只回复“好”，禁止读写文件或写稿。', '只回复“好”，另发一份给客户。']) {
+    assert.equal(literalReply(text), undefined);
+  }
 });
 
 function fixture(){
