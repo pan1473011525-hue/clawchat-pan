@@ -373,7 +373,6 @@ function initManagerAttachments(input) {
 }
 
 function initManagerBot() {
-  $('[data-tab="manager"]').hidden = !isLocalHost();
   const scroller = $('#manager-scroller');
   const latest = $('#manager-to-bottom');
   const updateLatest = () => {
@@ -533,10 +532,5 @@ function initManagerBot() {
     }
   });
   $('#manager-chat-settings').onclick = () => openSettings('manager');
-  $('#manager-wechat').onclick = async () => {
-    await openSettings('general');
-    await refreshWeChatSettings();
-    $('#wechat-section').scrollIntoView({ block: 'nearest' });
-    $('#wechat-room').focus({ preventScroll: true });
-  };
+  $('#manager-wechat').onclick = () => openSettings('wechat');
 }

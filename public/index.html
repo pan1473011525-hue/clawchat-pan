@@ -34,12 +34,8 @@
     <aside id="sidebar">
       <div class="side-head" data-drag>
         <span class="logo" id="side-logo"><span class="logo-mark" aria-hidden="true"></span><span id="side-brand-name">ClawChat</span></span>
-        <span class="archive-title" id="side-archive-title" hidden>归档</span>
         <button id="btn-new" class="icon-btn" title="新建聊天" aria-label="新建聊天">
           <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#new-chat"/></svg>
-        </button>
-        <button type="button" id="btn-close-archive" class="icon-btn" title="返回聊天列表" aria-label="返回聊天列表" hidden>
-          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#back"/></svg>
         </button>
       </div>
       <div class="search">
@@ -61,7 +57,7 @@
             </span>
             <span id="engine-warn" class="engine-warn" hidden></span>
           </button>
-          <button type="button" id="btn-archive" class="side-action" aria-pressed="false" aria-controls="conv-list">
+          <button type="button" id="btn-archive" class="side-action" aria-haspopup="dialog" aria-expanded="false" aria-controls="dlg-archive">
             <span class="side-action-label">
               <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#archive-box"/></svg>
               <span>归档</span>
@@ -464,46 +460,92 @@
     </form>
   </dialog>
 
-  <!-- 应用设置：仿 macOS 的设置窗口（顶部图标工具栏 + 分组列表） -->
-  <dialog id="dlg-settings" class="prefs" aria-labelledby="prefs-title">
+  <!-- 应用设置：分类导航和详情分别滚动 -->
+  <dialog id="dlg-settings" class="prefs" aria-label="设置" autofocus>
     <div class="prefs-window">
       <header class="prefs-toolbar">
-        <h2 id="prefs-title" tabindex="-1" autofocus>通用</h2>
         <button class="prefs-close" id="btn-settings-close" title="关闭（Esc）" aria-label="关闭">
           <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#close"/></svg>
           <span class="prefs-close-label">完成</span>
         </button>
-        <nav class="prefs-tabs" id="settings-tabs" role="tablist">
-          <button data-tab="general" role="tab" data-title="通用">
-            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#settings"/></svg>
-            <span>通用</span>
+        <nav class="prefs-tabs" id="settings-tabs" role="tablist" aria-label="设置" aria-orientation="vertical">
+          <span class="prefs-group" aria-hidden="true">应用</span>
+          <button data-tab="general" role="tab" id="tab-general" aria-controls="prefs-general" data-title="常规">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#settings"/></svg>
+            <span>常规</span>
           </button>
-          <button data-tab="engines" role="tab" data-title="程序与模型">
-            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#engine"/></svg>
-            <span>程序与模型</span>
+          <button data-tab="appearance" role="tab" id="tab-appearance" aria-controls="prefs-appearance" data-title="外观">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#eye"/></svg>
+            <span>外观</span>
           </button>
-          <button data-tab="manager" role="tab" data-title="总管 Bot" hidden>
-            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#manager"/></svg>
-            <span>总管 Bot</span>
-          </button>
-          <button data-tab="personalization" role="tab" data-title="个性化">
-            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#edit"/></svg>
+          <button data-tab="personalization" role="tab" id="tab-personalization" aria-controls="prefs-personalization" data-title="个性化">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#edit"/></svg>
             <span>个性化</span>
           </button>
-          <button data-tab="update" role="tab" data-title="软件更新">
-            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#download"/></svg>
-            <span>软件更新</span><i class="update-dot" hidden></i>
+          <span class="prefs-group" aria-hidden="true">Agent 与连接</span>
+          <button data-tab="engines" role="tab" id="tab-engines" aria-controls="prefs-engines" data-title="程序与模型">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#engine"/></svg>
+            <span>程序与模型</span>
           </button>
-          <button data-tab="about" role="tab" data-title="关于">
-            <svg class="ui-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#info"/></svg>
-            <span>关于</span>
+          <button data-tab="manager" role="tab" id="tab-manager" aria-controls="manager-bot-panel" data-title="总管 Bot" hidden>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#manager"/></svg>
+            <span>总管 Bot</span>
+          </button>
+          <button data-tab="wechat" role="tab" id="tab-wechat" aria-controls="prefs-wechat" data-title="微信" hidden>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#chat"/></svg>
+            <span>微信</span>
+          </button>
+          <span class="prefs-group" aria-hidden="true">数据与系统</span>
+          <button data-tab="storage" role="tab" id="tab-storage" aria-controls="prefs-storage" data-title="存储">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#folder"/></svg>
+            <span>存储</span>
+          </button>
+          <button data-tab="about" role="tab" id="tab-about" aria-controls="prefs-about" data-title="更新与关于">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#info"/></svg>
+            <span>更新与关于</span><i class="update-dot" hidden></i>
           </button>
         </nav>
       </header>
       <div class="prefs-body">
-        <section class="tab-panel" data-panel="general">
+        <h2 id="prefs-title">常规</h2>
+        <section class="tab-panel" data-panel="general" id="prefs-general" role="tabpanel" aria-labelledby="tab-general">
           <section class="form-section">
-            <h3>外观</h3>
+            <h3>审批模式</h3>
+            <div class="group-box">
+              <label class="form-row"><span>Agent 权限申请</span>
+                <select id="approval-mode"><option value="manual">手动授权</option><option value="auto">自动放权</option></select>
+              </label>
+            </div>
+            <p class="hint">自动放权会允许新的工具权限申请，并在对应回复的「过程」旁显示提示。</p>
+          </section>
+          <section class="form-section">
+            <h3>语言</h3>
+            <div class="group-box">
+              <label class="form-row"><span>界面语言</span>
+                <select id="lang-select"><option value="system">跟随系统</option><option value="zh">简体中文</option><option value="en">English</option></select></label>
+            </div>
+            <p class="hint">「跟随系统」时，系统是中文就用中文，否则用英文。换语言后，AI 也会用这种语言回复。</p>
+          </section>
+          <section class="form-section">
+            <h3>通知</h3>
+            <div class="group-box">
+              <label class="form-row"><span class="row-text"><b>AI 回复时发系统通知</b><small>ClawChat 不在前台时，谁回了话、谁出错了，都会弹一条通知；点通知直接打开那个聊天。</small></span><input type="checkbox" id="notify-switch" class="switch" checked></label>
+            </div>
+          </section>
+          <section class="form-section" id="quit-section" hidden>
+            <h3>后台运行</h3>
+            <div class="group-box">
+              <div class="list-row">
+                <span class="row-text"><b>退出 ClawChat</b><small>关掉窗口后 ClawChat 还在后台运行，大家可以接着干活；点这里才会彻底退出，正在干的活也会停下（下次打开会提示接着做）。</small></span>
+                <button class="secondary" id="btn-quit">退出</button>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-panel="appearance" id="prefs-appearance" role="tabpanel" aria-labelledby="tab-appearance" hidden>
+          <section class="form-section">
+            <h3>主题</h3>
             <div class="group-box appearance-box">
               <div class="appearance" id="theme-switch" role="radiogroup" aria-label="外观">
                 <button type="button" data-theme-value="light" role="radio" aria-checked="false" tabindex="-1">
@@ -573,126 +615,51 @@
               </div>
             </div>
           </section>
-          <section class="form-section">
-            <h3>语言</h3>
+        </section>
+
+        <section class="tab-panel" data-panel="personalization" id="prefs-personalization" role="tabpanel" aria-labelledby="tab-personalization" hidden>
+          <section class="form-section" id="user-profile">
+            <h3>我的资料</h3>
             <div class="group-box">
-              <label class="form-row"><span>界面语言</span>
-                <select id="lang-select"><option value="system">跟随系统</option><option value="zh">简体中文</option><option value="en">English</option></select></label>
-            </div>
-            <p class="hint">「跟随系统」时，系统是中文就用中文，否则用英文。换语言后，AI 也会用这种语言回复。</p>
-          </section>
-          <section class="form-section">
-            <h3>审批模式</h3>
-            <div class="group-box">
-              <label class="form-row"><span>Agent 权限申请</span>
-                <select id="approval-mode"><option value="manual">手动授权</option><option value="auto">自动放权</option></select>
-              </label>
-            </div>
-            <p class="hint">自动放权会允许新的工具权限申请，并在对应回复的「过程」旁显示提示。</p>
-          </section>
-          <section class="form-section" id="wechat-section" hidden>
-            <h3>微信</h3>
-            <div class="group-box">
-              <label class="form-row wechat-row"><span>绑定聊天</span><select id="wechat-room"></select></label>
-              <label class="form-row wechat-row" id="wechat-toggle-row" hidden>
-                <span>启用收发</span><input id="wechat-enabled" type="checkbox" class="switch" role="switch">
-              </label>
-              <div class="form-row wechat-row">
-                <span class="row-text" id="wechat-status" role="status"></span>
-                <span class="wechat-controls">
-                  <button class="secondary" type="button" id="wechat-scan">扫码绑定微信</button>
-                  <button class="secondary" type="button" id="wechat-cancel" hidden>取消扫码</button>
-                  <button class="secondary" type="button" id="wechat-unlink" hidden>解除绑定</button>
-                </span>
+              <div class="form-row user-avatar-row">
+                <div class="with-icon">
+                  <span id="user-avatar-preview"></span>
+                  <span class="row-text"><b>我的头像</b><small>仅在自己的聊天界面显示</small></span>
+                </div>
+                <div class="user-avatar-actions">
+                  <input id="user-avatar-file" type="file" accept="image/*" hidden>
+                  <button id="btn-user-avatar-upload" type="button" class="secondary">更换头像…</button>
+                  <button id="btn-user-avatar-remove" type="button" class="secondary" hidden>移除</button>
+                </div>
               </div>
-              <div id="wechat-qr" hidden><img id="wechat-qr-image" width="180" height="180" alt="微信绑定二维码"></div>
-              <form class="form-row wechat-row" id="wechat-pin-form" hidden>
-                <label class="wechat-pin-field"><span>微信验证码</span><input id="wechat-pin" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required></label>
-                <button class="secondary" type="submit" id="wechat-confirm-pin">验证</button>
+              <form class="form-row agent-name-row" id="user-address-form">
+                <label for="user-address">Agent 对我的称呼</label>
+                <span class="row">
+                  <input id="user-address" type="text" placeholder="默认" maxlength="64" autocomplete="off" spellcheck="false">
+                  <button id="btn-user-address-save" type="submit" class="secondary">保存</button>
+                </span>
               </form>
             </div>
-            <p class="hint">绑定后，你和微信机器人的私聊文字会进入选中的聊天，并收到对应的公开回复。</p>
+            <p class="hint">留空恢复默认称呼「老板」。</p>
+            <p class="hint user-profile-status" id="user-profile-status" role="status"></p>
           </section>
           <section class="form-section">
-            <h3>存储</h3>
+            <h3 id="agent-companion-label">像素形象</h3>
             <div class="group-box">
-              <div class="list-row">
-                <svg class="ui-icon row-icon folder" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#folder"/></svg>
-                <span class="row-text"><b>聊天记录和图片</b><code id="set-data-dir"></code></span>
-                <button class="link-btn" id="btn-open-data">在访达中显示</button>
+              <label class="form-row"><span>Agent</span><select id="agent-companion-owner"></select></label>
+              <div class="form-row pixel-choice-row">
+                <div class="pixel-choices" id="agent-companion-style" role="radiogroup" aria-labelledby="agent-companion-label"></div>
               </div>
-              <div class="list-row">
-                <svg class="ui-icon row-icon folder" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#folder"/></svg>
-                <span class="row-text"><b>默认项目文件夹</b><code id="set-projects-dir"></code></span>
-              </div>
-            </div>
-            <p class="hint">退出再打开，聊天记录、私聊和大家的记忆都会保留。全部只存在这台电脑上。</p>
-          </section>
-          <section class="form-section">
-            <h3>通知</h3>
-            <div class="group-box">
-              <label class="form-row"><span class="row-text"><b>AI 回复时发系统通知</b><small>ClawChat 不在前台时，谁回了话、谁出错了，都会弹一条通知；点通知直接打开那个聊天。</small></span><input type="checkbox" id="notify-switch" class="switch" checked></label>
             </div>
           </section>
-          <section class="form-section" id="quit-section" hidden>
-            <h3>后台运行</h3>
-            <div class="group-box">
-              <div class="list-row">
-                <span class="row-text"><b>退出 ClawChat</b><small>关掉窗口后 ClawChat 还在后台运行，大家可以接着干活；点这里才会彻底退出，正在干的活也会停下（下次打开会提示接着做）。</small></span>
-                <button class="secondary" id="btn-quit">退出</button>
-              </div>
-            </div>
+          <section class="form-section" id="agent-names" hidden>
+            <h3>Agent 称呼</h3>
+            <div class="group-box" id="agent-name-list"></div>
+            <p class="hint">群聊和微信里都可以用 @称呼 点名。留空恢复原名。</p>
           </section>
         </section>
 
-        <section class="tab-panel" data-panel="manager" id="manager-bot-panel" hidden>
-          <form id="manager-settings" class="form-section">
-            <fieldset id="manager-fields" disabled>
-              <section class="form-section">
-                <h3>总管资料</h3>
-                <div class="group-box">
-                  <div class="form-row manager-profile-row">
-                    <button type="button" id="manager-avatar-upload" aria-label="更换头像…" title="更换头像…"><span id="manager-avatar-preview" aria-hidden="true"></span></button>
-                    <input id="manager-name" type="text" aria-label="显示名称" placeholder="总管 Bot" maxlength="64" autocomplete="off" spellcheck="false">
-                    <input type="checkbox" id="manager-enabled" class="switch" role="switch" aria-label="启用总管 Bot" title="启用总管 Bot">
-                    <input id="manager-avatar-file" type="file" accept="image/*" hidden>
-                  </div>
-                  <div class="form-row manager-agent-row">
-                    <span id="manager-agent-label">总管使用的 Agent</span>
-                    <div class="segmented segmented-slider" id="manager-agent" role="group" aria-labelledby="manager-agent-label">
-                      <button type="button" data-manager-agent="gpt" aria-pressed="true">ChatGPT</button>
-                      <button type="button" data-manager-agent="claude" aria-pressed="false">Claude Code</button>
-                    </div>
-                  </div>
-                  <label class="form-row" id="manager-gpt-model-row" hidden></label>
-                  <label class="form-row" id="manager-gpt-effort-row" hidden></label>
-                  <div class="form-row pixel-choice-row">
-                    <span id="manager-companion-label">总管像素形象</span>
-                    <div class="pixel-choices" id="manager-companion-style" role="radiogroup" aria-labelledby="manager-companion-label"></div>
-                  </div>
-                </div>
-              </section>
-              <section class="form-section">
-                <h3>跨群权限</h3>
-                <div class="group-box manager-grant-box">
-                  <table class="manager-grant-table" id="manager-grants-table" hidden>
-                    <thead><tr><th scope="col">项目群</th><th scope="col" id="manager-col-read">读公开消息</th><th scope="col" id="manager-col-assign">派任务</th><th scope="col" id="manager-col-stop">停任务</th></tr></thead>
-                    <tbody id="manager-grants"></tbody>
-                  </table>
-                  <p class="hint" id="manager-no-rooms" hidden>先建一个本机聊天，再给总管 Bot 授权。</p>
-                </div>
-              </section>
-            </fieldset>
-            <div class="manager-controls">
-              <button type="button" class="secondary" id="manager-wechat">打开微信绑定</button>
-              <button type="submit" class="primary" id="manager-save" disabled>保存设置</button>
-            </div>
-            <p class="hint">在微信的「绑定聊天」中选择总管聊天。回传群内消息和文件需要读权限。</p>
-            <p class="hint" id="manager-status" role="status"></p>
-          </form>
-        </section>
-
-        <section class="tab-panel" data-panel="engines" hidden>
+        <section class="tab-panel" data-panel="engines" id="prefs-engines" role="tabpanel" aria-labelledby="tab-engines" hidden>
           <section class="form-section"><button type="button" class="secondary" id="btn-engine-capabilities">查看引擎能力</button></section>
           <section class="form-section" id="desktop-workspaces-settings" hidden>
             <h3>桌面工作区</h3>
@@ -773,77 +740,120 @@
           </section>
         </section>
 
-        <section class="tab-panel" data-panel="personalization" hidden>
-          <section class="form-section" id="user-profile">
-            <h3>我的资料</h3>
+        <section class="tab-panel" data-panel="manager" id="manager-bot-panel" role="tabpanel" aria-labelledby="tab-manager" hidden>
+          <form id="manager-settings" class="form-section">
+            <fieldset id="manager-fields" disabled>
+              <section class="form-section">
+                <h3>总管资料</h3>
+                <div class="group-box">
+                  <div class="form-row manager-profile-row">
+                    <button type="button" id="manager-avatar-upload" aria-label="更换头像…" title="更换头像…"><span id="manager-avatar-preview" aria-hidden="true"></span></button>
+                    <input id="manager-name" type="text" aria-label="显示名称" placeholder="总管 Bot" maxlength="64" autocomplete="off" spellcheck="false">
+                    <input type="checkbox" id="manager-enabled" class="switch" role="switch" aria-label="启用总管 Bot" title="启用总管 Bot">
+                    <input id="manager-avatar-file" type="file" accept="image/*" hidden>
+                  </div>
+                  <div class="form-row manager-agent-row">
+                    <span id="manager-agent-label">总管使用的 Agent</span>
+                    <div class="segmented segmented-slider" id="manager-agent" role="group" aria-labelledby="manager-agent-label">
+                      <button type="button" data-manager-agent="gpt" aria-pressed="true">ChatGPT</button>
+                      <button type="button" data-manager-agent="claude" aria-pressed="false">Claude Code</button>
+                    </div>
+                  </div>
+                  <label class="form-row" id="manager-gpt-model-row" hidden></label>
+                  <label class="form-row" id="manager-gpt-effort-row" hidden></label>
+                  <div class="form-row pixel-choice-row">
+                    <span id="manager-companion-label">总管像素形象</span>
+                    <div class="pixel-choices" id="manager-companion-style" role="radiogroup" aria-labelledby="manager-companion-label"></div>
+                  </div>
+                </div>
+              </section>
+              <section class="form-section">
+                <h3>跨群权限</h3>
+                <div class="group-box manager-grant-box">
+                  <table class="manager-grant-table" id="manager-grants-table" hidden>
+                    <thead><tr><th scope="col">项目群</th><th scope="col" id="manager-col-read">读公开消息</th><th scope="col" id="manager-col-assign">派任务</th><th scope="col" id="manager-col-stop">停任务</th></tr></thead>
+                    <tbody id="manager-grants"></tbody>
+                  </table>
+                  <p class="hint" id="manager-no-rooms" hidden>先建一个本机聊天，再给总管 Bot 授权。</p>
+                </div>
+              </section>
+            </fieldset>
+            <div class="manager-controls">
+              <button type="button" class="secondary" id="manager-wechat">打开微信绑定</button>
+              <button type="submit" class="primary" id="manager-save" disabled>保存设置</button>
+            </div>
+            <p class="hint">在微信的「绑定聊天」中选择总管聊天。回传群内消息和文件需要读权限。</p>
+            <p class="hint" id="manager-status" role="status"></p>
+          </form>
+        </section>
+
+        <section class="tab-panel" data-panel="wechat" id="prefs-wechat" role="tabpanel" aria-labelledby="tab-wechat" hidden>
+          <div id="wechat-loading" role="status">
+            <span>正在读取…</span>
+            <button class="secondary" id="wechat-retry" type="button" hidden>重新读取</button>
+          </div>
+          <section class="form-section" id="wechat-section" hidden>
             <div class="group-box">
-              <div class="form-row user-avatar-row">
-                <div class="with-icon">
-                  <span id="user-avatar-preview"></span>
-                  <span class="row-text"><b>我的头像</b><small>仅在自己的聊天界面显示</small></span>
-                </div>
-                <div class="user-avatar-actions">
-                  <input id="user-avatar-file" type="file" accept="image/*" hidden>
-                  <button id="btn-user-avatar-upload" type="button" class="secondary">更换头像…</button>
-                  <button id="btn-user-avatar-remove" type="button" class="secondary" hidden>移除</button>
-                </div>
-              </div>
-              <form class="form-row agent-name-row" id="user-address-form">
-                <label for="user-address">Agent 对我的称呼</label>
-                <span class="row">
-                  <input id="user-address" type="text" placeholder="默认" maxlength="64" autocomplete="off" spellcheck="false">
-                  <button id="btn-user-address-save" type="submit" class="secondary">保存</button>
+              <label class="form-row wechat-row"><span>绑定聊天</span><select id="wechat-room"></select></label>
+              <label class="form-row wechat-row" id="wechat-toggle-row" hidden>
+                <span>启用收发</span><input id="wechat-enabled" type="checkbox" class="switch" role="switch">
+              </label>
+              <div class="form-row wechat-row">
+                <span class="row-text" id="wechat-status" role="status"></span>
+                <span class="wechat-controls">
+                  <button class="secondary" type="button" id="wechat-scan">扫码绑定微信</button>
+                  <button class="secondary" type="button" id="wechat-cancel" hidden>取消扫码</button>
+                  <button class="secondary" type="button" id="wechat-unlink" hidden>解除绑定</button>
                 </span>
+              </div>
+              <div id="wechat-qr" hidden><img id="wechat-qr-image" width="180" height="180" alt="微信绑定二维码"></div>
+              <form class="form-row wechat-row" id="wechat-pin-form" hidden>
+                <label class="wechat-pin-field"><span>微信验证码</span><input id="wechat-pin" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required></label>
+                <button class="secondary" type="submit" id="wechat-confirm-pin">验证</button>
               </form>
             </div>
-            <p class="hint">留空恢复默认称呼「老板」。</p>
-            <p class="hint user-profile-status" id="user-profile-status" role="status"></p>
-          </section>
-          <section class="form-section">
-            <h3 id="agent-companion-label">像素形象</h3>
-            <div class="group-box">
-              <label class="form-row"><span>Agent</span><select id="agent-companion-owner"></select></label>
-              <div class="form-row pixel-choice-row">
-                <div class="pixel-choices" id="agent-companion-style" role="radiogroup" aria-labelledby="agent-companion-label"></div>
-              </div>
-            </div>
-          </section>
-          <section class="form-section" id="agent-names" hidden>
-            <h3>Agent 称呼</h3>
-            <div class="group-box" id="agent-name-list"></div>
-            <p class="hint">群聊和微信里都可以用 @称呼 点名。留空恢复原名。</p>
+            <p class="hint">绑定后，你和微信机器人的私聊文字会进入选中的聊天，并收到对应的公开回复。</p>
           </section>
         </section>
 
-        <section class="tab-panel" data-panel="update" hidden>
-          <div class="update-hero">
-            <img src="/app-icon.png" alt="" class="hero-icon" onerror="this.style.visibility='hidden'">
-            <div class="hero-text">
-              <b id="upd-title">ClawChat</b>
-              <div class="update-status" id="update-status" role="status">还没检查</div>
+        <section class="tab-panel" data-panel="storage" id="prefs-storage" role="tabpanel" aria-labelledby="tab-storage" hidden>
+          <section class="form-section">
+            <div class="group-box">
+              <div class="list-row">
+                <svg class="ui-icon row-icon folder" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#folder"/></svg>
+                <span class="row-text"><b>聊天记录和图片</b><code id="set-data-dir"></code></span>
+                <button class="link-btn" id="btn-open-data">在访达中显示</button>
+              </div>
+              <div class="list-row">
+                <svg class="ui-icon row-icon folder" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><use href="/ui-icons/interface.svg#folder"/></svg>
+                <span class="row-text"><b>默认项目文件夹</b><code id="set-projects-dir"></code></span>
+              </div>
             </div>
-            <button type="button" class="secondary" id="btn-check-update">检查更新</button>
-            <div class="hero-actions">
-              <button class="primary" id="btn-do-update" hidden>立即升级</button>
-              <a class="secondary" id="release-download" target="_blank" rel="noopener noreferrer" hidden>下载安装包</a>
+            <p class="hint">退出再打开，聊天记录、私聊和大家的记忆都会保留。全部只存在这台电脑上。</p>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-panel="about" id="prefs-about" role="tabpanel" aria-labelledby="tab-about" hidden>
+          <section class="form-section">
+            <div class="update-hero">
+              <img src="/app-icon.png" alt="" class="hero-icon" onerror="this.style.visibility='hidden'">
+              <div class="hero-text">
+                <b>软件更新</b>
+                <div class="update-status" id="update-status" role="status">还没检查</div>
+              </div>
+              <button type="button" class="secondary" id="btn-check-update">检查更新</button>
+              <div class="hero-actions">
+                <button class="primary" id="btn-do-update" hidden>立即升级</button>
+                <a class="secondary" id="release-download" target="_blank" rel="noopener noreferrer" hidden>下载安装包</a>
+              </div>
             </div>
-          </div>
+            <p class="hint" id="release-update-hint">升级会从 GitHub 拉取最新代码，然后自动重启。聊天记录和记忆不受影响；正在干的活会在重启后提示你接着做。</p>
+          </section>
           <section class="form-section" id="update-changes-box" hidden>
             <h3>这次更新的内容</h3>
             <div class="group-box"><ul class="update-changes" id="update-changes"></ul></div>
           </section>
-          <section class="form-section">
-            <div class="group-box">
-              <div class="form-row"><span>当前版本</span><span class="row-value" id="set-version"></span></div>
-              <div class="form-row"><span>代码仓库</span><span class="row-value" id="set-repo"></span></div>
-            </div>
-            <p class="hint" id="release-update-hint">升级会从 GitHub 拉取最新代码，然后自动重启。聊天记录和记忆不受影响；正在干的活会在重启后提示你接着做。</p>
-          </section>
-        </section>
-
-        <section class="tab-panel" data-panel="about" hidden>
           <div class="about">
-            <img src="/app-icon.png" alt="" class="about-icon" onerror="this.style.visibility='hidden'">
             <h3>ClawChat</h3>
             <p id="about-version" class="muted"></p>
             <p class="about-desc">本地 AI 群聊：你和 ChatGPT、Gemini、DeepSeek、WorkBuddy、Claude 等成员在一个群里，一起在你的项目文件夹里干活。<br>全部在你自己的电脑上运行，用的是你自己的账号和 Key。</p>
@@ -982,13 +992,25 @@
   <div id="toast" hidden></div>
   <script src="/i18n-dict.js"></script>
   <div id="r13-preview" role="dialog" aria-label="群待办预览" hidden></div>
-  <dialog id="r13-workbench" class="spot" aria-labelledby="r13-board-title">
+  <dialog id="r13-workbench" class="spot" aria-labelledby="r13-board-title" autofocus>
     <header class="spot-head">
-      <h2 id="r13-board-title" tabindex="-1">工作台</h2>
+      <h2 id="r13-board-title">工作台</h2>
       <div id="r13-board-tabs"></div>
       <button type="button" class="icon-btn" id="r13-board-close" aria-label="关闭工作台" title="关闭工作台"><svg class="ui-icon" width="15" height="15" aria-hidden="true"><use href="/ui-icons/interface.svg#close"/></svg></button>
     </header>
     <div class="r13-board-page"><div id="r13-board-hint"></div><div id="r13-board-list"></div></div>
+    <footer class="r13-board-foot"></footer>
+  </dialog>
+  <dialog id="dlg-archive" class="spot" aria-labelledby="archive-title" autofocus>
+    <header class="spot-head">
+      <h2 id="archive-title">归档</h2>
+      <button type="button" class="icon-btn" id="archive-close" aria-label="关闭归档" title="关闭归档"><svg class="ui-icon" width="15" height="15" aria-hidden="true"><use href="/ui-icons/interface.svg#close"/></svg></button>
+    </header>
+    <div id="archive-error" role="alert" hidden></div>
+    <div class="r13-board-page">
+      <ul id="archive-list" aria-label="归档"></ul>
+      <div class="r13-blank" id="archive-empty" role="status" hidden><h3>还没有归档的聊天</h3></div>
+    </div>
     <footer class="r13-board-foot"></footer>
   </dialog>
   <dialog id="r13-dialog" aria-labelledby="r13-dialog-title"><header><h3 id="r13-dialog-title"></h3><button type="button" id="r13-dialog-close" class="icon-btn" aria-label="关闭">×</button></header><div id="r13-dialog-body"></div></dialog>

@@ -10,16 +10,16 @@ function mount(gap=0) {
   const style=()=>{const v=new Map();return {setProperty:(k,a)=>v.set(k,a),removeProperty:k=>v.delete(k),getPropertyValue:k=>v.get(k)}};
   const roof={offsetHeight:48},chat={style:style(),clientHeight:900}, head={offsetHeight:52};
   const composer={style:style(),offsetHeight:246,scrollHeight:246,querySelector:()=>roof};
-  const board={style:style()}, approval={hidden:false,getBoundingClientRect:()=>({width:720,height:48,top:chat.clientHeight-composer.offsetHeight})},input={offsetHeight:30,parentElement:{classList:{contains:()=>false}}};
+  const board={style:style()},archive={style:style()}, approval={hidden:false,getBoundingClientRect:()=>({width:720,height:48,top:chat.clientHeight-composer.offsetHeight})},input={offsetHeight:30,parentElement:{classList:{contains:()=>false}}};
   const scroller={scrollHeight:5000,clientHeight:741,scrollTop:4259-gap};
-  const els={'#scroller':scroller,'#r13-approval':approval,'#r13-workbench':board,'#composer':composer,'#room-head':head,'#input':input,'#chat':chat};
+  const els={'#scroller':scroller,'#r13-approval':approval,'#r13-workbench':board,'#dlg-archive':archive,'#composer':composer,'#room-head':head,'#input':input,'#chat':chat};
   const frames=new Map(),observed=new Set(),S={current:'g:校样'};let sync,n=0,hold=false;
   chat.style.setProperty('--composer-h','159px');
   vm.runInNewContext(track+';trackChrome()',{S,$:s=>els[s],ResizeObserver:class{constructor(cb){sync=cb}observe(el){observed.add(el)}},
     nearBottom:slack=>scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=slack, liveAnchor:()=>hold,
     scrollToBottom:()=>scroller.scrollTop=scroller.scrollHeight-scroller.clientHeight,
     requestAnimationFrame:cb=>{frames.set(++n,cb);return n},cancelAnimationFrame:id=>frames.delete(id),updateScrollbar(){},updateToBottom(){}});
-  return {S,scroller,composer,approval,board,observed,chat,sync,hold:()=>hold=true,frame(){
+  return {S,scroller,composer,approval,board,archive,observed,chat,sync,hold:()=>hold=true,frame(){
     scroller.clientHeight=chat.clientHeight-parseFloat(chat.style.getPropertyValue('--composer-h'));
     scroller.scrollTop=Math.min(scroller.scrollTop,scroller.scrollHeight-scroller.clientHeight);
     for(const [k,cb] of frames){frames.delete(k);cb()}
@@ -60,7 +60,7 @@ const css=readFileSync(new URL('../public/room-events.css',import.meta.url),'utf
 const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
 test('输入框变高时工作台给可见审批条留位，收起审批条或隐藏聊天就解除高度限制',()=>{
   const b=mount(),top=()=>b.board.style.getPropertyValue('--board-approval-top');
-  b.sync();assert.equal(top(),'654px');
+  b.sync();assert.equal(top(),'654px');assert.equal(b.archive.style.getPropertyValue('--board-approval-top'),top());
   b.composer.offsetHeight+=40;b.sync();assert.equal(top(),'614px');
   b.approval.hidden=true;b.sync();assert.equal(top(),undefined);
   b.approval.hidden=false;b.sync();assert.equal(top(),'614px');
@@ -71,27 +71,29 @@ test('输入框变高时工作台给可见审批条留位，收起审批条或�
 test('工作台入口整行居中，浮窗水平居中并从安全区以下的固定顶边向下展开',()=>{
   assert.match(css,/#r13-work-button \{[^}]*width:100%;[^}]*align-items:center; justify-content:center/);
   assert.doesNotMatch(css.match(/#r13-work-count \{[^}]*}/)[0],/margin-inline-start/);
-  const panel=css.match(/#r13-workbench\s*\{([^}]+)}/)[1];
+  const panel=css.match(/:is\(#r13-workbench,#dlg-archive\)\s*\{([^}]+)}/)[1];
   assert.match(panel,/position:\s*fixed/);
   assert.match(panel,/inset:\s*var\(--board-top\) 0 auto/);
   assert.match(panel,/margin:\s*0 auto/);
   assert.match(panel,/height:\s*fit-content/);
   assert.match(panel,/width:\s*min\(560px,\s*calc\(100vw - 24px\)\)/);
   assert.match(panel,/clamp\(64px,12vh,116px\)/);
-  assert.match(css,/@supports \(height:100dvh\)\s*\{\s*#r13-workbench\s*\{[^}]*clamp\(64px,12dvh,116px\)[^}]*70dvh[^}]*100dvh - var\(--board-top\) - var\(--board-clearance\)/);
+  assert.match(css,/@supports \(height:100dvh\)\s*\{\s*:is\(#r13-workbench,#dlg-archive\)\s*\{[^}]*clamp\(64px,12dvh,116px\)[^}]*70dvh[^}]*100dvh - var\(--board-top\) - var\(--board-clearance\)/);
   for (const edge of ['top','bottom','left','right']) assert.ok(panel.includes('safe-area-inset-'+edge));
   assert.match(html,/<dialog id="r13-workbench" class="spot"[^>]*>\s*<header class="spot-head">/);
   assert.doesNotMatch(css,/--board-left|--board-bottom/);
 });
 
 test('工作台以浮窗宽度 480px 为双栏断点，动作可折行，触屏保留点击高度',()=>{
-  assert.match(css,/#r13-workbench\s*\{[^}]*container:inbox \/ inline-size/);
+  assert.match(css,/:is\(#r13-workbench,#dlg-archive\)\s*\{[^}]*container:inbox \/ inline-size/);
   assert.match(css,/\.r13-inbox-row\s*\{[^}]*grid-template-columns:minmax\(0,1fr\);/);
   assert.match(css,/@container inbox \(min-width:480px\)\s*\{\s*\.r13-inbox-row\s*\{[^}]*minmax\(0,1fr\) fit-content\([^)]*%\)[^}]*align-items:center/);
   assert.match(css,/\.r13-inbox-row \.r13-actions\s*\{[^}]*justify-content:flex-end/);
   assert.match(css,/\.r13-actions\s*\{[^}]*flex-wrap:wrap/);
   assert.match(css,/@media\(pointer:coarse\)\s*\{[^}]*\.r13-actions \.r13-action[^}]*min-height:44px/);
-  assert.match(css,/@container inbox \(max-width:360px\)\s*\{[^}]*\}[^}]*#r13-board-title\s*\{[^}]*min-width:0/);
+  assert.match(css,/@container inbox \(max-width:360px\)\s*\{[^}]*\}[^}]*#r13-board-title,#archive-title\s*\{[^}]*min-width:0/);
+  assert.match(css,/#r13-workbench:lang\(en\) header\s*\{display:grid/);
+  assert.match(css,/#r13-board-tabs:lang\(en\)\s*\{grid-area:2 \/ 1 \/ 3 \/ -1/);
 });
 
 test('工作台只滚动中间列表，顶栏和底栏各有渐隐分割线，末行不重复画线',()=>{
@@ -99,11 +101,40 @@ test('工作台只滚动中间列表，顶栏和底栏各有渐隐分割线，�
   assert.match(dialog,/<\/header>\s*<div class="r13-board-page"><div id="r13-board-hint"><\/div><div id="r13-board-list"><\/div><\/div>\s*<footer class="r13-board-foot"><\/footer>/);
   assert.match(css,/\.r13-board-page\s*\{[^}]*min-height:0;overflow:auto/);
   assert.match(css,/#r13-board-tabs \.r13-action\s*\{[^}]*font-weight:\d+;font-variant-numeric:tabular-nums/);
-  assert.match(css,/#r13-workbench header::after,\.r13-board-foot::before,\.r13-inbox-row::after\s*\{[^}]*linear-gradient/);
+  assert.match(css,/:is\(#r13-workbench,#dlg-archive\) header::after,\.r13-board-foot::before,\.r13-inbox-row::after\s*\{[^}]*linear-gradient/);
   assert.match(css,/\.r13-inbox-row:last-child::after\s*\{display:none/);
 });
 
-test('工作台单独加深遮罩，在减少透明度时关闭背景模糊',()=>{
-  assert.match(css,/#r13-workbench::backdrop\s*\{[^}]*light-dark\([^}]*backdrop-filter:blur\(3px\)/);
-  assert.match(css,/@media\(prefers-reduced-transparency:reduce\)\s*\{\s*#r13-workbench::backdrop\s*\{[^}]*backdrop-filter:none/);
+test('工作台与归档共用遮罩，在减少透明度时关闭背景模糊',()=>{
+  assert.match(css,/:is\(#r13-workbench,#dlg-archive\)::backdrop\s*\{[^}]*light-dark\([^}]*backdrop-filter:blur\(3px\)/);
+  assert.match(css,/@media\(prefers-reduced-transparency:reduce\)\s*\{\s*:is\(#r13-workbench,#dlg-archive\)::backdrop\s*\{[^}]*backdrop-filter:none/);
+});
+
+test('工作台和归档标题无焦点框，入口沿用侧栏键盘样式',()=>{
+  for (const id of ['r13-board-title','archive-title']) {
+    assert.ok(html.includes('<h2 id="'+id+'">'));
+    assert.ok(css.includes('#'+id+':focus,#'+id+':focus-visible'));
+  }
+  assert.match(css,/#archive-title:focus-visible\s*\{outline:none;box-shadow:none;/);
+  assert.doesNotMatch(css,/#r13-work-button:focus-visible/);
+  assert.match(html,/<dialog id="dlg-archive" class="spot"[^>]*autofocus>/);
+});
+
+test('搜索、筛选和窄窗选择器共用起点与高度，滚动区和历史刻度避开整行',()=>{
+  const base=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
+  assert.match(base,/--chat-head-height: 52px;\s*--top-control-gap: 4px;\s*--top-control-height: var\(--ui-control, 32px\)/);
+  for (const selector of ['.side-head','#room-head']) {
+    assert.ok(base.split(selector+' {')[1].split('}')[0].includes('height: var(--chat-head-height)'));
+  }
+  assert.match(base,/\.search \{ margin: var\(--top-control-gap\) 12px 8px/);
+  assert.match(base,/\.search input \{[^}]*height: var\(--top-control-height\)/);
+  assert.match(base,/\.side-sink \{[^}]*var\(--chat-head-height\) \+ var\(--top-control-gap\) \+ var\(--top-control-height\) \+ 8px/);
+  assert.match(base,/@media \(pointer: coarse\) \{\s*:root \{ --top-control-height: 44px/);
+  assert.match(css,/#r13-filters \{[^}]*top:var\(--head-h,52px\)[^}]*padding:var\(--top-control-gap\)/);
+  assert.match(css,/\.r13-tabs button,\.r13-topic-select \{height:var\(--top-control-height\)/);
+  assert.match(css,/--filter-bottom:calc\(var\(--head-h,52px\) \+ var\(--top-control-height\) \+ 2 \* var\(--top-control-gap\)\)/);
+  for (const id of ['scroller','scrollbar','message-history']) {
+    assert.ok(css.split('#r13-filters:not([hidden]) ~ #'+id+' {')[1].split('}')[0].includes('var(--filter-bottom)'));
+  }
+  assert.match(css,/@media\(max-width:760px\)[\s\S]*?\.r13-topic-select \{display:block/);
 });

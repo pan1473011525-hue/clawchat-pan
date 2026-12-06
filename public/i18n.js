@@ -1,7 +1,7 @@
 'use strict';
 
 // 多语言：代码里写中文原文，tr('已停止 {name}', { name }) 按当前语言查 public/locales/<语言>/*.json 的译文，查不到就显示中文原文。
-// 语言在「设置 → 通用 → 语言」里选，默认跟随系统（系统是中文就用中文，否则用英文）。index.html 里写死的文字在这里统一换掉。
+// 语言在「设置 → 常规 → 语言」里选，默认跟随系统（系统是中文就用中文，否则用英文）。index.html 里写死的文字在这里统一换掉。
 const I18N = (() => {
   const LANGS = ['zh', 'en'];
   const KEY = 'clawchat.lang';

@@ -123,18 +123,18 @@
 }
 :root :is(.secondary, .icon-btn, .find-btn, .round-btn):active:not(:disabled) { background: var(--ui-pressed); }
 
-:root :is(.icon-btn, .find-btn, .act-btn, .reply-cancel, .to-bottom, .prefs-close, .disclosure) {
+:root :is(.icon-btn, .find-btn, .act-btn, .reply-cancel, .to-bottom, .disclosure) {
   border-radius: var(--ui-radius);
   box-shadow: none;
   color: var(--muted);
 }
-:root :is(.icon-btn, .find-btn, .act-btn, .reply-cancel, .prefs-close) {
+:root :is(.icon-btn, .find-btn, .act-btn, .reply-cancel) {
   background: transparent;
   border: 0.5px solid transparent;
   cursor: pointer;
 }
-:root :is(.icon-btn, .prefs-close) { width: var(--ui-tool); height: var(--ui-tool); }
-:root :is(.icon-btn, .find-btn, .act-btn, .reply-cancel, .prefs-close, .disclosure):hover:not(:disabled) {
+:root .icon-btn { width: var(--ui-tool); height: var(--ui-tool); }
+:root :is(.icon-btn, .find-btn, .act-btn, .reply-cancel, .disclosure):hover:not(:disabled) {
   background: var(--ui-hover);
   color: var(--text);
 }
@@ -143,7 +143,6 @@
 .output-block > .act-btn.on { border-color: transparent; }
 .conv-item > .disclosure { width: 24px; height: 28px; margin-inline-end: -3px; cursor: pointer; }
 .conv-item > .disclosure:hover { background: var(--fill); }
-:root .prefs-close { top: 10px; left: 14px; }
 :root .row-icon.folder { width: 32px; height: 32px; padding: 6px; border-radius: var(--ui-radius); background: var(--accent-soft); color: var(--accent); }
 
 :root :is(.primary, .secondary, .danger-text, .icon-btn, .find-btn, .act-btn, .reply-cancel, .round-btn, .send-btn, .prefs-close, .target, .model-chip, .dm-more, .chip, .switch, .disclosure, .avatar-option, .side-action, .conv-open):focus-visible {
@@ -219,31 +218,6 @@
 :root .menu-item:not(.danger):is(:hover, :focus-visible) .menu-check { color: var(--accent); }
 :root .menu-item:not(.danger):is(:hover, :focus-visible) .menu-fast svg { color: var(--fast); }
 :root :is(.prefs-tabs, .room-tabs) button { border-radius: var(--ui-radius); }
-#dlg-settings .prefs-toolbar { grid-template-columns: minmax(0, 1fr); }
-#dlg-settings .prefs-tabs {
-  display: grid;
-  width: min(100%, 398px);
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-}
-#dlg-settings .prefs-tabs:has([data-tab="manager"]:not([hidden])) {
-  width: min(100%, 478px);
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-#dlg-settings .prefs-tabs button {
-  min-width: 0;
-  grid-template-rows: auto minmax(22px, 1fr);
-  align-items: center;
-  padding-inline: 4px;
-  white-space: normal;
-  text-align: center;
-  line-height: 1.15;
-}
-#dlg-settings .prefs-tabs button span { text-wrap: balance; overflow-wrap: anywhere; }
-@media (max-width: 460px) {
-  #dlg-settings #settings-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
 /* 表单、搜索框与编辑框使用同一种输入状态。 */
 :root dialog:not(.spot) :is(input:not([type]), input[type="text"], input[type="password"], input[type="url"], input[type="number"], textarea),
 :root :is(.spot-box, .edit-box, .search input, .find) {
@@ -793,7 +767,6 @@
 @media (max-width: 600px) {
   :root { --ui-field-height: 44px; --ui-composer-key: 44px; --ui-composer-text: 52px; --ui-composer-max: clamp(80px, calc(var(--vvh, 100dvh) * 0.34), 132px); }
   :root :is(.primary, .secondary, .danger-text) { min-height: 44px; }
-  :root .prefs-close { left: auto; right: 10px; top: 7px; width: auto; height: 32px; color: var(--accent); }
   :root .composer-row { --composer-text-inset: 10px; }
   :root .composer-row > .input-wrap { --input-fs: max(16px, var(--chat-font-size)); }
   :root :is(.edit-input, .edit-mirror) { font-size: max(16px, var(--chat-font-size)); }

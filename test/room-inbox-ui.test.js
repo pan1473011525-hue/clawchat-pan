@@ -12,9 +12,9 @@ function uiHarness({current, rooms, api, openGroup, insertDraft, jumpWork, local
   const $=key=>{
     if(!els.has(key)) els.set(key,{
       innerHTML:'', hidden:true, contains(){return false}, style:{setProperty(){}}, fields:{}, listeners:{},
-      setAttribute(k,v){this.fields[k]=v}, getBoundingClientRect(){return {top:90,bottom:440,left:200,right:760}},
-      querySelector:s=>$(key+' '+s), addEventListener(k,fn){this.listeners[k]=fn}, dispatch(k,extra={}){this.listeners[k]?.({target:this,preventDefault(){},stopImmediatePropagation(){},...extra})}, focus(){activeElement=this},
-      replaceChildren(){this.innerHTML=''}, showModal(){this.open=true},close(){this.open=false},
+      setAttribute(k,v){this.fields[k]=v}, getAttribute(k){return this.fields[k]}, getBoundingClientRect(){return {top:90,bottom:440,left:200,right:760}},
+      querySelector:s=>$(key+' '+s), addEventListener(k,fn){this.listeners[k]=fn}, dispatch(k,extra={}){this.listeners[k]?.({target:this,preventDefault(){},stopImmediatePropagation(){},...extra})}, focus(){activeElement=this}, blur(){if(activeElement===this)activeElement=null},
+      replaceChildren(){this.innerHTML=''}, showModal(){this.previous=activeElement;this.open=true},close(){this.open=false;activeElement=this.previous},
       get firstChild(){return $(key+' textarea')}
     });
     return els.get(key);
@@ -101,6 +101,16 @@ test('切换不同长度的待办列表只重置列表滚动，页签持有焦�
     assert.equal(panel.querySelector('.r13-board-foot').textContent,'Esc 关闭');
   }
 });
+test('工作台局部重绘移除当前操作后，焦点落在浮窗本身',async()=>{
+  const {a,$,runTimer,focus}=uiHarness({current:()=>null,rooms:()=>[],api:async()=>({todos:[]})});
+  a.showBoard(true);
+  const old=$('#removed'),list=$('#r13-board-list');
+  old.hasAttribute=()=>false;
+  list.contains=el=>el===old;
+  old.focus();
+  await runTimer();
+  assert.equal(focus(),$('#r13-workbench'));
+});
 test('工作台浮窗保持当前群、审批页码和草稿，外部点按、Esc 与重复点击均可收起',async()=>{
   const room={id:'r1'}, c={key:'g:r1',roomId:'r1',room}, calls=[];
   const {a,$,click,fire,runTimer,dragStates,focus}=uiHarness({current:()=>c,rooms:()=>[room],
@@ -108,18 +118,20 @@ test('工作台浮窗保持当前群、审批页码和草稿，外部点按、Es
   a.conversation();a.schedule(null,0);await runTimer();click({turn:'1'},['data-turn']);
   const bar=$('#r13-approval').innerHTML;assert.match(bar,/title="长标题"/);assert.match(bar,/title="等群主确认"/);
   const trigger=$('#r13-work-button');
-  trigger.onclick();assert.equal(trigger.fields['aria-expanded'],'true');await runTimer();
+  trigger.focus();trigger.onclick();assert.equal(trigger.fields['aria-expanded'],'true');await runTimer();
   assert.equal($('#r13-approval').innerHTML,bar);assert.equal($('#r13-approval').hidden,false);
   const panel=$('#r13-workbench');
-  assert.equal(panel.open,true);
+  assert.equal(panel.open,true);assert.equal(focus(),panel);
   const inside={clientX:220,clientY:115},outside={clientX:120,clientY:115};
   panel.dispatch('pointerdown',inside);panel.dispatch('click',outside);assert.equal(a.board(),true);
   panel.dispatch('pointerdown',outside);panel.dispatch('click',outside);
-  assert.equal(panel.open,false);assert.equal(focus(),trigger);assert.deepEqual(dragStates,[true,false]);
-  trigger.onclick();$('#r13-dialog').open=true;fire('keydown',{key:'Escape'});assert.equal(a.board(),true);
-  $('#r13-dialog').open=false;panel.dispatch('cancel');assert.equal(a.board(),false);assert.equal(focus(),trigger);
+  assert.equal(panel.open,false);assert.equal(focus(),null);assert.deepEqual(dragStates,[true,false]);
+  trigger.focus();trigger.onclick();$('#r13-dialog').open=true;fire('keydown',{key:'Escape'});assert.equal(a.board(),true);
+  $('#r13-dialog').open=false;panel.dispatch('cancel');assert.equal(a.board(),false);assert.equal(focus(),null);
   trigger.onclick();trigger.onclick();assert.equal(trigger.fields['aria-expanded'],'false');
-  trigger.onclick();panel.close();panel.dispatch('close');assert.equal(a.board(),false);assert.equal(focus(),trigger);
+  trigger.focus();trigger.onclick();$('#r13-board-close').onclick();assert.equal(focus(),null);
+  const input=$('#input');input.focus();trigger.onclick();panel.dispatch('cancel');assert.equal(focus(),input);
+  trigger.focus();trigger.onclick();panel.close();panel.dispatch('close');assert.equal(a.board(),false);assert.equal(focus(),null);
   assert.deepEqual(calls,[]);
 });
 

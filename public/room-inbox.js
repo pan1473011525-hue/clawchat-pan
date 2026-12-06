@@ -1,3 +1,46 @@
+// 工作台和归档共用浮窗行为。浏览器会在 close() 时自动还原焦点，只清掉落回入口的那一处。
+function bindBoardDialog(panel, trigger, closeButton, onClosed) {
+  panel.querySelector('.r13-board-foot').textContent = tr('Esc 关闭');
+  function finish() {
+    if (panel.open || trigger.getAttribute('aria-expanded') !== 'true') return;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (document.activeElement === trigger) trigger.blur();
+    reportDragRegions();
+    onClosed?.();
+  }
+  function close() {
+    if (panel.open) panel.close();
+    finish();
+  }
+  closeButton.onclick = close;
+  panel.addEventListener('cancel', e => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    close();
+  });
+  panel.addEventListener('close', finish);
+  // 两端都在遮罩上才关闭，避免从内容区拖选到外面时误关。
+  const onBackdrop = e => {
+    if (e.target !== panel) return false;
+    const r = panel.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedBackdrop = false;
+  panel.addEventListener('pointerdown', e => { pressedBackdrop = onBackdrop(e); });
+  panel.addEventListener('click', e => {
+    if (pressedBackdrop && onBackdrop(e)) close();
+    pressedBackdrop = false;
+  });
+  function open() {
+    trigger.setAttribute('aria-expanded', 'true');
+    panel.showModal();
+    panel.focus({ preventScroll: true });
+    panel.querySelector('.r13-board-page').scrollTop = 0;
+    reportDragRegions();
+  }
+  return { open, close };
+}
+
 // 群待办与总管跨群待办不能共用计数、权限或请求结果。写入以点击时所见的两项版本为准。
 function bindRoomInbox({ api, current, rooms, openGroup, insertDraft, jumpWork }) {
   const byRoom = new Map();
@@ -13,7 +56,11 @@ function bindRoomInbox({ api, current, rooms, openGroup, insertDraft, jumpWork }
   const rows = scope => scope === 'global' ? globalRows : (byRoom.get(scope) || []);
   const currentGroup = () => { const c=current(); return c && !c.dm ? c.roomId : null; };
   const panel=$('#r13-workbench'), trigger=$('#r13-work-button');
-  panel.querySelector('.r13-board-foot').textContent=tr('Esc 关闭');
+  const dialog = bindBoardDialog(panel, trigger, $('#r13-board-close'), () => {
+    board=false; boardVisit++;
+    clearPreview();
+    dropHint('global');
+  });
   let boardVisit=0, conversationVisit=0;
   const identity = c => JSON.stringify([c.roomId,c.id,c.workVersion,c.authorityRevision]);
   const same = (a,b) => a && b && identity(a) === identity(b);
@@ -91,12 +138,12 @@ function bindRoomInbox({ api, current, rooms, openGroup, insertDraft, jumpWork }
     badge.textContent=String(live.length); badge.hidden=!live.length;
     if(!board) return;
     const list=later?delayed:live;
-    const heading=()=>$('#r13-board-title');
-    paintControls($('#r13-board-tabs'),[tr('待处理'),tr('已稍后')].map((s,i)=>btn(s+' '+(i?delayed:live).length,'data-board-tab="'+i+'" aria-pressed="'+(later===!!i)+'"')).join(''),heading);
-    paintControls($('#r13-board-hint'),hint('global'),heading);
+    const fallback=()=>panel;
+    paintControls($('#r13-board-tabs'),[tr('待处理'),tr('已稍后')].map((s,i)=>btn(s+' '+(i?delayed:live).length,'data-board-tab="'+i+'" aria-pressed="'+(later===!!i)+'"')).join(''),fallback);
+    paintControls($('#r13-board-hint'),hint('global'),fallback);
     const content=list.map(c=>'<article class="r13-inbox-row"><div><div class="r13-row-meta"><b data-kind="'+esc(c.kind)+'">'+esc(name[c.kind])+'</b><small>'+esc(meta(c))+'</small></div>'+
       '<h3>'+esc(c.title)+'</h3><p>'+esc(c.why)+'</p></div><div class="r13-actions">'+actions(c,'global')+'</div></article>').join('');
-    paintControls($('#r13-board-list'),content || '<div class="r13-blank"><h3>'+esc(readError?tr('暂时无法读取待办'):!globalReady?tr('正在读取…'):later?tr('没有稍后的待办'):tr('暂无待处理事项'))+'</h3><p>'+esc(readError?tr('请重新读取当前权限下的待办。'):tr('有拍板、待核对的送达或步骤卡点时，会在这里出现。'))+'</p>'+(readError?btn(tr('重新读取'),'data-inbox-retry'):'')+'</div>',heading);
+    paintControls($('#r13-board-list'),content || '<div class="r13-blank"><h3>'+esc(readError?tr('暂时无法读取待办'):!globalReady?tr('正在读取…'):later?tr('没有稍后的待办'):tr('暂无待处理事项'))+'</h3><p>'+esc(readError?tr('请重新读取当前权限下的待办。'):tr('有拍板、待核对的送达或步骤卡点时，会在这里出现。'))+'</p>'+(readError?btn(tr('重新读取'),'data-inbox-retry'):'')+'</div>',fallback);
   }
   function paint() {
     drawBar(); drawBoard();
@@ -156,21 +203,13 @@ function bindRoomInbox({ api, current, rooms, openGroup, insertDraft, jumpWork }
     }
     drawBar();
   }
-  function showBoard(on,restoreFocus=false) {
+  function showBoard(on) {
     if(board===on || (on && !isLocalHost())) return;
-    board=on; boardVisit++; trigger.setAttribute('aria-expanded',String(on));
+    if(!on) return dialog.close();
+    board=true; boardVisit++;
     clearPreview();
-    if(!on) {
-      if(panel.open) panel.close();
-      reportDragRegions();
-      dropHint('global');
-      if(restoreFocus) trigger.focus({preventScroll:true});
-      return;
-    }
-    panel.showModal(); reportDragRegions();
+    dialog.open();
     later=false; drawBoard(); schedule(null,0);
-    panel.querySelector('.r13-board-page').scrollTop=0;
-    $('#r13-board-title').focus({preventScroll:true});
   }
   function visitGroup(id) {
     showBoard(false);
@@ -267,25 +306,6 @@ function bindRoomInbox({ api, current, rooms, openGroup, insertDraft, jumpWork }
     } finally { if(pendingHints.get(scope)===intent) pendingHints.delete(scope); writes.delete(c.id); drawBar(); drawBoard(); }
   }
   trigger.onclick=()=>showBoard(!board);
-  $('#r13-board-close').onclick=()=>showBoard(false,true);
-  panel.addEventListener('cancel',e=>{
-    e.preventDefault(); e.stopImmediatePropagation(); showBoard(false,true);
-  });
-  panel.addEventListener('close',()=>{
-    if(!panel.open && board) showBoard(false,true);
-  });
-  // 遮罩的事件目标也是 dialog。两个端点都在边界外才关闭，避免拖选文字误关。
-  const onBackdrop=e=>{
-    if(e.target!==panel) return false;
-    const r=panel.getBoundingClientRect();
-    return e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom;
-  };
-  let pressedBackdrop=false;
-  panel.addEventListener('pointerdown',e=>{ pressedBackdrop=onBackdrop(e); });
-  panel.addEventListener('click',e=>{
-    if(pressedBackdrop && onBackdrop(e)) showBoard(false,true);
-    pressedBackdrop=false;
-  });
   $('#r13-dialog').addEventListener('close',()=>{dialogCard=null;$('#r13-dialog-body').replaceChildren();});
   $('#r13-dialog-close').onclick=dismissDialog;
   document.addEventListener('click', e=>{

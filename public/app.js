@@ -26,7 +26,6 @@ const IMAGE_EXT_TYPES = { heic: 'image/heic', heif: 'image/heif', png: 'image/pn
 // 会话：每个群/单聊是 g:<roomId>；群里和某位的私聊是 d:<roomId>:<agent>
 const S = {
   rooms: [],
-  archiveView: false,
   userProfile: { name: '', avatarV: '', revision: 0 },
   permissions: new Map(),
   approvalMode: 'manual',
@@ -170,7 +169,7 @@ function trackChrome() {
   const composer = $('#composer');
   const roof = composer.querySelector('.composer-roof');
   const approval = $('#r13-approval');
-  const board = $('#r13-workbench');
+  const boards = [$('#r13-workbench'), $('#dlg-archive')];
   const input = $('#input');
   const scroller = $('#scroller');
   let pendingBottom = null;
@@ -179,8 +178,10 @@ function trackChrome() {
   const sync = () => {
     // 浮窗固定顶边，只用可见审批条的位置限制列表高度。切到侧栏或总管时解除限制。
     const permit = !approval.hidden && approval.getBoundingClientRect();
-    if (permit?.height) board.style.setProperty('--board-approval-top', permit.top+'px');
-    else board.style.removeProperty('--board-approval-top');
+    for (const board of boards) {
+      if (permit?.height) board.style.setProperty('--board-approval-top', permit.top+'px');
+      else board.style.removeProperty('--board-approval-top');
+    }
     if (!chat.clientHeight) return;
     // 先读旧的滚动边界，再写新高度。已经向上读了几行也不应被审批条拽到底。
     const stay = (nearBottom(2) && !liveAnchor()) || canFollow(pendingBottom);
@@ -989,7 +990,7 @@ function toggleDms(roomId) {
   const list = $('#conv-list');
   const row = list.querySelector(`[data-key="g:${CSS.escape(roomId)}"]`);
   const button = row?.querySelector('[data-toggle]');
-  const entry = groupedConversations(!!roomById(roomId)?.archivedAt).find(({ group }) => group.room.id === roomId);
+  const entry = groupedConversations().find(({ group }) => group.room.id === roomId);
   if (!button || !entry?.dms.length) return;
 
   const opening = !expandedDms.has(roomId);
@@ -1015,7 +1016,7 @@ function toggleDms(roomId) {
 }
 
 function convTitle(c) {
-  return c.dm ? agentLabel(c.dm) : c.room.name;
+  return c.dm ? c.room.archivedJoint?.names?.[c.dm] || agentLabel(c.dm) : c.room.name;
 }
 
 // ---------------- 渲染 ----------------
@@ -1709,6 +1710,9 @@ async function refreshUsage() {
 }
 
 function convAvatar(c) {
+  if (c.dm && c.room.archivedJoint && !S.agents[c.dm]) {
+    return `<span class="conv-avatar"><span class="avatar av-peer">${esc([...convTitle(c)][0] || '？')}</span></span>`;
+  }
   if (c.dm) return `<span class="conv-avatar">${avatarHtml(c.dm)}</span>`;
   if (!c.room.archivedJoint && c.room.members.length === 1) return `<span class="conv-avatar">${avatarHtml(c.room.members[0])}</span>`;
   const group = esc(tr('群聊'));
@@ -1737,17 +1741,23 @@ function convItemHtml(c, extra = {}) {
     ? sidebarDisclosure(extra.open, 'toggle', c.room.id, extra.open ? tr('收起私聊') : tr('展开私聊'),
       extra.open ? tr('收起私聊（{n}）', { n: extra.dmCount }) : tr('展开私聊（{n}）', { n: extra.dmCount }))
     : '';
-  const name = c.dm ? `${esc(agentLabel(c.dm))}<span class="dm-tag">${tr('私聊')}</span>` : esc(convTitle(c));
+  const name = esc(convTitle(c)) + (c.dm ? `<span class="dm-tag">${tr('私聊')}</span>` : '');
   const pin = !c.dm && c.room.pinnedAt && !c.room.archivedAt
     ? conversationPinHtml() : '';
   const drag = extra.drag ? ` draggable="true" data-drag-scope="${esc(extra.drag.scope)}" data-drag-key="${esc(extra.drag.key)}"` : '';
+  const time = c.room.archivedAt ? (c.dm ? c.ts : c.room.archivedAt) : last?.ts;
   const contents = `${convAvatar(c)}
     <span class="conv-meta">
-      <span class="conv-line"><span class="name">${name}</span>${pin}<span class="time">${last ? fmtShort(last.ts) : ''}</span></span>
+      <span class="conv-line"><span class="name">${name}</span>${pin}<span class="time">${time ? fmtShort(time) : ''}</span></span>
       <span class="conv-line"><span class="conv-preview">${preview}</span>${unread ? `<span class="unread">${unread > 99 ? '99+' : unread}</span>` : ''}</span>
     </span>`;
-  const entry = c.room.archivedAt ? `<button type="button" class="conv-open"${c.key === S.current ? ' aria-current="true"' : ''}>${contents}</button>` : contents;
-  return `<li class="conv-item${c.dm ? ' child' : ''}${extra.dmCount ? ' has-children' : ''}${extra.inFolder ? ' in-folder' : ''}${c.key === S.current ? ' active' : ''}" data-key="${esc(c.key)}"${extra.inFolder ? ` data-parent-folder="${esc(extra.folderId)}"` : ''}${drag}>${entry}${!c.dm ? roomInbox.indicator(c.room.id) : ''}${toggle}</li>`;
+  if (c.room.archivedAt) {
+    const restore = !c.dm && !c.room.archivedJoint
+      ? `<button type="button" class="r13-action" data-restore-archive="${esc(c.room.id)}" aria-label="${esc(tr('恢复「{name}」', { name: c.room.name }))}">${tr('恢复')}</button>` : '';
+    return `<li class="conv-item${c.dm ? ' child' : ''}" data-key="${esc(c.key)}">
+      <button type="button" class="conv-open"${c.key === S.current ? ' aria-current="true"' : ''}>${contents}</button>${restore}</li>`;
+  }
+  return `<li class="conv-item${c.dm ? ' child' : ''}${extra.dmCount ? ' has-children' : ''}${extra.inFolder ? ' in-folder' : ''}${c.key === S.current ? ' active' : ''}" data-key="${esc(c.key)}"${extra.inFolder ? ` data-parent-folder="${esc(extra.folderId)}"` : ''}${drag}>${contents}${!c.dm ? roomInbox.indicator(c.room.id) : ''}${toggle}</li>`;
 }
 
 // ---------------- 收纳组（侧栏） ----------------
@@ -1758,7 +1768,8 @@ const collapsedFolders = SidebarState.expanded(storeGet('clawchat.folderCollapse
 // 这条消息在侧栏里怎么写：AI 之间私聊写「A → B：」，群里 AI 说的话前面带名字，老板说的不带
 function lastLine(last, conv) {
   if (!last) return '';
-  const who = last.pm ? tr('{name}：', { name: `${agentName(last.from)} → ${agentName(last.pm)}` }) : !(last.from === 'user' || conv.dm || conv.room?.members?.length === 1) ? tr('{name}：', { name: agentName(last.from) }) : '';
+  const nameOf = id => conv.room?.archivedJoint?.names?.[id] || agentName(id);
+  const who = last.pm ? tr('{name}：', { name: `${nameOf(last.from)} → ${nameOf(last.pm)}` }) : !(last.from === 'user' || conv.dm || conv.room?.members?.length === 1) ? tr('{name}：', { name: nameOf(last.from) }) : '';
   return who + String(last.text || '').replace(/\s+/g, ' ');
 }
 
@@ -2078,14 +2089,57 @@ function squareImage(file, size) {
   });
 }
 
+// 归档独立排序，私聊始终跟在所属群后面，无需改变侧栏的展开状态。
+function renderArchive() {
+  const panel = $('#dlg-archive');
+  if (!panel.open) return;
+  const list = $('#archive-list');
+  const rows = SidebarState.layout(groupedConversations(true), S.folders, SIDE_ORDER, true);
+  const focused = document.activeElement;
+  const key = focused?.closest('#archive-list [data-key]')?.dataset.key;
+  setHtml(list, rows.map(({ entry: { group, dms } }) =>
+    convItemHtml(group) + dms.map(dm => convItemHtml(dm)).join('')).join(''));
+  $('#archive-empty').hidden = rows.length > 0;
+  if (key && !focused.isConnected) {
+    const target = focused.hasAttribute('data-restore-archive') ? '[data-restore-archive]' : '.conv-open';
+    (list.querySelector(`[data-key="${CSS.escape(key)}"] ${target}`) || panel).focus({ preventScroll: true });
+  }
+}
+
+function bindArchive() {
+  const trigger = $('#btn-archive');
+  const error = $('#archive-error');
+  const dialog = bindBoardDialog($('#dlg-archive'), trigger, $('#archive-close'));
+  trigger.onclick = () => {
+    error.hidden = true;
+    dialog.open();
+    renderArchive();
+  };
+  $('#archive-list').addEventListener('click', async e => {
+    const restore = e.target.closest('[data-restore-archive]');
+    if (restore) {
+      const room = roomById(restore.dataset.restoreArchive);
+      if (!room?.archivedAt || room.archivedJoint || restore.disabled) return;
+      restore.disabled = true;
+      error.hidden = true;
+      const ok = await setRoomSidebarMark(room.id, 'archive', false, message => {
+        error.textContent = message;
+        error.hidden = false;
+      });
+      if (!ok) restore.disabled = false;
+      return;
+    }
+    const row = e.target.closest('[data-key]');
+    if (!row) return;
+    dialog.close();
+    await openConv(row.dataset.key);
+  });
+}
+
 function renderConvs() {
-  const archived = S.archiveView;
-  $('#btn-archive').setAttribute('aria-pressed', String(archived));
-  $('#side-logo').hidden = $('#btn-new').hidden = archived;
-  $('#side-archive-title').hidden = $('#btn-close-archive').hidden = !archived;
-  const entries = groupedConversations(archived);
-  const ordered = SidebarState.layout(entries, S.folders, SIDE_ORDER, archived);
-  const html = !archived && isLocalHost() ? [managerSidebarRow()] : [];
+  renderArchive();
+  const ordered = SidebarState.layout(groupedConversations(), S.folders, SIDE_ORDER, false);
+  const html = isLocalHost() ? [managerSidebarRow()] : [];
   for (const it of ordered) {
     if (html.length) html.push('<li class="conv-sep" aria-hidden="true"></li>'); // 不同的群 / 收纳组之间一条细线
     if (it.type === 'room') {
@@ -2099,8 +2153,7 @@ function renderConvs() {
   }
   const list = $('#conv-list');
   const focus = document.activeElement?.closest('#conv-list :is(.disclosure, .conv-open)');
-  list.setAttribute('aria-label', archived ? tr('归档') : tr('聊天列表'));
-  list.innerHTML = html.join('') || (archived ? `<li class="archive-empty">${tr('还没有归档的聊天')}</li>` : '');
+  list.innerHTML = html.join('');
   markSideNav();
   if (focus?.classList.contains('conv-open')) {
     const key = focus.closest('[data-key]').dataset.key;
@@ -2115,13 +2168,6 @@ function renderConvs() {
 
 // 键盘在侧栏里停在哪一行（聊天就是打开的那个，收纳组单独标出来）
 const SIDE_NAV = { key: null };
-function setArchiveView(open) {
-  if (S.archiveView === open) return;
-  S.archiveView = open;
-  SIDE_NAV.key = null;
-  $('#conv-list').scrollTop = 0;
-}
-
 function expandRoomFolder(room) {
   if (!room.archivedAt && !room.pinnedAt && room.folder && collapsedFolders.delete(room.folder)) {
     storeSet('clawchat.folderCollapsed', JSON.stringify([...collapsedFolders]));
@@ -2278,7 +2324,7 @@ async function deleteFolderApi(id) {
   }
 }
 
-async function setRoomSidebarMark(id, action, enabled) {
+async function setRoomSidebarMark(id, action, enabled, onError = toast) {
   try {
     const field = action === 'archive' ? 'archivedAt' : 'pinnedAt';
     const { room: saved } = await api('PATCH', `/api/rooms/${id}/${action}`, { enabled });
@@ -2286,10 +2332,7 @@ async function setRoomSidebarMark(id, action, enabled) {
     const wasArchived = !!before?.room.archivedAt;
     S.rooms = S.rooms.map((r) => r.id === id ? { ...r, [field]: saved[field] } : r);
     if (before?.roomId === id && action === 'archive') {
-      if (!enabled) {
-        setArchiveView(false);
-        expandRoomFolder(saved);
-      }
+      if (!enabled) expandRoomFolder(saved);
       renderShell();
       refreshArchivedReader(wasArchived);
     }
@@ -2300,7 +2343,7 @@ async function setRoomSidebarMark(id, action, enabled) {
       : (enabled ? tr('聊天已置顶') : tr('已取消置顶')));
     return true;
   } catch (err) {
-    toast(err.message);
+    onError(err.message);
     return false;
   }
 }
@@ -2795,7 +2838,7 @@ function renderShell() {
   const { room, dm } = conv;
   const group = room.members.length > 1;
   setHtml($('#room-icon'), convAvatar(conv));
-  $('#room-name').textContent = dm ? `${agentLabel(dm)}` : room.name;
+  $('#room-name').textContent = convTitle(conv);
   $('#room-count').textContent = dm ? tr('· 私聊') : group ? `(${room.members.length + 1})` : '';
   $('#room-from').textContent = dm ? tr('来自「{name}」', { name: room.name }) : '';
   $('#room-from').hidden = !dm;
@@ -2841,9 +2884,9 @@ function renderShell() {
   setHtml(allIcons, allIcons.parentElement.hidden ? '' : modelOrder.map((a) => avatarHtml(a)).join(''));
   renderTargets(room, dm);
   const hint = $('#dm-hint');
-  hint.hidden = !dm;
+  hint.hidden = !dm || !!room.archivedJoint;
   $('#chat').classList.toggle('can-mention', !hideMentions); // 群里点消息里的 @ 能填进输入框
-  hint.firstElementChild.textContent = dm
+  hint.firstElementChild.textContent = !hint.hidden
     ? tr('这里是你和 {name} 的私聊，{others} 看不到。{name} 记得群里的所有事。别的 AI 私下找它的对话也显示在这里；它主动找别人的，在对方的私聊里。', { name: agentName(dm), others: room.members.filter((a) => a !== dm).map(agentName).join(LIST_SEP) })
     : '';
 
@@ -4324,7 +4367,7 @@ window.addEventListener('popstate', (e) => {
 
 let conversationOpen = 0;
 
-async function openConv(key, { keepFocus = false, stayList = false, fromHistory = false, preserveSidebar = false } = {}) {
+async function openConv(key, { keepFocus = false, stayList = false, fromHistory = false } = {}) {
   releaseLiveHold();
   const manager = key === MANAGER_CHAT_KEY && isLocalHost();
   const c = parseKey(key);
@@ -4332,7 +4375,6 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   if (!room && !manager) return;
   roomInbox.showBoard(false);
   const request = ++conversationOpen;
-  if (!preserveSidebar) setArchiveView(!!room?.archivedAt);
   if (!stayList) enterMobileChat(key, { fromHistory }); // 手机上点开聊天就切到聊天页；启动时留在列表
   if (c?.dm && !S.openedDms.has(key)) S.openedDms.set(key, Date.now());
   const switching = S.current !== key;
@@ -4793,7 +4835,7 @@ function connect() {
       renderConvs();
       // 手机上停在列表页重连时，别自动跳进原来的聊天
       const stayList = isNarrow() && !document.documentElement.classList.contains('mobile-chat');
-      if (currentConv() || managerChatActive()) openConv(S.current, { keepFocus: true, stayList, preserveSidebar: true });
+      if (currentConv() || managerChatActive()) openConv(S.current, { keepFocus: true, stayList });
       else renderShell();
       if (!managerChatActive()) refreshManagerBot();
     } catch {}
@@ -6008,18 +6050,48 @@ async function updateEngine(engine, btn) {
 // ---------------- 应用设置 ----------------
 
 function showSettingsTab(tab) {
-  const panel = document.querySelector(`#dlg-settings [data-panel="${tab}"]`);
-  const changed = panel && panel.hidden;
-  document.querySelectorAll('#settings-tabs [data-tab]').forEach((b) => {
-    const on = b.dataset.tab === tab;
-    b.setAttribute('aria-selected', String(on));
-    if (on) $('#prefs-title').textContent = b.dataset.title;
-  });
-  document.querySelectorAll('#dlg-settings [data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== tab));
-  if (changed) $('#dlg-settings .prefs-body').scrollTop = 0; // 换一页从头看，别沿用上一页滚到的位置
+  const tabs = [...document.querySelectorAll('#settings-tabs [data-tab]')];
+  const local = isLocalHost();
+  for (const b of tabs) b.hidden = !local && ['manager', 'wechat'].includes(b.dataset.tab);
+  // 原生菜单和侧栏更新入口仍传 update。
+  const target = tab === 'update' ? 'about' : tab;
+  const active = tabs.find(b => !b.hidden && b.dataset.tab === target) || tabs[0];
+  const selected = active.dataset.tab;
+  const panel = document.getElementById(active.getAttribute('aria-controls'));
+  const changed = panel.hidden;
+  for (const b of tabs) {
+    b.setAttribute('aria-selected', String(b === active));
+    b.tabIndex = b === active ? 0 : -1;
+  }
+  $('#prefs-title').textContent = active.dataset.title;
+  document.querySelectorAll('#dlg-settings [data-panel]').forEach(p => { p.hidden = p !== panel; });
+  if (changed || tab === 'update') $('#dlg-settings .prefs-body').scrollTop = 0;
+  active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (changed && !reduceMotion()) replay(panel, 'enter');
-  if (tab === 'personalization') renderAgentCompanionSettings();
-  if (tab === 'engines') refreshEngines(true);
+  if (selected === 'personalization') renderAgentCompanionSettings();
+  if (selected === 'engines') refreshEngines(true);
+  return selected;
+}
+
+function bindSettingsTabs() {
+  const nav = $('#settings-tabs');
+  const narrow = matchMedia('(max-width: 600px)');
+  const orient = () => nav.setAttribute('aria-orientation', narrow.matches ? 'horizontal' : 'vertical');
+  orient();
+  narrow.addEventListener('change', orient);
+  nav.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => openSettings(b.dataset.tab); });
+  nav.addEventListener('keydown', e => {
+    const tabs = [...nav.querySelectorAll('[data-tab]:not([hidden])')];
+    const index = tabs.indexOf(e.target);
+    if (index < 0) return;
+    const [prev, next] = narrow.matches ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+    const dest = { [prev]: (index + tabs.length - 1) % tabs.length, [next]: (index + 1) % tabs.length,
+      Home: 0, End: tabs.length - 1 }[e.key];
+    if (!Number.isInteger(dest)) return;
+    e.preventDefault();
+    tabs[dest].focus();
+    tabs[dest].click();
+  });
 }
 
 // ---------------- 应用连接 ----------------
@@ -6083,13 +6155,22 @@ function renderWeChatSettings(info) {
   const status = $('#wechat-status');
   status.textContent = [states[info.status], errors[info.error]].filter(Boolean).join(' ');
   status.classList.toggle('error', !!info.error);
+  $('#wechat-loading').hidden = true;
   $('#wechat-section').hidden = false;
 }
 
 async function refreshWeChatSettings() {
   if (!isLocalHost()) return;
+  const loading = $('#wechat-loading');
+  const retry = $('#wechat-retry');
+  retry.hidden = true;
+  loading.hidden = !!WECHAT.info;
+  loading.querySelector('span').textContent = tr('正在读取…');
   try { renderWeChatSettings(await api('GET', '/api/wechat')); }
-  catch (err) { toast(err.message); }
+  catch (err) {
+    loading.querySelector('span').textContent = err.message;
+    loading.hidden = retry.hidden = false;
+  }
 }
 
 async function changeWeChat(action, fields = {}) {
@@ -6110,20 +6191,20 @@ async function changeWeChat(action, fields = {}) {
 }
 
 async function openSettings(tab = 'general') {
-  if (tab === 'manager' && !isLocalHost()) tab = 'general';
   const dlg = $('#dlg-settings');
   $('#quit-section').hidden = hasNative(); // Mac 应用按 ⌘Q 退出；Windows 和浏览器里在这里退出
   if (!dlg.open) {
     dlg.showModal();
-    refreshWeChatSettings();
+    $('#dlg-settings .prefs-body').scrollTop = 0;
   }
   reportDragRegions();
-  showSettingsTab(tab);
+  const selected = showSettingsTab(tab);
   renderUserProfile();
-  if (tab === 'manager') refreshManagerBot();
+  if (selected === 'manager') refreshManagerBot();
+  if (selected === 'wechat') refreshWeChatSettings();
   renderEngines();
   renderUsage();
-  if (tab === 'engines') refreshUsage();
+  if (selected === 'engines') refreshUsage();
   clearInterval(renderUsage.timer);
   renderUsage.timer = setInterval(() => {
     if (!$('#dlg-settings')?.open) return clearInterval(renderUsage.timer);
@@ -6140,15 +6221,13 @@ async function openSettings(tab = 'general') {
     $('#set-projects-dir').title = info.projectsDir;
     const version = info.testBuild ? `${info.version} · Test ${info.testBuild}` : info.version;
     const ver = info.commit ? tr('{version}（{commit}）', { version, commit: info.commit }) : version;
-    $('#set-version').textContent = ver;
     $('#about-version').textContent = tr('版本 {version}', { version: ver });
     const appName = info.workbenchTest ? tr('ClawChat 测试版') : 'ClawChat';
-    $('#upd-title').textContent = `${appName} ${version}`;
-    $('[data-panel="about"] h3').textContent = appName;
-    const repo = info.repo ? `<a href="${esc(info.repo)}" target="_blank" rel="noopener">${esc(info.repo.replace(/^https:\/\//, ''))}</a>` : tr('还没关联 GitHub 仓库');
-    $('#set-repo').innerHTML = repo;
-    $('#about-repo').textContent = info.repo ? info.repo.replace(/^https:\/\//, '') : '';
-    $('#about-repo').href = info.repo || '#';
+    $('#dlg-settings .about h3').textContent = appName;
+    const link = $('#about-repo');
+    link.textContent = info.repo ? info.repo.replace(/^https:\/\//, '') : tr('还没关联 GitHub 仓库');
+    if (info.repo) link.href = info.repo;
+    else link.removeAttribute('href');
   } catch (err) {
     toast(err.message);
   }
@@ -6345,7 +6424,7 @@ async function checkForUpdate(show = false) {
   }
   if (res.failedAt > lastInstallFailure) {
     lastInstallFailure = res.failedAt;
-    toast(tr('安装更新失败。可以在软件更新中重试，详情见数据目录中的 update.log。'), 6500);
+    toast(tr('安装更新失败。可以在「更新与关于」中重试，详情见数据目录中的 update.log。'), 6500);
   }
   setUpdateDot(res.ok && (res.behind > 0 || res.needsRestart), res);
   if (!show) return;
@@ -8288,16 +8367,7 @@ function bind() {
   );
   $('#btn-app-settings').onclick = () => openSettings();
   initManagerBot();
-  $('#btn-archive').onclick = (e) => {
-    setArchiveView(!S.archiveView);
-    renderConvs();
-    if (S.archiveView && e.detail === 0) ($('#conv-list .conv-open') || $('#btn-close-archive')).focus();
-  };
-  $('#btn-close-archive').onclick = () => {
-    setArchiveView(false);
-    renderConvs();
-    $('#btn-archive').focus({ preventScroll: true });
-  };
+  bindArchive();
   $('#btn-restore-archive').onclick = () => {
     const conv = currentConv();
     if (conv?.room.archivedAt && !conv.room.archivedJoint) setRoomSidebarMark(conv.roomId, 'archive', false);
@@ -8326,6 +8396,7 @@ function bind() {
     if (history.state?.clawchatKey) history.back();
     else exitMobileChat();
   };
+  $('#wechat-retry').onclick = refreshWeChatSettings;
   $('#wechat-scan').onclick = () => changeWeChat('scan', { roomId: $('#wechat-room').value });
   $('#wechat-cancel').onclick = () => changeWeChat('cancel');
   $('#wechat-unlink').onclick = () => changeWeChat('unlink');
@@ -8343,8 +8414,11 @@ function bind() {
   $('#dlg-settings').addEventListener('click', (e) => {
     if (e.target === $('#dlg-settings')) closeDialog($('#dlg-settings'));
   });
-  $('#dlg-settings').addEventListener('close', reportDragRegions);
-  document.querySelectorAll('#settings-tabs [data-tab]').forEach((b) => (b.onclick = () => openSettings(b.dataset.tab)));
+  $('#dlg-settings').addEventListener('close', () => {
+    if (document.activeElement === $('#btn-app-settings')) document.activeElement.blur();
+    reportDragRegions();
+  });
+  bindSettingsTabs();
   $('#btn-check-update').onclick = () => checkForUpdate(true);
   $('#btn-do-update').onclick = doUpdate;
   $('#btn-open-data').onclick = () => api('POST', '/api/app/open-data').catch((err) => toast(err.message));
