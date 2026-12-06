@@ -30,7 +30,7 @@ elif [[ "${1:-}" == "--manager-work-test" ]]; then
   shift
 elif [[ "${1:-}" == "--agent-lab" ]]; then
   TEST_FLAG=--workbench-test
-  TEST_BUILD=7
+  TEST_BUILD=8
   APP_NAME="ClawChat Agent 隔离版"
   APP_ID=local.clawchat.agent-lab
   EXECUTABLE=ClawChatAgentLab
@@ -169,8 +169,14 @@ ClawChat 覆盖安装
 INSTRUCTIONS
 fi
 
-echo "→ 使用现有 ClawChat 证书签名"
-CLAWCHAT_HOME="$HOME/.clawchat" CLAWCHAT_SIGN_EXISTING_ONLY=1 bash "$ROOT/scripts/sign-app.sh" "$APP"
+if [[ "$CHANNEL" == "agent-lab" && "${CLAWCHAT_AGENT_LAB_ADHOC:-}" == 1 ]]; then
+  echo "→ Agent 隔离版使用临时签名"
+  codesign --force --sign - "$APP"
+  codesign --verify --deep --strict "$APP"
+else
+  echo "→ 使用现有 ClawChat 证书签名"
+  CLAWCHAT_HOME="$HOME/.clawchat" CLAWCHAT_SIGN_EXISTING_ONLY=1 bash "$ROOT/scripts/sign-app.sh" "$APP"
+fi
 
 echo "→ 生成并校验 DMG"
 hdiutil create -srcfolder "$VOLUME" -volname "$APP_NAME" -fs HFS+ -format UDZO "$WORK/ClawChat.dmg"

@@ -27,6 +27,10 @@ test('涉及文件和命令的操作限制不产生制作授权，也不挡住�
     '请在群里只回复编号，不要执行终端命令、读写文件或调用工具。',
     '仅在本群里回答，不能写入文件，先不要执行命令。',
     '请用一句话解释，禁止读写任何文件。',
+    '不要写入或修改任何文件。',
+    '禁止写入、修改本地文件。',
+    '请查看这张图片并只读附带的文本附件，只回复图片里的4个字和文本里的代号，不要写入或修改任何文件。',
+    '只回复代号，不要读写、编辑或删除任何项目文件。',
   ];
   for (const text of cases) {
     assert.equal(onlyDiscussion(text), false, text);
@@ -41,6 +45,8 @@ test('涉及文件和命令的操作限制不产生制作授权，也不挡住�
     assert.ok(['record','prepare'].includes(preparationDecision(text)), text);
   }
   assert.equal(onlyDiscussion('请只回复编号，不要执行任何任务。'), true);
+  assert.equal(preparationDecision('禁止读写文件或写稿'), 'prepare');
+  assert.equal(preparationDecision('禁止写入或修改任何文件，也不要写正文。'), 'prepare');
   assert.equal(approvalHeld('请只回复编号，先不要执行命令，停止制作。'), true);
 });
 
@@ -54,6 +60,8 @@ test('独立的原文答复不会修订或放行旧的待审批事项，带有�
     '只在群里回复‘银杏59’，不要读写文件或用工具。',
     "请仅回答'银杏59'。",
     '请只用文字回复“银杏59”，禁止读写文件。',
+    '请只回复“银杏59”，不要写入或修改任何文件。',
+    '请只回复“银杏59”，禁止写入、修改本地文件。',
     '请只回复「银杏59」。',
     '只回复"银杏59"，禁止使用工具、读写文件或联系群外的人。',
     '请只用文字回复“银杏59”，不读写文件，不要执行命令。',
@@ -66,6 +74,22 @@ test('独立的原文答复不会修订或放行旧的待审批事项，带有�
   for (const text of ['只回复‘好’，等我批准再写稿。', '请只回复‘好了”', '请写完文章后只回复“好了”', '只回复“好”，等我确认。', '只回复“好”，禁止读写文件或写稿。', '只回复“好”，另发一份给客户。']) {
     assert.equal(literalReply(text), undefined);
   }
+});
+
+test('待审批的催稿被拦时，同一句里的撤回外发仍立即生效', () => {
+  const room = { id: 'holding', members: ['gpt', 'claude'] };
+  const state = {};
+  const store = { getState: () => state, saveState: (_, value) => Object.assign(state, value) };
+  const hub = new EventEmitter();
+  const say = (seq, text) => publicGoalMessage(store, hub, room, { from: 'user', to: ['gpt'], text, seq });
+  say(1, '等我明确确认后再写正文，先不要开始制作。');
+  const before = say(2, '批准外发。');
+  assert.equal(before.allowReturn, true);
+  const after = say(3, '@ChatGPT 只回复“好”，顺便把正文写了，禁止外发。');
+  assert.equal(after.allowReturn, false);
+  assert.equal(after.stage, 'hold');
+  assert.equal(after.version, before.version);
+  assert.equal(state.taskPlan.steps.at(-1).status, 'blocked');
 });
 
 test('待审批时普通群的单独复述不进入总管后台改稿队列，真实改动仍进队', async () => {

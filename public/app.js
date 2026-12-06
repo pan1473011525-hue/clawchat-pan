@@ -155,6 +155,7 @@ function applyTheme(mode) {
 const ICON_FILE = { claude: 'claude', gpt: 'gpt', deepseek: 'deepseek', dsh: 'deepseek', glm: 'glm', gemini: 'gemini', grok: 'grok', cursor: 'cursor', api: 'api', doubao: 'doubao', kimi: 'kimi' };
 function detectIcons(bust = '') {
   for (const a of BASE_IDS) {
+    if (!ICON_FILE[a]) continue;
     const img = new Image();
     img.onload = () => document.documentElement.classList.add(`icon-${a}`);
     img.onerror = () => document.documentElement.classList.remove(`icon-${a}`);

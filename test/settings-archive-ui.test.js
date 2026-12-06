@@ -35,6 +35,15 @@ function prefs(local = true, native = false, appInfo = {}) {
   return { $, body, tabs, panels, calls, open: window.__clawchatOpenSettings };
 }
 
+test('头像探测跳过没有文件映射的成员，刷新时保留缓存参数', () => {
+  const urls = [];
+  class Image { set src(url) { urls.push(url); } }
+  vm.runInNewContext([app.match(/const BASE_IDS = .*/)[0], app.match(/const ICON_FILE = .*/)[0],
+    fn('detectIcons'), "detectIcons('?v=8')"].join('\n'), { Image });
+  assert.ok(urls.includes('/icons/gpt.png?v=8'));
+  assert.ok(urls.every(url => !url.includes('undefined') && url.endsWith('.png?v=8')));
+});
+
 test('独立 Agent 版明确标识隔离状态，只在普通安装包中显示连接桌面工作区', async () => {
   for (const agentLab of [true, false]) {
     const { $, open } = prefs(true, true, { bundled: true, agentLab, workbenchTest: true });

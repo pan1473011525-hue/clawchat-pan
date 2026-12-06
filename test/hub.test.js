@@ -218,6 +218,101 @@ function heldRunner() {
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
+test('待审批时混合催稿逐次留为受阻步骤，纯复述、进度和明确开工仍可通行', async t => {
+  const store = new Store();
+  const { run, calls } = fakeRunner((_, prompt) => prompt.match(/只(?:用文字)?回复“([^”]+)”/u)?.[1] || '收到');
+  const hub = new Hub(store, { run });
+  t.after(() => hub.shutdown());
+  const room = newRoom(store, { members: ['gpt', 'claude'], permission: 'readonly', defaultTarget: 'gpt' });
+  const state = () => store.getState(room.id);
+  const send = async text => {
+    hub.postUserMessage(room.id, text);
+    await settle(hub);
+  };
+  await send('等我明确确认后再写正文，先不要开始制作。');
+  const prior = structuredClone(state().roomWorks[0]);
+  assert.equal(prior.stage, 'hold');
+  assert.equal(state().taskPlan.steps.at(-1).status, 'blocked');
+  assert.equal(calls.length, 0);
+  for (const text of [
+    '@ChatGPT 请写完文章后只回复“好了”。',
+    '@ChatGPT 只回复“好的”，顺便写正文。',
+    '@ChatGPT 只回复“好的”，顺便把正文写了。',
+    '@ChatGPT 只回复“好”，顺手把文章改完。',
+    '@ChatGPT 请只回复“开始制作”，顺便制作海报。',
+    '@ChatGPT 请写正文，只回复“好了”。',
+    '@ChatGPT 只回复“好的”，顺便写篇文章。',
+    '@ChatGPT 请帮我写完一篇文章再只回复“好的”。',
+    '@ChatGPT 请写一份新闻稿，写完只回复“好”。',
+    '@ChatGPT 请写正文并检查有没有错字，只回复‘好了’。',
+    '@ChatGPT 只回复‘好’，请写正文并告诉我是否已完成。',
+    '@ChatGPT 只回复“好”，顺便把正文写了，不要发到群里。',
+  ]) {
+    await send(text);
+    assert.equal(calls.length, 0, text);
+    const step = state().taskPlan.steps.at(-1);
+    assert.equal(step.sourceSeq, store.getMessages(room.id).at(-1).seq, text);
+    assert.equal(step.status, 'blocked', text);
+    assert.equal(step.tries, 0);
+    assert.deepEqual(state().roomWorks[0], prior);
+    if (text.includes('不要发到群里')) assert.doesNotMatch(JSON.stringify(step), /顺便把正文写了/);
+  }
+  const before = structuredClone([state().roomWorks, state().taskPlan]);
+  for (const expected of ['丁香74', '海棠85', '开始制作']) {
+    await send(expected === '丁香74' ? '@ChatGPT 请只用文字回复“丁香74”，禁止读写文件。' : '@ChatGPT 请只回复“' + expected + '”。');
+    assert.equal(store.getMessages(room.id).at(-1).text, expected);
+    assert.deepEqual([state().roomWorks, state().taskPlan], before);
+  }
+  await send('@ChatGPT 文章写完了吗？');
+  await send('@ChatGPT 请只讨论写正文的思路。');
+  await send('@ChatGPT 请问起草进度。');
+  await send('@ChatGPT 请问制作进度。');
+  assert.equal(calls.length, 7);
+  assert.deepEqual(state().roomWorks[0], prior);
+  await send('@ChatGPT 只回复“好的”，顺便写正文。');
+  assert.equal(calls.length, 7);
+  assert.ok(calls.every(call => !call.prompt.includes('顺便写正文')));
+  await send('开始制作。');
+  assert.equal(state().roomWorks[0].stage, 'active');
+  assert.equal(calls.length, 8);
+  await send('批准起草。');
+  assert.equal(state().roomWorks[0].authority.entries.findLast(e => e.action === 'draft').effect, 'allow');
+});
+
+test('待审批时保留允许的筹备和明确放行后的制作', async t => {
+  const store = new Store();
+  const { run, calls } = fakeRunner(() => '收到');
+  const hub = new Hub(store, { run });
+  t.after(() => hub.shutdown());
+  for (const [order, stage] of [
+    ['请起草方案。', 'hold'],
+    ['我批准起草，请写正文。', 'active'],
+    ['开始制作，请制作海报。', 'active'],
+  ]) {
+    const room = newRoom(store, { members: ['gpt', 'claude'], defaultTarget: 'gpt' });
+    const prior = calls.length;
+    hub.postUserMessage(room.id, '等我明确确认后再写正文，先不要开始制作。');
+    await settle(hub);
+    hub.postUserMessage(room.id, '@ChatGPT ' + order);
+    await settle(hub);
+    assert.equal(calls.length, prior + 1, order);
+    assert.equal(store.getState(room.id).roomWorks[0].stage, stage, order);
+  }
+});
+
+test('图文问答附带并列文件操作限制仍能叫到成员', async t => {
+  const store = new Store();
+  const { run, calls } = fakeRunner(() => '山河日月 TXT-81');
+  const hub = new Hub(store, { run });
+  t.after(() => hub.shutdown());
+  const room = newRoom(store, { members: ['gpt', 'claude'], permission: 'readonly' });
+  hub.postUserMessage(room.id, '@ChatGPT 请查看这张图片并只读附带的文本附件，只回复图片里的4个字和文本里的代号，不要写入或修改任何文件。');
+  await settle(hub);
+  assert.equal(calls.length, 1);
+  assert.equal(store.getMessages(room.id).at(-1).text, '山河日月 TXT-81');
+  assert.notEqual(store.getState(room.id).roomWorks?.[0]?.stage, 'hold');
+});
+
 test('不 @ 时两位同时开工，并且知道对方也在干', async () => {
   const store = new Store();
   const { run, calls } = heldRunner();

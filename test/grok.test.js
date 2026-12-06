@@ -175,16 +175,19 @@ test('Grok：进程崩溃、没有最终结果、收尾后崩溃、编号不符�
   }
 });
 
-test('Grok：停止结束进程及脱离进程组的命令；停止不假装完成', async () => {
+test('Grok：停止结束进程及脱离进程组的命令；停止不假装完成', async t => {
   process.env.FAKE_GROK_SCENARIO = 'stop-tree';
   process.env.FAKE_GROK_CHILD = path.join(root, 'child.pid');
   const h = start();
+  t.after(() => h.kill());
   await until(() => fs.existsSync(process.env.FAKE_GROK_CHILD));
   const pid = Number(fs.readFileSync(process.env.FAKE_GROK_CHILD, 'utf8'));
-  await h.kill();
+  assert.ok(Number.isSafeInteger(pid) && pid > 1);
+  assert.ok(process.kill(pid, 0), '独立子进程已启动');
+  assert.equal(await h.kill(), true, '进程树清理已确认');
   const res = await h.done;
   assert.equal(res.ok, false);
-  await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+  await until(() => { try { process.kill(pid, 0); return false; } catch (err) { return err.code === 'ESRCH'; } });
 });
 
 test('Grok：附图路径不转成巨大启动参数；换模型和群规逐轮明确传入', async () => {

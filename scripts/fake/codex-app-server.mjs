@@ -4,11 +4,19 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const home = process.env.CLAWCHAT_HOME;
 if (!home) throw new Error('假 Codex 必须指定 CLAWCHAT_HOME');
 const dir = path.join(home, 'fake-codex');
 fs.mkdirSync(dir, { recursive: true });
+if (process.argv[2] === '--fake-detached-child') {
+  const file = path.join(dir, 'child.pid');
+  fs.writeFileSync(file + '.tmp', String(process.pid));
+  fs.renameSync(file + '.tmp', file);
+  await new Promise(resolve => setTimeout(resolve, 60000));
+  process.exit(1);
+}
 const scenario = process.env.FAKE_CODEX_RPC_SCENARIO || '';
 const log = process.env.FAKE_CODEX_RPC_LOG;
 const send = (data) => process.stdout.write(`${JSON.stringify(data)}\n`);
@@ -143,8 +151,9 @@ rl.on('line', (line) => {
     }
     if (scenario === 'crash') return process.exit(2);
     if (scenario === 'stop-tree') {
-      const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { detached: true, stdio: 'ignore' });
-      fs.writeFileSync(path.join(dir, 'child.pid'), String(child.pid));
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--fake-detached-child'], { detached: true, stdio: 'ignore' });
+      child.unref();
+      return;
     }
     timer = setTimeout(() => finish(['fail-turn', 'context-exceeded'].includes(scenario) ? 'failed' : 'completed'), Number(process.env.FAKE_CODEX_SECS || process.env.FAKE_SECS || 6) * 1000);
   } else if (m.method === 'turn/steer') {

@@ -360,11 +360,13 @@ test('Codex app-server：停止会结束单独进程组里的子进程，停止�
   const h = start();
   await until(() => fs.existsSync(childFile));
   const pid = Number(fs.readFileSync(childFile, 'utf8'));
+  assert.ok(Number.isSafeInteger(pid) && pid > 1);
+  assert.ok(process.kill(pid, 0), '独立子进程已启动');
   h.kill();
   const res = await h.done;
   assert.equal(res.ok, false);
   assert.equal(await h.steer('停止后'), false);
-  await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+  await until(() => { try { process.kill(pid, 0); return false; } catch (err) { return err.code === 'ESRCH'; } });
 });
 
 test('Codex 分身：分页会话用临时只读 fork，保留本体历史和用量，不收中途插话', async () => {

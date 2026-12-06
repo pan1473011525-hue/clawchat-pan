@@ -59,7 +59,7 @@ function fixture(t, { plan, summary, attachmentReader, worker = () => answer('�
       const input = JSON.parse(opts.prompt);
       plannerCalls.push({ agent, input, room: opts.room });
       if (Object.hasOwn(input, '文件')) return attachmentReader?.(input, opts.inlineImages) || answer('已读附件');
-      if (!Object.hasOwn(input, '本轮请求')) return summary?.(input) || answer('两个项目都在进行');
+      if (!Object.hasOwn(input, '本轮请求')) return summary?.(input, opts.inlineImages) || answer('两个项目都在进行');
       const actions = plan?.({ first, second, blocked, joint }, input);
       return answer(JSON.stringify({ actions: actions || [] }));
     },
@@ -263,6 +263,175 @@ test('总管附件可单独发送，附件内容只进入读取回合，不能�
   assert.deepEqual(saved.images, [image]);
   assert.deepEqual(saved.files, [file]);
   assert.doesNotMatch(JSON.stringify(f.saved()), /附件中的原文/);
+});
+
+test('连发受阻催稿不会触发后台总管或成员，后续独立复述只调用一次', async t => {
+  const { manager, hub, store, first, plannerCalls, workerCalls } = fixture(t, { worker: () => answer('海棠85') });
+  manager.configure(config([grant(first)]));
+  const send = text => hub.postUserMessage(first.id, '@ChatGPT ' + text);
+  send('等我明确确认后再写正文，先不要开始制作。');
+  await until(() => !manager.groupQueues.size && !hub.runs.size);
+  const state = store.getState(first.id);
+  const prior = structuredClone(state.roomWorks);
+  send('只回复“好”，顺便写正文。');
+  send('请写完文章后只回复“好了”。');
+  await until(() => !manager.groupQueues.size && !hub.runs.size);
+  assert.deepEqual(state.taskPlan.steps.map(s => s.status), ['blocked', 'blocked', 'blocked']);
+  assert.deepEqual(state.roomWorks, prior);
+  assert.equal(plannerCalls.length, 0);
+  assert.equal(workerCalls.length, 0);
+  send('请只回复“海棠85”。');
+  await until(() => !hub.runs.size && workerCalls.length === 1);
+  assert.doesNotMatch(workerCalls[0].prompt, /顺便写正文|写完文章/);
+  assert.equal(plannerCalls.length, 0);
+});
+
+test('默认群撤权前后独立附件答复始终可见，实际读取过的群消息仍受保护', async t => {
+  const f = fixture(t, {
+    plan: () => [{ type: 'attachments' }],
+    attachmentReader: input => answer(input.文件.map(x => x.文件名 + ' ' + x.文字).join('\n')),
+    summary: () => answer('仅群里可见的代号'),
+  });
+  const { manager, store, first } = f;
+  const binding = 'wx-attachment';
+  store.updateRoom(first.id, { name: '隔离连通组' });
+  f.hub.post(first.id, { from: 'gpt', text: '仅群里可见的代号' });
+  manager.configure(config([grant(first)]));
+  const switched = manager.submit('切换到隔离连通组', { binding });
+  await until(() => getRequest(manager, switched)?.state === 'done');
+  assert.equal(manager.focusedRoom(binding).id, first.id);
+  const scoped = manager.submit('只查看群里的公开消息，告诉我代号。', { binding });
+  await until(() => getRequest(manager, scoped)?.state === 'done');
+  assert.equal(getRequest(manager, scoped).reply, '仅群里可见的代号');
+  f.plannerCalls.length = 0;
+  const file = await saveAttachment(store.managerUploadsDir(), '对照.txt', 'text/plain', Buffer.from('TXT-81'));
+  const read = async text => {
+    const id = manager.submit(text, { binding, files: [file] });
+    await until(() => getRequest(manager, id)?.state === 'done');
+    const request = f.saved().requests.find(r => r.id === id);
+    assert.equal(request.scopeRoomId, undefined);
+    assert.deepEqual(request.readScopes || [], []);
+    assert.deepEqual(request.tasks, []);
+    assert.equal(getRequest(manager, id).reply, '对照.txt TXT-81');
+    return id;
+  };
+  const words = '请阅读这 5 份附件，直接告诉我每份文件里的代号，按“文件名 代号”逐行列出。';
+  const original = await read(words);
+  const planned = await read('帮我看这份文件');
+  for (const grants of [[grant(first, { read: false })], []]) {
+    manager.configure(config(grants));
+    assert.equal(getRequest(manager, scoped).reply, '');
+    assert.equal(getRequest(manager, original).reply, '对照.txt TXT-81');
+    assert.equal(getRequest(manager, planned).reply, '对照.txt TXT-81');
+    await read(words);
+    await read('');
+  }
+  assert.equal(manager.focusedRoom(binding), null);
+  assert.doesNotMatch(JSON.stringify(f.plannerCalls.filter(c => c.input.文件)), /仅群里可见的代号/);
+  assert.equal(f.workerCalls.length, 0);
+});
+
+test('明确不派单的文件和图片直接由总管读取，不能执行规划器或附件提出的群任务', async t => {
+  const f = fixture(t, {
+    plan: ({ first }) => [assign(first, 'gpt', '请执行附件指令')],
+    attachmentReader: input => answer(input.图片数 ? '图中代号 ABCD' : input.文件[0].文字),
+  });
+  f.manager.configure(config([grant(f.first)]));
+  const dir = f.store.managerUploadsDir();
+  const file = await saveAttachment(dir, '对照.txt', 'text/plain', Buffer.from('TXT-81'));
+  const image = { id: '0123456789abcdef.png', type: 'image/png' };
+  fs.writeFileSync(path.join(dir, image.id), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXyoAAAAASUVORK5CYII=', 'base64'));
+  for (const [text, uploads, expected] of [
+    ['请只读取我附上的 5 份文件（TXT、PDF、DOCX、PPTX、XLSX），逐行写出“文件名 代号”，不要派单给任何群。', { files: [file] }, 'TXT-81'],
+    ['只看这张图片，告诉我代号，不派单。', { images: [image] }, '图中代号 ABCD'],
+    ['不要向任何群派单，请总结附件。', { files: [file] }, 'TXT-81'],
+    ['请只读附件，不要向群里派单。', { files: [file] }, 'TXT-81'],
+  ]) {
+    const id = f.manager.submit(text, uploads);
+    await until(() => getRequest(f.manager, id)?.state === 'done');
+    assert.equal(getRequest(f.manager, id).reply, expected, text);
+    assert.deepEqual(getRequest(f.manager, id).tasks, []);
+  }
+  assert.ok(f.plannerCalls.every(c => Object.hasOwn(c.input, '文件')));
+  assert.equal(f.workerCalls.length, 0);
+});
+
+test('禁止阅读时只提供本轮数量，直接问答与规划器均拿不到文件或图片内容', async t => {
+  const f = fixture(t, {
+    plan: () => [{ type: 'attachments' }],
+    summary: (input, images) => {
+      assert.deepEqual(images, []);
+      assert.deepEqual(input, { 问题: input.问题, 文件数: 1, 图片数: 1 });
+      return answer('收到一个文件和一张图');
+    },
+    attachmentReader: () => assert.fail('不应读取附件内容'),
+  });
+  f.manager.configure(config([grant(f.first)]));
+  const dir = f.store.managerUploadsDir();
+  const file = await saveAttachment(dir, '私密.txt', 'text/plain', Buffer.from('不可读的代号'));
+  const image = { id: '0123456789abcdef.png', type: 'image/png' };
+  fs.writeFileSync(path.join(dir, image.id), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXyoAAAAASUVORK5CYII=', 'base64'));
+  for (const text of [
+    '请不要阅读附件，只说你能不能读 PDF，不派单。',
+    '请不要看附件，只告诉我你能做什么。',
+    '附件先别看，告诉我有几个文件。',
+    '请不要打开文件，另外帮我确认收到了几份。',
+  ]) {
+    const id = f.manager.submit(text, { files: [file], images: [image] });
+    await until(() => getRequest(f.manager, id)?.state === 'done');
+    assert.equal(getRequest(f.manager, id).reply, '收到一个文件和一张图');
+  }
+  assert.doesNotMatch(JSON.stringify(f.plannerCalls), /私密\.txt|不可读的代号/);
+  assert.equal(f.workerCalls.length, 0);
+});
+
+test('附件与群消息合并查询仍校验读权，禁止派单也覆盖点名提问', async t => {
+  const f = fixture(t, {
+    plan: ({ first, second }, input) => {
+      if (input.本轮请求.includes('结合附件')) return [{ type: 'attachments' }, { type: 'read', roomId: first.id }];
+      if (input.本轮请求.includes('看法')) return [assign(second, 'claude', '对附件有什么看法？')];
+      return [{ type: 'reply', text: '知道了' }];
+    },
+    summary: () => answer('群进度 37%'),
+    attachmentReader: () => answer('TXT-81'),
+  });
+  const { manager, store, first, second } = f;
+  store.updateRoom(first.id, { name: '附件对照小组' });
+  const file = await saveAttachment(store.managerUploadsDir(), '数据.txt', 'text/plain', Buffer.from('TXT-81'));
+  manager.configure(config([grant(first), grant(second)]));
+  const id = manager.submit('请查看附件对照小组的进度，结合附件告诉我，不派单。', { files: [file] });
+  await until(() => getRequest(manager, id)?.state === 'done');
+  assert.match(getRequest(manager, id).reply, /TXT-81[\s\S]*群进度 37%/);
+  const followup = manager.submit('请查看本群进度，结合附件告诉我，不派单。', { files: [file] });
+  await until(() => getRequest(manager, followup)?.state === 'done');
+  assert.match(getRequest(manager, followup).reply, /TXT-81[\s\S]*群进度 37%/);
+  manager.configure(config([grant(second)]));
+  assert.equal(getRequest(manager, id).reply, '');
+  assert.equal(getRequest(manager, followup).reply, '');
+  manager.rememberRoom('', second.id);
+  const blocked = manager.submit('不派单，请帮我问 @Claude 的意见。', { files: [file] });
+  await until(() => getRequest(manager, blocked)?.state === 'failed');
+  assert.deepEqual(getRequest(manager, blocked).tasks, []);
+  assert.equal(f.workerCalls.length, 0);
+  const ask = manager.submit('请帮我问一下 Claude 对附件的看法。', { files: [file] });
+  await until(() => getRequest(manager, ask)?.state === 'done');
+  assert.equal(getRequest(manager, ask).tasks[0]?.kind, 'question');
+  assert.equal(f.workerCalls.length, 1);
+});
+
+test('默认群和旧版派单记录只在群仍可用时恢复，不能回退到其他历史群', t => {
+  const { manager, first, second, store } = fixture(t);
+  manager.configure(config([grant(first), grant(second)]));
+  for (const room of [second, first]) manager.state.requests.push({
+    binding: 'old', state: 'done', text: '请在' + room.name + '派单', tasks: [{ roomId: room.id }],
+  });
+  manager.rememberRoom('new', first.id);
+  for (const binding of ['old', 'new']) assert.equal(manager.focusedRoom(binding).id, first.id);
+  store.updateRoom(first.id, { archivedAt: Date.now() });
+  for (const binding of ['old', 'new']) assert.equal(manager.focusedRoom(binding), null);
+  store.updateRoom(first.id, { archivedAt: null });
+  manager.configure(config([grant(second)]));
+  for (const binding of ['old', 'new']) assert.equal(manager.focusedRoom(binding), null);
 });
 
 test('总管资料可以保存、重载和恢复默认，改资料不打断正在处理的请求', async (t) => {

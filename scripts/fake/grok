@@ -3,8 +3,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 
 const args = process.argv.slice(2);
+// 子进程自己公布完整 PID，测试看到文件时它已经启动并脱离父进程组。
+if (args[0] === '--fake-detached-child') {
+  const file = process.env.FAKE_GROK_CHILD;
+  fs.writeFileSync(file + '.tmp', String(process.pid));
+  fs.renameSync(file + '.tmp', file);
+  await new Promise(resolve => setTimeout(resolve, 60000));
+  process.exit(1);
+}
+function startDetachedChild() {
+  const child = spawn(process.execPath, [process.argv[1], '--fake-detached-child'], { detached: true, stdio: 'ignore' });
+  child.unref();
+}
 const arg = (flag) => args[args.indexOf(flag) + 1];
 const home = process.env.GROK_HOME;
 const scenario = process.env.FAKE_GROK_SCENARIO || '';
@@ -61,12 +74,7 @@ if (args[0] === 'agent' && args.includes('stdio')) {
       tool('write', { file_path: path.join(process.cwd(), 'notes/new.txt') });
       tool('search_replace', { file_path: '/etc/outside.conf' });
     }
-    if (scenario === 'stop-tree') {
-      const { spawn } = await import('node:child_process');
-      const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { detached: true, stdio: 'ignore' });
-      fs.writeFileSync(process.env.FAKE_GROK_CHILD, String(child.pid));
-      child.unref();
-    }
+    if (scenario === 'stop-tree') startDetachedChild();
     if (['hang', 'stop-tree'].includes(scenario)) return;
     if (scenario === 'quota-stderr') {
       process.stderr.write('Insufficient credits: 402\n');
@@ -222,12 +230,7 @@ if (scenario === 'quota') {
     ] } });
   }
   if (scenario === 'hang' || scenario === 'stop-tree') {
-    if (scenario === 'stop-tree') {
-      const { spawn } = await import('node:child_process');
-      const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { detached: true, stdio: 'ignore' });
-      fs.writeFileSync(process.env.FAKE_GROK_CHILD, String(child.pid));
-      child.unref();
-    }
+    if (scenario === 'stop-tree') startDetachedChild();
     setInterval(() => {}, 1000);
   } else {
     await new Promise((r) => setTimeout(r, Number(process.env.FAKE_GROK_SECS ?? process.env.FAKE_SECS ?? 0.05) * 1000));
