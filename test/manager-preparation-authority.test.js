@@ -49,15 +49,35 @@ test('独立的原文答复不会修订或放行旧的待审批事项，带有�
   const st = {roomWorks:[{scope:'public',stage:'hold',preparationAuthority:'prepare'}]};
   const before = structuredClone(st);
   const store = {getState:()=>st, saveState:()=>assert.fail('不得改动旧事项')};
-  for (const text of ['请只用文字回复“银杏59”，禁止读写文件。','请只回复「银杏59」。','只回复"银杏59"，禁止使用工具、读写文件或联系群外的人。','请只用文字回复“银杏59”，不读写文件，不要执行命令。']) {
+  for (const text of [
+    '只在群里回复“银杏59”，不要读写文件或用工具。',
+    '只在群里回复‘银杏59’，不要读写文件或用工具。',
+    "请仅回答'银杏59'。",
+    '请只用文字回复“银杏59”，禁止读写文件。',
+    '请只回复「银杏59」。',
+    '只回复"银杏59"，禁止使用工具、读写文件或联系群外的人。',
+    '请只用文字回复“银杏59”，不读写文件，不要执行命令。',
+  ]) {
     assert.equal(literalReply(text), '银杏59');
     publicGoalMessage(store, new EventEmitter(), room, {from:'user',text});
     publicGoalMessage(store, new EventEmitter(), room, {from:'user',to:['gpt'],text:'@ChatGPT '+text});
     assert.deepEqual(st, before);
   }
-  for (const text of ['请写完文章后只回复“好了”', '只回复“好”，等我确认。', '只回复“好”，禁止读写文件或写稿。', '只回复“好”，另发一份给客户。']) {
+  for (const text of ['只回复‘好’，等我批准再写稿。', '请只回复‘好了”', '请写完文章后只回复“好了”', '只回复“好”，等我确认。', '只回复“好”，禁止读写文件或写稿。', '只回复“好”，另发一份给客户。']) {
     assert.equal(literalReply(text), undefined);
   }
+});
+
+test('待审批时普通群的单独复述不进入总管后台改稿队列，真实改动仍进队', async () => {
+  const {groupUnderstanding} = await import('../lib/manager-context.js');
+  const checked = [];
+  const manager = {groupQueues:new Map(), memory:{group:(_, msg) => {checked.push(msg.seq); return true;}}};
+  const message = {from:'user', to:['gpt'], text:'@ChatGPT 只在群里回复“玉竹96”，不要读写文件或用工具。'};
+  await groupUnderstanding(manager, 'group', {...message, seq:1});
+  assert.equal(manager.groupQueues.size, 0);
+  await groupUnderstanding(manager, 'group', {...message, seq:2, text:message.text + '另将截止时间改成周三。'});
+  await groupUnderstanding(manager, 'group', {...message, seq:3, files:[{name:'任务.txt'}]});
+  assert.deepEqual(checked, [2, 3]);
 });
 
 function fixture(){

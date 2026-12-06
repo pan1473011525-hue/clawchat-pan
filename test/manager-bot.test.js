@@ -117,6 +117,82 @@ test('总管不会把复合指令和附件请求当成群列表快捷查询', as
   await until(() => f.plannerCalls.filter(c => c.input.本轮请求).length === 2);
 });
 
+test('只查公开消息的“不派单”仅限当次，不得把群事项改为停工或挡住下一次跨群派单', async t => {
+  const f = fixture(t, {
+    plan: ({first, second}, input) => input.本轮请求.includes('两项计算')
+      ? [assign(first, 'gpt', '计算 17 × 8'), assign(second, 'claude', '计算 19 × 6')]
+      : [{type:'reply', text:'31 × 7 = 217'}],
+    summary: () => answer('31 × 7 = 217'),
+    worker: ({agent}) => answer(agent === 'gpt' ? '136' : '114'),
+  });
+  const {manager, store, first, second} = f;
+  store.updateRoom(first.id, {name:'校样甲组'});
+  store.updateRoom(second.id, {name:'配音乙组'});
+  manager.configure({...config([grant(first), grant(second)]), name:'老吴'});
+  f.hub.post(first.id, {from:'gpt', text:'31 × 7 = 217'});
+  f.hub.post(first.id, {from:'gpt', dm:'gpt', text:'私聊识别码'});
+  const prior = structuredClone(store.getState(first.id));
+  const binding = 'wx-owner';
+  for (const text of [
+    '老吴，只查看校样甲组的群内公开消息，请告诉我贴纸计算的算式和合计数，不派单、不执行操作。',
+    '请仅查询校样甲组的公开消息，告诉我合计数，不要派单。',
+    '只看看群里的公开消息，请告诉我合计数，这次不派单。',
+  ]) {
+    const id = manager.submit(text, {binding});
+    await until(() => getRequest(manager, id)?.state === 'done');
+    assert.match(getRequest(manager, id).reply, /217/);
+    assert.deepEqual(store.getState(first.id).roomWorks, prior.roomWorks);
+    assert.deepEqual(store.getState(first.id).taskPlan, prior.taskPlan);
+  }
+  assert.equal(f.workerCalls.length, 0);
+  assert.doesNotMatch(JSON.stringify(f.plannerCalls), /私聊识别码/);
+  const id = manager.submit('现在同时派两项计算，校样甲组的 ChatGPT 计算 17 × 8，配音乙组的 Claude 计算 19 × 6。', {binding});
+  await until(() => getRequest(manager, id)?.state === 'done');
+  assert.deepEqual(getRequest(manager, id).tasks.map(x => x.roomId), [first.id, second.id]);
+  assert.equal(f.workerCalls.length, 2);
+});
+
+test('只读查询不覆盖明确待审批的群事项，撤销读权后不返回公开内容', async t => {
+  const f = fixture(t, {plan:()=>[{type:'reply',text:'旧数据'}], summary:()=>answer('待审校对码')});
+  const {manager, first, store} = f;
+  const binding = 'wx-owner';
+  store.updateRoom(first.id, {name:'待审丙组'});
+  manager.configure(config([grant(first)]));
+  const {makeWork} = await import('../lib/room-work.js');
+  makeWork(store, f.hub, first, {
+    binding, sourceId:'seed', source:'展台清单', ownerText:'只记录，等我确认，不派单。',
+    update:{items:['折页','徽章'], quote:'只记录，等我确认，不派单。'},
+  });
+  const before = structuredClone(store.getState(first.id));
+  assert.equal(before.roomWorks[0].stage, 'hold');
+  const query = '只查看待审丙组的公开消息，请告诉我校对码，不派单。';
+  const q = manager.submit(query, {binding});
+  await until(() => getRequest(manager, q)?.state === 'done');
+  assert.match(getRequest(manager,q).reply,/待审校对码/);
+  assert.deepEqual(store.getState(first.id).roomWorks,before.roomWorks);
+  assert.deepEqual(store.getState(first.id).taskPlan,before.taskPlan);
+  manager.configure(config([grant(first,{read:false})]));
+  const blocked = manager.submit(query,{binding});
+  await until(() => getRequest(manager, blocked)?.state === 'failed');
+  assert.doesNotMatch(getRequest(manager,blocked).reply,/待审校对码/);
+  assert.equal(f.workerCalls.length,0);
+});
+
+test('公开查询包含明确的待审批要求或附件时仍交给完整规划流程', async t => {
+  const f = fixture(t, {plan:()=>[{type:'reply', text:'已核对'}]});
+  f.store.updateRoom(f.first.id, {name:'公示丁组'});
+  f.manager.configure(config([grant(f.first)]));
+  f.manager.submit('只查看公示丁组的公开消息，另外记录主题，等我确认后再制作。');
+  f.manager.submit('只查看公示丁组的公开消息，不派单。', {files:[{id:'sample',name:'示例.txt'}]});
+  f.manager.submit('只查看公示丁组的公开消息，请告诉我合计数并停止制作。');
+  f.manager.submit('只查看公示丁组的公开消息，请告诉我数字后先不要写正文。');
+  f.manager.submit('只查看公示丁组的公开消息，请告诉我数字后禁止外发。');
+  for (const action of ['立即停工', '全组停工', '中止制作', '开始制作'])
+    f.manager.submit('只查看公示丁组的公开消息，请告诉我合计数后' + action + '。');
+  await until(() => f.plannerCalls.filter(c => c.input.本轮请求).length === 9);
+  assert.equal(f.workerCalls.length, 0);
+});
+
 test('总管按原因说明运行器失败，不把原始账号、凭据或路径发给用户', async (t) => {
   const { manager } = fixture(t);
   manager.configure({ enabled: true, agent: 'gpt', grants: [] });
