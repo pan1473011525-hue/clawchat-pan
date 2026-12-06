@@ -14,7 +14,7 @@ const noop = () => {};
 const tr = (s, vars) => s.replace(/\{(\w+)\}/g, (_, key) => vars[key]);
 
 // 从实际页面拿导航、面板和控件 ID。选择器用错时返回 null，避免掩盖合并两页时的空引用。
-function prefs(local = true, native = false) {
+function prefs(local = true, native = false, appInfo = {}) {
   const ids = new Map([...settings.matchAll(/\bid="([^"]+)"/g)].map(m => [m[1], {}]));
   const panels = [...settings.matchAll(/data-panel="(\w+)" id="([^"]+)"[^>]*>/g)].map(([tag, panel, id]) =>
     Object.assign(ids.get(id), { dataset: { panel }, hidden: tag.includes(' hidden') }));
@@ -25,15 +25,24 @@ function prefs(local = true, native = false) {
   $('#dlg-settings').showModal = function () { this.open = true; };
   const document = { getElementById: id => ids.get(id), querySelectorAll: s =>
     s === '#settings-tabs [data-tab]' ? tabs : s === '#dlg-settings [data-panel]' ? panels : [] };
-  const api = async () => ({ version: '1.2.3', repo: 'https://example.org/repo', dataDir: '/data', projectsDir: '/projects' });
+  const api = async () => ({ version: '1.2.3', repo: 'https://example.org/repo', dataDir: '/data', projectsDir: '/projects', ...appInfo });
   const context = { $, document, window, tr, api, S: {}, IS_WIN: false, isLocalHost: () => local, hasNative: () => native,
     reportDragRegions: noop, reduceMotion: () => true, renderUserProfile: noop, renderAgentCompanionSettings: noop,
     renderUsage: noop, refreshUsage: noop, renderEngines: noop, refreshEngines: noop, setInterval: noop, clearInterval: noop,
     refreshManagerBot: () => calls.push('manager'), refreshWeChatSettings: () => calls.push('wechat'),
     checkForUpdate: show => calls.push(['update', show]), toast: message => assert.fail(message) };
-  vm.runInNewContext([fn('showSettingsTab'), fn('openSettings'), app.match(/window\.__clawchatOpenSettings = .*/)[0]].join('\n'), context);
+  vm.runInNewContext([fn('appDisplayName'), fn('showSettingsTab'), fn('openSettings'), app.match(/window\.__clawchatOpenSettings = .*/)[0]].join('\n'), context);
   return { $, body, tabs, panels, calls, open: window.__clawchatOpenSettings };
 }
+
+test('独立 Agent 版明确标识隔离状态，只在普通安装包中显示连接桌面工作区', async () => {
+  for (const agentLab of [true, false]) {
+    const { $, open } = prefs(true, true, { bundled: true, agentLab, workbenchTest: true });
+    await open('engines');
+    assert.equal($('#desktop-workspaces-settings').hidden, agentLab);
+    assert.equal($('#dlg-settings .about h3').textContent, agentLab ? 'ClawChat 隔离版' : 'ClawChat 测试版');
+  }
+});
 
 test('设置按三组八项排列，审批置顶，主题、存储、微信和更新各归其页', () => {
   assert.deepEqual([...settings.matchAll(/class="prefs-group"[^>]*>(.*?)</g)].map(m => m[1]), ['应用', 'Agent 与连接', '数据与系统']);

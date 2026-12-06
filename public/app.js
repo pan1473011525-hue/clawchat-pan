@@ -1021,9 +1021,14 @@ function convTitle(c) {
 
 // ---------------- 渲染 ----------------
 
+function appDisplayName(info) {
+  if (info.agentLab) return tr('ClawChat 隔离版');
+  return info.workbenchTest ? tr('ClawChat 测试版') : 'ClawChat';
+}
+
 function updateBadge() {
   const n = [...S.unread.values()].reduce((a, b) => a + b, 0);
-  const name = S.workbenchTest ? tr('ClawChat 测试版') : 'ClawChat';
+  const name = appDisplayName(S);
   document.title = n ? `(${n}) ${name}` : name;
   native({ type: 'badge', count: n });
 }
@@ -4046,9 +4051,10 @@ function setApprovalMode(mode) {
 
 function applyState(st) {
   S.workbenchTest = !!st.workbenchTest;
+  S.agentLab = !!st.agentLab;
   document.documentElement.classList.toggle('workbench-test', S.workbenchTest);
   if (S.workbenchTest) {
-    $('#side-brand-name').textContent = tr('ClawChat 测试版');
+    $('#side-brand-name').textContent = appDisplayName(S);
     $('#btn-check-update').hidden = true;
     $('#release-update-hint').hidden = true;
     updateBadge();
@@ -6213,7 +6219,7 @@ async function openSettings(tab = 'general') {
   try {
     const info = await api('GET', '/api/app');
     S.app = info;
-    $('#desktop-workspaces-settings').hidden = IS_WIN || !info.bundled || !isLocalHost();
+    $('#desktop-workspaces-settings').hidden = info.agentLab || IS_WIN || !info.bundled || !isLocalHost();
     const tilde = (p) => (IS_WIN ? String(p || '') : String(p || '').replace(/^\/Users\/[^/]+/, '~')); // 像访达一样把个人目录写成 ~
     $('#set-data-dir').textContent = tilde(info.dataDir);
     $('#set-data-dir').title = info.dataDir;
@@ -6222,7 +6228,7 @@ async function openSettings(tab = 'general') {
     const version = info.testBuild ? `${info.version} · Test ${info.testBuild}` : info.version;
     const ver = info.commit ? tr('{version}（{commit}）', { version, commit: info.commit }) : version;
     $('#about-version').textContent = tr('版本 {version}', { version: ver });
-    const appName = info.workbenchTest ? tr('ClawChat 测试版') : 'ClawChat';
+    const appName = appDisplayName(info);
     $('#dlg-settings .about h3').textContent = appName;
     const link = $('#about-repo');
     link.textContent = info.repo ? info.repo.replace(/^https:\/\//, '') : tr('还没关联 GitHub 仓库');
@@ -6237,7 +6243,7 @@ window.__clawchatOpenSettings = (tab) => openSettings(tab || 'general');
 
 async function connectDesktopWorkspaces() {
   const button = $('#btn-connect-desktop-workspaces');
-  if (!S.app?.bundled || !isLocalHost() || button.disabled) return;
+  if (!S.app?.bundled || S.app.agentLab || !isLocalHost() || button.disabled) return;
   const status = $('#desktop-workspaces-status');
   button.disabled = true;
   try {

@@ -28,9 +28,19 @@ elif [[ "${1:-}" == "--manager-work-test" ]]; then
   TEST_PORT=17427
   TEST_HOME=.clawchat-manager-work-test
   shift
+elif [[ "${1:-}" == "--agent-lab" ]]; then
+  TEST_FLAG=--workbench-test
+  TEST_BUILD=1
+  APP_NAME="ClawChat Agent 隔离版"
+  APP_ID=local.clawchat.agent-lab
+  EXECUTABLE=ClawChatAgentLab
+  CHANNEL=agent-lab
+  TEST_PORT=17546
+  TEST_HOME=.clawchat-agent-lab-1206
+  shift
 fi
 if [ "$#" -ne 2 ]; then
-  echo "用法：bash scripts/build-dmg.sh [--workbench-test | --manager-work-test] <输出.dmg> <Node.js 运行时目录>" >&2
+  echo "用法：bash scripts/build-dmg.sh [--workbench-test | --manager-work-test | --agent-lab] <输出.dmg> <Node.js 运行时目录>" >&2
   exit 2
 fi
 OUTPUT="$1"
@@ -154,8 +164,8 @@ ClawChat 覆盖安装
 3. 从「应用程序」打开 ClawChat。聊天记录、成员和设置沿用 ~/.clawchat。
 
 验证 Codex 和 DeepSeek Harness 的桌面工作区时，在「设置 → 程序与模型」中选择「连接桌面工作区…」。
-接入微信时，在「设置 → 通用 → 微信」选择聊天，再用手机微信扫码确认。
-本包适用于 Apple 芯片 Mac，系统需要 macOS 13.5 或更新版本。此后可在「设置 → 软件更新」检查和安装正式版本。
+接入微信时，在「设置 → 微信」选择聊天，再用手机微信扫码确认。
+本包适用于 Apple 芯片 Mac，系统需要 macOS 13.5 或更新版本。此后可在「设置 → 更新与关于」检查和安装正式版本。
 INSTRUCTIONS
 fi
 

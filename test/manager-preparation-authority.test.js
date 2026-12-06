@@ -1,8 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {explicitItems, makeWork, preparationDecision} from '../lib/room-work.js';
+import {canStartWork, explicitItems, makeWork, onlyDiscussion, preparationDecision} from '../lib/room-work.js';
 import {prepareWork} from '../lib/manager-work-planning.js';
+
+test('纯文字回复的工具限制不等于暂停派单或禁止写稿，真正的暂停仍生效', () => {
+  const reply = '请让群里的 ChatGPT 只在群里回复“收到”，不要执行命令，不读写文件。';
+  for (const text of [reply, '仅文字回复，不读写文件，不要执行命令', '请让它只回复“收到”，不要执行命令、读写文件或调用工具。']) {
+    assert.equal(onlyDiscussion(text), false);
+    assert.equal(preparationDecision(text), null);
+    assert.equal(canStartWork(text, { stage: 'hold' }, 'make'), false);
+  }
+  assert.equal(preparationDecision('只回答编号，不读写文件。', 'prepare'), null);
+  assert.equal(onlyDiscussion('不要执行命令。'), true);
+  for (const stop of ['不要执行', '不要派单', '不要开工', '只是讨论']) {
+    assert.equal(onlyDiscussion(reply + stop), true, stop);
+  }
+  assert.equal(preparationDecision(reply + '我确认之前不要写稿。'), 'prepare');
+  assert.equal(preparationDecision(reply + '只记录，不派单。'), 'record');
+});
 
 function fixture(){
   const room={id:'scope-demo',name:'水钟展编务',members:['gpt','gemini','claude']};

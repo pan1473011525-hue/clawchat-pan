@@ -1,5 +1,7 @@
 {
   "ClawChat 测试版": "ClawChat Test",
+  "ClawChat 隔离版": "ClawChat Lab",
+  "隔离版不连接桌面工作区。": "Desktop workspaces are disabled in this isolated build.",
   "允许测试群向本机的 Codex、Antigravity 和 DeepSeek Harness 桌面登记工作区。": "Allow test groups to register workspaces in the local Codex, Antigravity and DeepSeek Harness desktop apps.",
   "测试版通过单独的测试安装包更新。": "This test build is updated with a separate test installer."
 }

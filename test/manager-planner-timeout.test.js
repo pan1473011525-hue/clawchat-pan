@@ -20,7 +20,9 @@ test('总管如实说明两分钟超时，清理调用，不把超时说成未�
 
 test('总管保留真正的调用错误与及时返回的结果',async()=>{
   const early=planner(()=>({done:Promise.resolve({ok:false})}));
-  await assert.rejects(early.ask('核实',{}),/登录/);
+  await assert.rejects(early.ask('核实',{}),e=>/调用 Codex 失败/.test(e.message)&&!e.message.includes('登录'));
+  const expired=planner(()=>({done:Promise.resolve({ok:false,error:'401 Unauthorized: token_expired'})}));
+  await assert.rejects(expired.ask('核实',{}),/登录已失效/);
   const ready=planner(()=>({done:Promise.resolve({ok:true,text:'有效答复'})}));
   assert.equal(await ready.ask('核实',{}),'有效答复');assert.equal(ready.plannerHandles.size,0);
 });

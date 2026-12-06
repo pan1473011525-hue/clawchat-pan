@@ -4,8 +4,13 @@ import UserNotifications
 import WebKit
 
 private let managerWorkTest = Bundle.main.bundleIdentifier == "local.clawchat.manager-work-test"
-private let workbenchTest = managerWorkTest || Bundle.main.bundleIdentifier == "local.clawchat.workbench-test"
-private var appName: String { managerWorkTest ? L("ClawChat 总管测试版", "ClawChat Manager Test") : (workbenchTest ? L("ClawChat 测试版", "ClawChat Test") : "ClawChat") }
+private let agentLab = Bundle.main.bundleIdentifier == "local.clawchat.agent-lab"
+private let workbenchTest = agentLab || managerWorkTest || Bundle.main.bundleIdentifier == "local.clawchat.workbench-test"
+private var appName: String {
+    if agentLab { return L("ClawChat Agent 隔离版", "ClawChat Agent Lab") }
+    if managerWorkTest { return L("ClawChat 总管测试版", "ClawChat Manager Test") }
+    return workbenchTest ? L("ClawChat 测试版", "ClawChat Test") : "ClawChat"
+}
 
 // ClawChat 的原生外壳：启动本地服务（server.js），用 WKWebView 打开界面。
 // 关闭窗口不退出（两位可以继续在后台干活），⌘Q 退出时一并停掉服务。
@@ -56,11 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var webView: WKWebView!
     let dragView = DragView()
     var server: Process?
-    let port = managerWorkTest ? 17427 : workbenchTest ? 17317 : (Int(ProcessInfo.processInfo.environment["CLAWCHAT_PORT"] ?? "") ?? 7317)
+    let port = agentLab ? 17546 : managerWorkTest ? 17427 : workbenchTest ? 17317 : (Int(ProcessInfo.processInfo.environment["CLAWCHAT_PORT"] ?? "") ?? 7317)
     var baseURL: URL { URL(string: "http://127.0.0.1:\(port)/")! }
     let bundledBuild = Bundle.main.object(forInfoDictionaryKey: "ClawChatBundledBuild") as? String
     let dataURL: URL = {
         let home = FileManager.default.homeDirectoryForCurrentUser
+        if agentLab { return home.appendingPathComponent(".clawchat-agent-lab-1206") }
         if managerWorkTest { return home.appendingPathComponent(".clawchat-manager-work-test") }
         if workbenchTest { return home.appendingPathComponent(".clawchat-workbench-test") }
         return ProcessInfo.processInfo.environment["CLAWCHAT_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
@@ -293,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             env["CLAWCHAT_PROJECTS"] = dataURL.appendingPathComponent("projects").path
         }
         env["CLAWCHAT_PORT"] = String(port)
+        if agentLab { env["CLAWCHAT_CODEX_DESKTOP_INDEX"] = "0" }
         env["CLAWCHAT_APP"] = "1" // 告诉服务它在应用里运行：在线升级后由脚本重新打包并重开应用
         if let bundledBuild {
             env["CLAWCHAT_BUNDLED_BUILD"] = bundledBuild
@@ -536,7 +543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let settings = NSMenuItem(title: L("设置…", "Settings…"), action: #selector(openSettings(_:)), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(settings)
-        if bundledBuild != nil {
+        if bundledBuild != nil && !agentLab {
             let desktops = NSMenuItem(title: L("连接桌面工作区…", "Connect Desktop Workspaces…"), action: #selector(connectDesktopWorkspaces(_:)), keyEquivalent: "")
             desktops.target = self
             appMenu.addItem(desktops)

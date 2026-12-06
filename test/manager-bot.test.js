@@ -76,6 +76,65 @@ const config = (grants) => ({ enabled: true, agent: 'claude', grants });
 const assign = (room, agent, text) => ({ type: 'assign', roomId: room.id, agent, text });
 const getRequest = (manager, id) => manager.view().requests.find((request) => request.id === id);
 
+test('总管列出所有可读群，不受默认群影响，撤权后不能再显示或投递旧名单', async (t) => {
+  const f = fixture(t);
+  const { manager, first, second, blocked } = f;
+  manager.configure({ ...config([grant(first), grant(second), grant(blocked, { read: false })]), name: '老吴' });
+  const switched = manager.submit('切换到广告片群');
+  await until(() => getRequest(manager, switched)?.state === 'done');
+  let canSend;
+  const id = manager.submit('老吴，目前我们有哪些群聊？', { reply: (_, check) => { canSend = check; } });
+  await until(() => getRequest(manager, id)?.state === 'done');
+  const response = getRequest(manager, id);
+  assert.match(response.reply, /广告片群/);
+  assert.match(response.reply, /剪辑群/);
+  assert.doesNotMatch(response.reply, /未授权群|联合群/);
+  assert.equal(manager.focusedRoom('').id, first.id);
+  manager.configure({ name: '片场 助手' });
+  for (const text of ['总管 Bot，目前我们有哪些群聊？', '片场 助手，列出所有群聊', 'List all group chats']) {
+    const more = manager.submit(text);
+    await until(() => getRequest(manager, more)?.state === 'done');
+    assert.match(getRequest(manager, more).reply, /剪辑群/);
+  }
+  assert.equal(canSend(), true);
+  assert.deepEqual(f.plannerCalls, []);
+  assert.deepEqual(f.workerCalls, []);
+  manager.configure(config([grant(first)]));
+  assert.equal(canSend(), false);
+  assert.equal(getRequest(manager, id).reply, '');
+  manager.configure(config([]));
+  const empty = manager.submit('列出所有群聊');
+  await until(() => getRequest(manager, empty)?.state === 'done');
+  assert.match(getRequest(manager, empty).reply, /没有授权/);
+  assert.deepEqual(f.plannerCalls, []);
+});
+
+test('总管不会把复合指令和附件请求当成群列表快捷查询', async (t) => {
+  const f = fixture(t);
+  f.manager.configure(config([grant(f.first)]));
+  f.manager.submit('我们有哪些群聊？请汇报进度');
+  f.manager.submit('我们有哪些群聊？', { files: [{ id: 'sample', name: '示例.txt' }] });
+  await until(() => f.plannerCalls.filter(c => c.input.本轮请求).length === 2);
+});
+
+test('总管按原因说明运行器失败，不把原始账号、凭据或路径发给用户', async (t) => {
+  const { manager } = fixture(t);
+  manager.configure({ enabled: true, agent: 'gpt', grants: [] });
+  for (const [result, expected] of [
+    [{ error: '401 Unauthorized token_expired' }, /登录已失效/],
+    [{ error: '429 usage limit' }, /额度/],
+    [{ error: 'model is not supported' }, /模型/],
+    [{ error: 'ECONNRESET' }, /网络/],
+    [{ missing: 'codex' }, /未找到/],
+    [{ ok: true, text: ' ' }, /没有返回正文/],
+    [{ error: 'unknown' }, /调用 Codex 失败/],
+  ]) {
+    manager.run = () => ({ done: Promise.resolve({ ...result, error: (result.error || '') + ' SECRET /private/test' }) });
+    await assert.rejects(manager.ask('测试', {}), (err) =>
+      expected.test(err.message) && !/SECRET|private/.test(err.message));
+  }
+});
+
 test('确认切换总管 Agent 只保存引擎，并拒绝过时的确认', (t) => {
   const f = fixture(t);
   const grants = [grant(f.first), grant(f.second, { stop: false })];
@@ -164,6 +223,48 @@ test('总管资料可以保存、重载和恢复默认，改资料不打断正�
   assert.deepEqual(restored.view('preview').settings.grants, revoked);
   assert.equal(restored.view('preview').settings.avatarV, '');
   assert.equal(restored.avatarFile(avatarV), null);
+});
+
+test('明确派单要求公开回复，静默跳过和仅私聊不算交付，也不重放任务', async (t) => {
+  for (const [text, solo] of [['[PASS]'], [''], ['<私聊老板>私人草稿</私聊老板>'], ['[PASS]\n<私聊老板>私人草稿</私聊老板>', true]]) {
+    const f = fixture(t, {
+      plan: ({ first }) => [assign(first, 'gpt', '请在群里只回复“校对完成”')],
+      worker: () => answer(text, 'worker'),
+    });
+    if (solo) f.store.updateRoom(f.first.id, { members: ['gpt'] });
+    f.manager.configure(config([grant(f.first)]));
+    const id = f.manager.submit('请让广告片群的 ChatGPT 在群里回复校对结果');
+    await until(() => getRequest(f.manager, id)?.tasks[0]?.state === 'failed');
+    const result = getRequest(f.manager, id);
+    assert.equal(f.workerCalls.length, 1);
+    assert.match(f.workerCalls[0].prompt, /明确指派给你本人/);
+    assert.match(f.workerCalls[0].prompt, /老板（经总管 Bot 派单给 ChatGPT）/);
+    assert.doesNotMatch(f.workerCalls[0].prompt, /没有要说的就只回/);
+    assert.match(result.result, /没有在群里返回可核对的公开结果/);
+    assert.doesNotMatch(result.result, /已完成|私人草稿/);
+    assert.equal(result.tasks[0].executed, false);
+  }
+});
+
+test('本轮原生图片通过请求序号关联，正文静默也能找到交图，预览不冒充最终回执', async (t) => {
+  const f = fixture(t, {
+    plan: ({ first }) => [assign(first, 'gpt', '请回复本次测试图')],
+    worker: ({ onCodexImage }) => {
+      const result = imageFixture(16, 16, 3).toString('base64');
+      assert.ok(onCodexImage({ itemId: 'lab-preview', result }));
+      return answer('[PASS]', 'worker');
+    },
+  });
+  f.manager.configure(config([grant(f.first)]));
+  const id = f.manager.submit('请让广告片群的 ChatGPT 回复本次测试图');
+  await until(() => getRequest(f.manager, id)?.tasks[0]?.state === 'done');
+  const task = getRequest(f.manager, id).tasks[0];
+  const image = f.store.getMessages(f.first.id).find(m => m.generatedImage);
+  const order = f.store.getMessages(f.first.id).find(m => m.managerTaskId === task.id);
+  assert.equal(image.imageRequestSeq, order.seq);
+  assert.equal(image.managerResultId, undefined);
+  assert.equal(image.dm, undefined);
+  assert.equal(image.images.length, 1);
 });
 
 test('已有微信绑定切换总管，由绑定本人一次派单给两个群并原路收到结果', async (t) => {

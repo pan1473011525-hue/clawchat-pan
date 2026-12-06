@@ -42,11 +42,11 @@ import { imageGroupRecords } from './lib/image-groups.js';
 import { roomDrawer, drawerPreview, sendDrawerArtifact } from './lib/room-drawer.js';
 import { searchReading, annotationSource, checkedAnnotations, annotationContext } from './lib/room-reading.js';
 import { messageEvents, conversationOf } from './lib/message-events.js';
-import { managerWorkTest, workbenchTest } from './lib/build-profile.js';
+import { agentLab, managerWorkTest, workbenchTest } from './lib/build-profile.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
-const PORT = Number(process.env.CLAWCHAT_PORT) || (managerWorkTest ? 17427 : workbenchTest ? 17317 : 7317);
+const PORT = Number(process.env.CLAWCHAT_PORT) || (agentLab ? 17546 : managerWorkTest ? 17427 : workbenchTest ? 17317 : 7317);
 const HOST = '127.0.0.1';
 const ROOM_AVATAR_PRESETS = [
   ['film', '🎬', '影视', 3], ['story', '📖', '故事', 6], ['image', '🖼️', '图像', 0], ['code', '💻', '代码', 4],
@@ -891,6 +891,7 @@ async function api(req, res, url) {
       projectsDir: PROJECTS_DIR,
       platform: process.platform,
       workbenchTest,
+      agentLab,
       inApp: process.env.CLAWCHAT_APP === '1',
       restartPending: pendingRestart,
       updateRollback, // 上次升级后新版本没能启动，已经退回原来的版本：{ from, to, fromVersion, toVersion }
@@ -1020,7 +1021,7 @@ async function api(req, res, url) {
     }
   }
   if (parts[0] === 'app') {
-    if (method === 'GET' && !parts[1]) return send(res, 200, { ...(await appInfo()), dataDir: DATA_DIR, projectsDir: PROJECTS_DIR });
+    if (method === 'GET' && !parts[1]) return send(res, 200, { ...(await appInfo()), agentLab, dataDir: DATA_DIR, projectsDir: PROJECTS_DIR });
     if (method === 'POST' && parts[1] === 'approval-mode' && !parts[2]) {
       const { mode } = (await readBody(req)) || {};
       if (mode !== 'manual' && mode !== 'auto') return send(res, 400, { error: tr('审批模式无效') });
@@ -1029,6 +1030,7 @@ async function api(req, res, url) {
       return send(res, 200, { mode });
     }
     if (method === 'POST' && parts[1] === 'desktop-workspaces' && bundledBuild && process.platform === 'darwin') {
+      if (agentLab) throw httpError(403, tr('隔离版不连接桌面工作区。'));
       saveConfig({ codexDesktopIndex: true });
       const script = path.join(ROOT, 'scripts', 'connect-harness-desktop.mjs');
       const harness = await new Promise((resolve) =>
@@ -1597,13 +1599,14 @@ async function api(req, res, url) {
         const u = id ? await sessionUsage(a, id) : null;
         sessions[a] = { has: !!id, busy: hub.runs.has(hub.key(room.id, a)), images: u?.images || 0, used: u?.used || 0, window: u?.window || 0 };
         if (AGENTS[a]?.engine === 'codex') {
-          if (process.platform === 'darwin' && codexDesktopThreadUrl(id)) sessions[a].openCodex = true;
+          if (!agentLab && process.platform === 'darwin' && codexDesktopThreadUrl(id)) sessions[a].openCodex = true;
           if (hub.codexWriterHeld(room.id, a, id)) sessions[a].codexWriterHeld = true;
         }
       }
       return send(res, 200, { sessions, handoffs: hub.handoffQueue(room.id) });
     }
     if (sub === 'open-codex' && method === 'POST') {
+      if (agentLab) throw httpError(403, tr('隔离版不连接桌面工作区。'));
       if (process.platform !== 'darwin') return send(res, 403, { error: tr('请在 Mac 本机打开 Codex') });
       const { agent } = await readBody(req);
       if (!room.members.includes(agent) || AGENTS[agent]?.engine !== 'codex') return send(res, 400, { error: tr('群里没有这位') });
@@ -1817,7 +1820,7 @@ server.listen(PORT, HOST, () => {
   wechat.start(readConfig().wechat);
   // 用量一变就推给网页；启动时先从最近的 Codex 会话里读一次 ChatGPT 的余量
   onUsageChange((usage) => hub.emit('event', { type: 'usage', usage }));
-  seedCodexUsage();
+  seedCodexUsage(agentLab ? path.join(DATA_DIR, 'codex') : undefined);
   // 传上来、最后没发出去的图片：启动一分钟后清一次（放了一天以上的）
   setTimeout(() => {
     try {
