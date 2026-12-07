@@ -319,3 +319,55 @@ test('iLink 发送原生视频，文档和音频按普通附件发送并保留�
   await assert.rejects(api.sendMedia(account, 'reply-context', { kind: 'voice', name: 'voice.silk', bytes: raw }, signal, () => true), /媒体类型无效/);
   assert.equal(globalThis.fetch.mock.callCount(), calls);
 });
+
+test('同群桌面私聊不清微信回传上下文，公开发言仍清空且私聊零外泄', async (t) => {
+  const store = new Store();
+  const room = store.createRoom({ name: '微信上下文', members: ['gpt', 'dsh'], cwd: data, permission: 'readonly', collab: false });
+  const calls = [];
+  const hub = new Hub(store, { run(agent, opts) {
+    const { promise, resolve } = Promise.withResolvers();
+    calls.push({ agent, prompt: opts.prompt, finish: resolve });
+    return { done: promise, kill() { resolve({ ok: false, error: '已停止', steps: [], session: null }); } };
+  } });
+  const sent = [];
+  const account = { botId: 'bot', userId: 'wx-owner', token: 'fixture-token', baseUrl: ILINK_BASE, roomId: room.id, cursor: '' };
+  const bridge = new WeChatBridge({ hub, store, agentName: (id) => AGENTS[id].name, saveAccount() {}, api: {
+    updates: (_account, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({}), { once: true })),
+    send: async (_account, context, text) => { sent.push([context, text]); return { ret: 0 }; },
+  } });
+  hub.on('event', (event) => bridge.onHubEvent(event));
+  const until = async (condition) => { for (let i = 0; i < 200 && !condition(); i++) await delay(10); assert.ok(condition(), '等待微信回传超时'); };
+  t.after(() => { bridge.close(); hub.shutdown(); });
+  bridge.start(account);
+  const receive = (id, token, text) => {
+    bridge.receive(account, { message_type: 1, message_id: id, from_user_id: account.userId, context_token: token, item_list: [{ type: 1, text_item: { text } }] });
+    return store.getMessages(room.id).findLast((m) => m.from === 'user').wechatOrigin;
+  };
+  const firstOrigin = receive('wx-1', 'ctx-1', '@ChatGPT 帮我看下今天的排期');
+  await until(() => calls.length === 1);
+  // 同群本机用户的私聊、同事的私聊都不算公开发言：不能清掉这次微信回传的上下文
+  hub.post(room.id, { from: 'user', dm: 'gpt', text: '桌面私聊：别发到微信' });
+  hub.post(room.id, { from: 'dsh', pm: 'gpt', text: '同事私聊：也别发出去' });
+  hub.post(room.id, { from: 'user', pm: 'gpt', text: '转述的私聊：同样别发' });
+  await delay(20);
+  calls[0].finish({ ok: true, text: '公开回答：今天的排期已经看过', steps: [], session: 'gpt-s' });
+  await until(() => sent.length === 1);
+  assert.deepEqual(sent, [['ctx-1', 'ChatGPT：公开回答：今天的排期已经看过']]);
+  assert.ok(firstOrigin);
+  assert.ok(!sent.some(([, text]) => /别发到微信|也别发出去|同样别发/.test(text)), '私聊内容零外泄');
+  // 同群公开发言仍然清空上下文：迟到的回复不能再外发
+  const secondOrigin = receive('wx-2', 'ctx-2', '@ChatGPT 再看下明天');
+  await until(() => calls.length === 2);
+  hub.post(room.id, { from: 'user', text: '桌面上的公开发言' });
+  await delay(20);
+  calls[1].finish({ ok: true, text: '公开回答：明天也看过了', steps: [], session: 'gpt-s' });
+  await delay(80);
+  assert.notEqual(secondOrigin, firstOrigin);
+  assert.equal(sent.length, 1, '公开发言后原微信上下文已清空，回复不外发');
+  // 新的微信消息重新建立上下文后照常回传
+  receive('wx-3', 'ctx-3', '@ChatGPT 后天呢');
+  await until(() => calls.length === 3);
+  calls[2].finish({ ok: true, text: '公开回答：后天也排上了', steps: [], session: 'gpt-s' });
+  await until(() => sent.length === 2);
+  assert.deepEqual(sent.at(-1), ['ctx-3', 'ChatGPT：公开回答：后天也排上了']);
+});

@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 
 // 还原浏览器的两次布局：ResizeObserver 得到新输入区高度时，滚动区仍报告上一帧的尺寸。
 const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
-const track=app.match(/function trackChrome\(\) \{[\s\S]*?\n\}/)[0];
+const follow=app.match(/function followsBottom\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+const track=app.match(/function trackChrome\(\) \{[\s\S]*?\n\}/)[0]+'\n'+follow;
 function mount(gap=0) {
   const style=()=>{const v=new Map();return {setProperty:(k,a)=>v.set(k,a),removeProperty:k=>v.delete(k),getPropertyValue:k=>v.get(k)}};
   const roof={offsetHeight:48},chat={style:style(),clientHeight:900}, head={offsetHeight:52};
@@ -44,6 +45,62 @@ test('同一帧内连续增高，贴底意图延续至最后一次布局',()=>{
   const b=mount();b.sync();b.scroller.clientHeight=654;
   b.composer.offsetHeight=270;b.sync();b.frame();
   assert.equal(b.scroller.scrollHeight-b.scroller.scrollTop-b.scroller.clientHeight,0);
+});
+
+
+// WebKit 整体替换消息列表时会先归零滚动位置。将真实重绘放在输入区增高和下一帧之间。
+function redrawFixture() {
+  const b = mount();
+  const s = b.scroller;
+  // 浏览器会把超出可滚动范围的赋值截在底部。
+  let top = s.scrollTop;
+  Object.defineProperty(s, 'scrollTop', {
+    get:()=>top, set:value=>{ top=Math.max(0,Math.min(value,s.scrollHeight-s.clientHeight)); },
+  });
+  const list = [{ seq: 121 }];
+  const row = { dataset:{seq:'121'}, getBoundingClientRect:()=>({ top:4200-s.scrollTop, bottom:5000-s.scrollTop }) };
+  const box = { set innerHTML(_) { s.scrollTop = 0; }, querySelectorAll:()=>[row], querySelector:()=>row };
+  s.getBoundingClientRect = () => ({ top:0 });
+  b.S.rendered = { key:b.S.current, from:0 };
+  b.S.pinned = true;
+  const functions = ['readerAnchor','restoreReaderAnchor','renderMessages','nearBottom','scrollToBottom','keepBottom'];
+  const code = functions.map(name=>app.match(new RegExp('^function '+name+'\\([^\\n]*\\) \\{[\\s\\S]*?^\\}', 'm'))[0]).join('\n');
+  const scope = { S:b.S, $:id=>({'#scroller':s,'#messages':box,'#chat':b.chat})[id],
+    PAGE:80, currentConv:()=>({key:b.S.current}), convMessages:()=>list, roomEvents:{filtered:()=>false},
+    document:{}, CSS:{escape:String}, boundsOf:()=>({}), earlierHtml:()=>'', messageRange:()=>'',
+    liveAnchor:()=>null, restoreEditor(){}, refreshFind(){}, hydrateOpenSteps(){} };
+  vm.runInNewContext(code+'\n'+follow, scope);
+  return {...b, box, paint:()=>scope.keepBottom(scope.renderMessages)};
+}
+
+test('输入区增高和下一帧之间整段重绘，继续跟随最新消息',()=>{
+  const f=redrawFixture();
+  f.sync();
+  f.scroller.clientHeight=654;
+  f.paint();
+  assert.equal(f.scroller.scrollTop,4346);
+  f.frame();
+  assert.equal(f.scroller.scrollTop,4346);
+});
+
+for (const duringLayout of [false,true]) test('滚动事件还没更新旧贴底标记，重画不能抢走刚上翻的行 · '+duringLayout,()=>{
+  const f=redrawFixture();
+  if(duringLayout){ f.sync(); f.scroller.clientHeight=654; }
+  f.scroller.scrollTop-=75;
+  const top=f.scroller.scrollTop;
+  f.paint();
+  if(duringLayout) f.frame();
+  assert.equal(f.scroller.scrollTop,top);
+  assert.equal(f.S.pinned,false);
+});
+
+test('阅读行随索引更新移除时保留重绘前位置',()=>{
+  const f=redrawFixture();
+  f.S.pinned=false;
+  f.scroller.scrollTop=1273;
+  f.box.querySelector=()=>null;
+  f.paint();
+  assert.equal(f.scroller.scrollTop,1273);
 });
 
 test('消息头每行居中，普通、警示与旧版胶囊共用尺寸和玻璃底',()=>{
@@ -137,4 +194,12 @@ test('搜索、筛选和窄窗选择器共用起点与高度，滚动区和历�
     assert.ok(css.split('#r13-filters:not([hidden]) ~ #'+id+' {')[1].split('}')[0].includes('var(--filter-bottom)'));
   }
   assert.match(css,/@media\(max-width:760px\)[\s\S]*?\.r13-topic-select \{display:block/);
+});
+
+test('焦点交还给聊天区时只取消容器的蓝框，保留控件焦点提示', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  assert.match(html, /<div id="scroller" tabindex="-1">/);
+  assert.match(css, /#scroller\[tabindex="-1"\]:focus-visible\s*\{\s*box-shadow:\s*none;/);
+  assert.match(css, /^:focus-visible\s*\{[^}]*box-shadow:\s*0 0 0/m);
 });

@@ -56,9 +56,37 @@ final class ChatWindow: NSWindow {
     }
 }
 
+// WKWebView 的 File 会隐去绝对路径。只在用户亲自选取或拖入时，将这次选择交给本机服务。
+final class ChatWebView: WKWebView {
+    let selectionDir = FileManager.default.temporaryDirectory.appendingPathComponent("cc-videos-" + UUID().uuidString, isDirectory: true)
+
+    func recordSelection(_ urls: [URL]) {
+        guard url?.host == "127.0.0.1" else { return }
+        let file = selectionDir.appendingPathComponent("selection.json")
+        let paths = urls.prefix(20).filter(\.isFileURL).map(\.path)
+        let nonce = UUID().uuidString
+        do {
+            try FileManager.default.createDirectory(at: selectionDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let data = try JSONSerialization.data(withJSONObject: ["nonce": nonce, "paths": paths])
+            try data.write(to: file, options: .atomic)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+                if (try? Data(contentsOf: file)) == data { try? FileManager.default.removeItem(at: file) }
+            }
+        } catch { try? FileManager.default.removeItem(at: file) }
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        recordSelection(urls)
+        let accepted = super.performDragOperation(sender)
+        if !accepted { recordSelection([]) }
+        return accepted
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     var window: ChatWindow!
-    var webView: WKWebView!
+    var webView: ChatWebView!
     let dragView = DragView()
     var server: Process?
     let port = agentLab ? 17546 : managerWorkTest ? 17427 : workbenchTest ? 17317 : (Int(ProcessInfo.processInfo.environment["CLAWCHAT_PORT"] ?? "") ?? 7317)
@@ -86,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         UNUserNotificationCenter.current().delegate = self
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "clawchat")
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = ChatWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
@@ -211,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func applicationWillTerminate(_ notification: Notification) {
         quitting = true
+        if let dir = webView?.selectionDir { try? FileManager.default.removeItem(at: dir) }
         if let p = server, p.isRunning {
             p.terminate()
             p.waitUntilExit()
@@ -299,6 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             env["CLAWCHAT_PROJECTS"] = dataURL.appendingPathComponent("projects").path
         }
         env["CLAWCHAT_PORT"] = String(port)
+        env["CLAWCHAT_VIDEO_SELECTION"] = webView.selectionDir.path
         if agentLab { env["CLAWCHAT_CODEX_DESKTOP_INDEX"] = "0" }
         env["CLAWCHAT_APP"] = "1" // 告诉服务它在应用里运行：在线升级后由脚本重新打包并重开应用
         if let bundledBuild {
@@ -486,6 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         if !parameters.allowsMultipleSelection { panel.allowedContentTypes = [.image] }
         panel.prompt = L("发送", "Send")
         panel.beginSheetModal(for: window) { resp in
+            if parameters.allowsMultipleSelection { self.webView.recordSelection(resp == .OK ? panel.urls : []) }
             completionHandler(resp == .OK ? panel.urls : nil)
         }
     }

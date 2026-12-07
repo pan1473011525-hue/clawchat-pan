@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { request as httpRequest } from 'node:http';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import video from '../public/local-video.cjs';
 import { antigravityProjectMetadata } from '../lib/desktop-antigravity.js';
 import { codexDesktopThreadUrl, findCodexDesktopProject, linkCodexDesktopThread } from '../lib/desktop-codex.js';
 
@@ -149,6 +150,29 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
   assert.equal((await request(`/api/rooms/${another.id}/attachments/${file.id}`)).status, 404);
 
+  // 走真实回环路由和假引擎。只读原件，不把本机引用暴露给普通附件下载。
+  const movieName = '项目 样片.MP4';
+  const movie = path.join(primary, movieName);
+  const sampleBytes = Buffer.from('offline-video');
+  fs.writeFileSync(movie, sampleBytes);
+  const selected = new File([sampleBytes], movieName, { lastModified: Math.trunc(fs.statSync(movie).mtimeMs) });
+  const summary = await video.describe(selected);
+  const ref = await json(url + '/video-references', 'POST', summary);
+  assert.ok(ref.localVideo);
+  assert.equal(JSON.stringify(ref).includes(primary), false);
+  assert.equal((await request(url + '/attachments/' + ref.id)).status, 404);
+  assert.equal((await request('/api/rooms/' + another.id + '/messages', 'POST', { files: [ref.id] })).status, 400);
+  assert.equal((await request('/api/rooms/' + another.id + '/video-references', 'POST', { ...summary, path: movie })).status, 400);
+  fs.renameSync(movie, movie + '.bak');
+  const bad = await request(url + '/messages', 'POST', { text: '不应发送', files: [ref.id] });
+  assert.equal(bad.status, 400);
+  const error = await bad.json();
+  assert.equal(error.invalidVideoId, ref.id);
+  assert.match(error.error, /项目文件夹.*重新拖入/);
+  assert.ok(!(await json(url + '/messages')).messages.some(m => m.text === '不应发送'));
+  fs.renameSync(movie + '.bak', movie);
+  const valid = await json(url + '/video-references', 'POST', summary);
+
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WsAAAAASUVORK5CYII=', 'base64');
   assert.deepEqual((await json(url, 'PATCH', { avatar: { preset: 'film' } })).room.avatar, { preset: 'film' });
   assert.equal((await request(url, 'PATCH', { avatar: { preset: 'invalid' } })).status, 400);
@@ -161,7 +185,7 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
   const imageUpload = await request(`${url}/uploads`, 'POST', png, { 'content-type': 'image/png' });
   assert.equal(imageUpload.status, 201);
   const image = await imageUpload.json();
-  await json(`${url}/messages`, 'POST', { text: '@ChatGPT @Gemini @DeepSeek Harness 审批测试', files: [file.id], images: [image.id] });
+  await json(`${url}/messages`, 'POST', { text: '@ChatGPT @Gemini @DeepSeek Harness 审批测试', files: [file.id, valid.id], images: [image.id] });
   const approvals = await until('三个审批请求', async () => {
     const { permissions } = await json('/api/state');
     return permissions.length === 3 && permissions;
@@ -191,12 +215,14 @@ test('隔离实例：附件、成员工作区、原生续会话和手动／自�
   assert.equal(dsh.model, '["deepseek-official","deepseek-flash"]');
   assert.match(dsh.config, /additionalWritableRoots/);
   assert.ok(dsh.turns[0].includes(file.name));
+  assert.ok(dsh.turns[0].includes(movie));
   assert.equal(dsh.effort, 'low');
   assert.equal(dsh.images, 1);
   assert.equal(JSON.parse(fs.readFileSync(agyLog)).cwd, gemini);
   assert.ok(JSON.parse(fs.readFileSync(agyLog)).args.includes(harness));
   const calls = fs.readFileSync(rpcLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   const firstTurn = calls.find((m) => m.method === 'turn/start');
+  assert.ok(JSON.stringify(firstTurn.params.input).includes(movie));
   assert.deepEqual(firstTurn.params.sandboxPolicy.writableRoots, directories);
   assert.deepEqual(calls.find((m) => m.method === 'project/create').params.roots, [{ path: primary }]);
   assert.ok(calls.find((m) => m.method === 'thread/start').params.projectId);

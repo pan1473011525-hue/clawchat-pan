@@ -310,7 +310,7 @@ function renderManagerAttachments() {
   const files = managerUI.attachments;
   renderAttachmentTiles($('#manager-attachments'), files);
   storeSet('clawchat.managerAttachments', JSON.stringify(files.filter((file) => file.status === 'done')
-    .map(({ id, kind, name }) => ({ id, kind, name }))));
+    .map(({ id, kind, name, localVideo }) => ({ id, kind, name, ...(localVideo && { localVideo: true }) }))));
   updateManagerComposer();
 }
 
@@ -509,6 +509,10 @@ function initManagerBot() {
       renderManagerAttachments();
       await refreshManagerBot({ toEnd: true });
     } catch (err) {
+      if (err.invalidVideoId) {
+        markInvalidVideo(attachments, err);
+        renderManagerAttachments();
+      }
       toast(err.message);
     } finally {
       managerUI.sending = false;

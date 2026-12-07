@@ -106,6 +106,7 @@ async function api(method, url, body) {
   if (!res.ok) {
     const err = new Error(data.error || tr('请求失败（{status}）', { status: res.status }));
     err.status = res.status;
+    if (data.invalidVideoId) err.invalidVideoId = data.invalidVideoId;
     throw err;
   }
   return data;
@@ -173,9 +174,6 @@ function trackChrome() {
   const boards = [$('#r13-workbench'), $('#dlg-archive')];
   const input = $('#input');
   const scroller = $('#scroller');
-  let pendingBottom = null;
-  const canFollow = pin => pin && pin.key === S.current && chat.clientHeight &&
-    scroller.scrollTop >= Math.min(pin.top, scroller.scrollHeight - scroller.clientHeight) - 2 && !liveAnchor();
   const sync = () => {
     // 浮窗固定顶边，只用可见审批条的位置限制列表高度。切到侧栏或总管时解除限制。
     const permit = !approval.hidden && approval.getBoundingClientRect();
@@ -185,7 +183,7 @@ function trackChrome() {
     }
     if (!chat.clientHeight) return;
     // 先读旧的滚动边界，再写新高度。已经向上读了几行也不应被审批条拽到底。
-    const stay = (nearBottom(2) && !liveAnchor()) || canFollow(pendingBottom);
+    const stay = followsBottom();
     chat.style.setProperty('--head-h', `${head.offsetHeight}px`);
     // 键盘弹出时，先压缩伙伴区。按固定行占用的高度为多行草稿留出滚动区。
     const fixed = composer.scrollHeight - roof.offsetHeight - input.offsetHeight;
@@ -199,13 +197,13 @@ function trackChrome() {
     if (chat.style.getPropertyValue('--composer-h') !== height) {
       const pin = { key:S.current, top:scroller.scrollTop };
       chat.style.setProperty('--composer-h', height);
-      if (pendingBottom) cancelAnimationFrame(pendingBottom.frame);
+      if (S.pendingBottom) cancelAnimationFrame(S.pendingBottom.frame);
       // 留白可能下一帧才生效。相邻的高度变化沿用原贴底意图，切群、向上读或展开过程则取消。
-      pendingBottom = stay ? pin : null;
+      S.pendingBottom = stay ? pin : null;
       if (stay) pin.frame = requestAnimationFrame(() => {
-        if (pendingBottom !== pin) return;
-        pendingBottom = null;
-        if (canFollow(pin)) scrollToBottom();
+        if (S.pendingBottom !== pin) return;
+        if (pin.key === S.current && chat.clientHeight && followsBottom()) scrollToBottom();
+        S.pendingBottom = null;
       });
     }
     updateScrollbar();
@@ -3046,7 +3044,9 @@ function refreshImageGroups(conv, id) {
 
 function filesHtml(apiRoot, files) {
   if (!files?.length) return '';
-  return `<div class="msg-files">${files.map((file) => `<a class="msg-file" href="${apiRoot}/attachments/${encodeURIComponent(file.id)}" download="${esc(file.name)}" title="${esc(file.name)}">${FILE_ICON}<span>${esc(file.name)}</span></a>`).join('')}</div>`;
+  return `<div class="msg-files">${files.map((file) => file.localVideo
+    ? `<span class="msg-file" title="${esc(file.name)}">${FILE_ICON}<span>${esc(file.name)}</span><small>${tr('本机引用')}</small></span>`
+    : `<a class="msg-file" href="${apiRoot}/attachments/${encodeURIComponent(file.id)}" download="${esc(file.name)}" title="${esc(file.name)}">${FILE_ICON}<span>${esc(file.name)}</span></a>`).join('')}</div>`;
 }
 
 const FILE_ICON = uiIcon('file', 16);
@@ -3218,13 +3218,16 @@ function messageRange(conv, list, start, end = list.length) {
   return parts.join('');
 }
 
-function renderMessages() {
+function renderMessages(follow = false) {
   if (roomEvents.filtered()) return roomEvents.paintFiltered();
   const conv = currentConv();
   if (!conv) return;
   const list = convMessages(conv);
   const same = S.rendered?.key === conv.key;
-  const anchor = same && !S.pinned ? readerAnchor() : null;
+  // 和外层的贴底决定互斥。滚动事件可能还没送到，不能再依据上一帧的 S.pinned 跳过锚点。
+  const reading = same && !follow;
+  const oldTop = reading && $('#scroller').scrollTop;
+  const anchor = reading && readerAnchor();
   const recent = Math.max(0, list.length - PAGE);
   const from = same ? Math.min(S.rendered.from, recent) : recent;
   S.rendered = { key: conv.key, from };
@@ -3234,7 +3237,10 @@ function renderMessages() {
   restoreEditor(typing);
   refreshFind();
   hydrateOpenSteps();
-  restoreReaderAnchor(anchor);
+  if (reading) {
+    S.pinned = false;
+    if (!restoreReaderAnchor(anchor)) $('#scroller').scrollTop = oldTop;
+  }
 }
 
 function refreshArchivedReader(wasArchived) {
@@ -4034,12 +4040,21 @@ function nearBottom(slack = 140) {
 function scrollToBottom() {
   const s = $('#scroller');
   s.scrollTop = s.scrollHeight;
+  S.pinned = true;
+}
+
+// 输入区变高和索引重绘可能落在同一帧。只有同一会话、仍停在原底部时才延续贴底。
+function followsBottom() {
+  if (liveAnchor()) return false;
+  if (nearBottom(2)) return true;
+  const pin = S.pendingBottom, s = $('#scroller');
+  return !!pin && pin.key === S.current && s.scrollTop >= Math.min(pin.top, s.scrollHeight - s.clientHeight) - 2;
 }
 
 function keepBottom(fn) {
-  const near = nearBottom(2) && !liveAnchor(); // 重绘已有内容时，保留手动阅读位置
-  fn();
-  if (near) scrollToBottom();
+  const follow = followsBottom();
+  fn(follow);
+  if (follow) scrollToBottom();
 }
 
 // ---------------- 状态与事件 ----------------
@@ -4253,7 +4268,7 @@ function saveAttachDrafts() {
   const all = [...S.attachDrafts];
   if (S.current && S.attachments.length) all.push([S.current, S.attachments]); // 正在看的这个会话也存：粘了图没切走就关掉，下次也还在
   for (const [key, list] of all) {
-    const done = list.filter((a) => a.status === 'done' && a.id).map((a) => ({ id: a.id, roomId: a.roomId, ...(a.kind === 'file' ? { kind: 'file', name: a.name } : {}) }));
+    const done = list.filter((a) => a.status === 'done' && a.id).map((a) => ({ id: a.id, roomId: a.roomId, ...(a.kind === 'file' ? { kind: 'file', name: a.name } : {}), ...(a.localVideo && { localVideo: true }) }));
     if (done.length) out[key] = done;
   }
   storeSet('clawchat.attachDrafts', JSON.stringify(out));
@@ -4386,6 +4401,7 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
   if (c?.dm && !S.openedDms.has(key)) S.openedDms.set(key, Date.now());
   const switching = S.current !== key;
   if (switching) {
+    S.pendingBottom = null;
     if (S.rendered?.key === S.current && !S.pinned) {
       const anchor = readerAnchor();
       if (anchor) readerPositions.set(S.current, { anchor, from: S.rendered.from });
@@ -4610,7 +4626,7 @@ function onMessage(roomId, m) {
     renderTargets(conv.room, conv.dm);
   }
   if (!roomEvents.filtered() && list && !historical && conv && conv.roomId === roomId && inConv(conv, m)) {
-    const near = nearBottom() || m.from === 'user';
+    const near = m.from === 'user' || followsBottom();
     if (!near && m.from !== 'system') S.newBelow = (S.newBelow || 0) + 1;
     const shown = convMessages(conv);
     const tpl = document.createElement('template');
@@ -4869,12 +4885,16 @@ function renderAttachmentTiles(box, attachments) {
     .map(
       (a, i) => `<div class="att ${a.kind === 'file' ? 'att-file ' : ''}${a.status}${a.fresh ? ' enter' : ''}">
         ${a.kind === 'file' ? `<span class="att-file-name" title="${esc(a.name)}">${FILE_ICON}<span>${esc(a.name)}</span></span>` : `<img src="${esc(a.url)}" alt="">`}
-        ${a.status === 'uploading' ? `<span class="att-state">${tr('上传中…')}</span>` : a.status === 'error' ? `<span class="att-state" title="${esc(a.error)}">${tr('失败')}</span>` : ''}
+        ${a.localVideo ? videoTileState(a, i) : a.status === 'uploading' ? `<span class="att-state">${tr('上传中…')}</span>` : a.status === 'error' ? `<span class="att-state" title="${esc(a.error)}">${tr('失败')}</span>` : ''}
         <button type="button" class="att-remove" data-i="${i}" title="${tr('移除')}">×</button>
       </div>`,
     )
     .join(''));
   for (const a of attachments) a.fresh = false; // 进场动画只播一次
+  for (const b of box.querySelectorAll('[data-video-retry]')) {
+    const item = attachments[Number(b.dataset.videoRetry)];
+    b.onclick = () => item.retry?.();
+  }
 }
 
 function renderAttachments() {
@@ -5002,11 +5022,54 @@ async function prepareImage(file) {
   return { body: blob, type: 'image/jpeg' };
 }
 
+function videoTileState(a, i) {
+  if (a.status === 'error' && a.retry) return `<button type="button" class="att-state" data-video-retry="${i}" title="${esc(a.error)}">${tr('重新选择原视频')}</button>`;
+  const label = a.status === 'uploading' ? tr('检查原视频…') : a.status === 'error' ? tr('请重新拖入') : tr('本机引用');
+  return `<span class="att-state" title="${esc(a.error || tr('移动或删除原视频后，引用会失效。'))}">${label}</span>`;
+}
+
+function markInvalidVideo(attachments, err) {
+  if (!err.invalidVideoId) return;
+  const item = attachments.find(a => a.id === err.invalidVideoId);
+  if (item) Object.assign(item, { localVideo: true, status: 'error', error: err.message, id: null });
+}
+
+async function attachLocalVideo(file, att, apiRoot, render, sample) {
+  att.status = 'uploading';
+  att.retry = null;
+  try {
+    const pick = !!sample;
+    sample ||= await ClawChatLocalVideo.describe(file);
+    const data = await api('POST', apiRoot + '/video-references', { ...sample, pick });
+    Object.assign(att, { id: data.id, name: data.name, status: 'done', error: '' });
+  } catch {
+    att.status = 'error';
+    att.error = att.roomId ? tr('无法读取原视频。请把视频移到当前群的项目文件夹，再重新拖入。')
+      : tr('无法读取原视频。请把视频移到本机可读取的文件夹，再重新拖入。');
+    if (IS_WIN && sample) att.retry = () => {
+      attachLocalVideo(null, att, apiRoot, render, sample);
+      render();
+    };
+    toast(att.error, 6000);
+  } finally { render(); }
+}
+
 function uploadChatAttachments(files, attachments, apiRoot, render, roomId) {
+  // 移动到可读目录重拖同名视频时替换失败项，不让旧错误挡住重试。
+  for (const file of files) {
+    const index = attachments.findIndex(a => a.localVideo && a.status === 'error' && a.name.normalize() === file.name.normalize());
+    if (index >= 0) attachments.splice(index, 1);
+  }
   for (const file of files.slice(0, 20 - attachments.length)) {
-    const image = !!imageType(file);
+    const video = isLocalHost() && (ClawChatLocalVideo.videoName(file.name) || file.type?.startsWith('video/'));
+    const image = !video && !!imageType(file);
     const att = { kind: image ? 'image' : 'file', name: file.name, url: image ? URL.createObjectURL(file) : '', status: 'uploading', id: null, error: '', roomId, fresh: true };
     attachments.push(att);
+    if (video) {
+      att.localVideo = true;
+      attachLocalVideo(file, att, apiRoot, render);
+      continue;
+    }
     const payload = image ? prepareImage(file) : Promise.resolve({ body: file, type: file.type || 'application/octet-stream' });
     payload.then(({ body, type }) => fetch(`${apiRoot}/${image ? 'uploads' : 'attachments'}`, {
       method: 'POST', headers: { 'content-type': type, 'x-clawchat': '1', ...(!image && { 'x-clawchat-filename': encodeURIComponent(file.name) }) }, body,
@@ -5041,7 +5104,7 @@ function addFiles(files) {
 
 function updateSendButton() {
   const hasText = !!$('#input').value.trim();
-  const uploading = S.attachments.some((a) => a.status === 'uploading');
+  const uploading = S.attachments.some((a) => a.status === 'uploading' || (a.localVideo && a.status === 'error'));
   const ready = S.attachments.some((a) => a.status === 'done');
   $('#btn-send').disabled = uploading || (!hasText && !ready && !reading.ready());
 }
@@ -5163,6 +5226,7 @@ async function sendMessage() {
     for (const a of kept) if (a.url?.startsWith('blob:')) URL.revokeObjectURL(a.url);
   } catch (err) {
     const active = S.current === conv.key;
+    if (err.invalidVideoId) markInvalidVideo(kept, err);
     const current = active ? el.value : S.drafts[conv.key];
     const restored = [raw, current].filter(Boolean).join('\n');
     retryDraft.set(conv.key, { signature, clientId });

@@ -36,6 +36,7 @@ import { WeChatBridge } from './lib/wechat.js';
 import { allTodos, roomTodos, actOnTodo, approvedSendDraft } from './lib/manager-todos.js';
 import { ManagerBot } from './lib/manager-bot.js';
 import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readChatImage, saveAttachment } from './lib/attachments.js';
+import { readVideo, referenceVideo } from './lib/local-video.js';
 import { agentWorkspace, archiveGroupMessage, roomForAgent, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
 import { imageGroupRecords } from './lib/image-groups.js';
@@ -201,6 +202,54 @@ async function receiveAttachment(dir, req) {
   return saveAttachment(dir, name, type, data);
 }
 
+// Edge/Chrome 不提供所选文件的绝对路径。用户明确点“重新选择原视频”后才打开系统对话框。
+function pickWindowsVideo() {
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.CheckFileExists = $true
+$dialog.Multiselect = $false
+$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 }
+try {
+  $owner.Show(); $owner.Activate()
+  if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.FileName))
+  }
+} finally { $dialog.Dispose(); $owner.Dispose() }`;
+  return new Promise(resolve => {
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    execFile('powershell.exe', ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+      { timeout: 120000 }, (err, data) => resolve(err || !data.trim() ? '' : Buffer.from(data.trim(), 'base64').toString('utf8')));
+  });
+}
+
+function videoError(manager, id) {
+  const err = httpError(400, manager
+    ? tr('无法读取原视频。请把视频移到本机可读取的文件夹，再重新拖入。')
+    : tr('无法读取原视频。请把视频移到当前群的项目文件夹，再重新拖入。'));
+  if (id) err.invalidVideoId = id;
+  return err;
+}
+
+async function receiveVideo(dir, req, room) {
+  const body = await readBody(req);
+  let selected;
+  if (body?.pick === true && IS_WIN) {
+    const source = await pickWindowsVideo();
+    if (!source) throw videoError(!room);
+    selected = [source];
+  }
+  const file = referenceVideo(dir, body, room ? workspaceRoots(room) : [], selected);
+  if (!file) throw videoError(!room);
+  return file;
+}
+
+function messageAttachment(dir, id, manager = false) {
+  const ref = readVideo(dir, id);
+  if (ref === null) throw videoError(manager, id);
+  return ref?.file ?? readAttachment(dir, id);
+}
+
 function sendAttachment(res, dir, id) {
   const file = readAttachment(dir, id);
   if (!file) return send(res, 404, { error: tr('附件找不到了') });
@@ -222,7 +271,7 @@ function managerMessageAttachments(body) {
     throw httpError(400, tr('一条消息最多可以添加 20 个附件。'));
   }
   const images = [...new Set(imageIds)].map((id) => readChatImage(dir, id));
-  const files = [...new Set(fileIds)].map((id) => readAttachment(dir, id));
+  const files = [...new Set(fileIds)].map((id) => messageAttachment(dir, id, true));
   if (images.some((image) => !image)) throw httpError(400, tr('有图片没上传成功，请重新添加'));
   if (files.some((file) => !file)) throw httpError(400, tr('有附件没上传成功，请重新添加'));
   return { images: images.map(({ id, type }) => ({ id, type })), files };
@@ -959,6 +1008,9 @@ async function api(req, res, url) {
     if (method === 'GET' && parts[1] === 'avatar' && parts.length === 2) {
       return sendPrivateAvatar(res, manager.avatarFile(url.searchParams.get('v')));
     }
+    if (parts[1] === 'video-references' && method === 'POST' && parts.length === 2) {
+      return send(res, 201, await receiveVideo(store.managerUploadsDir(), req));
+    }
     if (parts[1] === 'attachments' || parts[1] === 'uploads') {
       const dir = store.managerUploadsDir();
       const image = parts[1] === 'uploads';
@@ -1507,7 +1559,7 @@ async function api(req, res, url) {
         }
         images.push({ id, type: MIME[path.extname(id)] });
       }
-      const files = [...new Set(Array.isArray(body.files) ? body.files.slice(0, 20) : [])].map((id) => readAttachment(store.uploadsDir(room.id), id));
+      const files = [...new Set(Array.isArray(body.files) ? body.files.slice(0, 20) : [])].map((id) => messageAttachment(store.uploadsDir(room.id), id));
       if (files.some((file) => !file)) return send(res, 400, { error: tr('有附件没上传成功，请重新添加') });
       if (!text && !images.length && !files.length) return send(res, 400, { error: tr('消息是空的') });
       if (body.dm != null && (!AGENTS[body.dm] || !room.members.includes(body.dm))) {
@@ -1551,6 +1603,7 @@ async function api(req, res, url) {
       return send(res, 200, { ok: true });
     }
     if (sub === 'uploads' && !parts[3] && method === 'POST') return send(res, 201, await saveUpload(store.uploadsDir(room.id), req));
+    if (sub === 'video-references' && !parts[3] && method === 'POST') return send(res, 201, await receiveVideo(store.uploadsDir(room.id), req, room));
     if (sub === 'attachments') {
       if (!parts[3] && method === 'POST') return send(res, 201, await receiveAttachment(store.uploadsDir(room.id), req));
       if (parts[3] && method === 'GET') return sendAttachment(res, store.uploadsDir(room.id), parts[3]);
@@ -1782,7 +1835,7 @@ const server = http.createServer(async (req, res) => {
     return serveStatic(res, url.pathname);
   } catch (err) {
     if (!err.status) console.error('[clawchat] 接口出错', req.method, url?.pathname || '', err.stack || err.message);
-    if (!res.headersSent) send(res, err.status || 500, { error: err.message });
+    if (!res.headersSent) send(res, err.status || 500, { error: err.message, invalidVideoId: err.invalidVideoId });
   }
 });
 

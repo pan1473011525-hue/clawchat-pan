@@ -617,6 +617,8 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .model-more .chip-stack .avatar { width: 18px; height: 18px; }
 
 #scroller { flex: 1; overflow-y: auto; margin-block-end: var(--composer-h, 96px); padding: calc(var(--head-h, 52px) + 18px) var(--chat-inline) 12px; min-height: 0; -webkit-user-select: text; user-select: text; }
+/* 消息区接收控件撤下后的焦点。保留键盘滚动和内部按钮的焦点提示。 */
+#scroller[tabindex="-1"]:focus-visible { box-shadow: none; }
 .msg { display: flex; gap: var(--msg-gap, 10px); margin: 0 0 16px; align-items: flex-start; }
 .msg.live { margin-bottom: 12px; }
 .load-earlier { display: block; margin: 0 auto 14px; border: 0; background: none; color: var(--muted); font-size: 12px; padding: 4px 10px; border-radius: 8px; }
@@ -827,6 +829,8 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .msg.user .msg-files { justify-content: flex-end; }
 .msg-file { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 7px 10px; border-radius: 9px; background: var(--glass); color: var(--text); text-decoration: none; font-size: 13px; }
 .msg-file:hover { background: var(--fill-hover); }
+.msg-file small { flex: none; color: var(--muted); }
+button.att-state[data-video-retry] { border: 0; cursor: pointer; padding: 2px; text-decoration: underline; }
 .att.error { box-shadow: inset 0 0 0 2px var(--danger); }
 .att-state { position: absolute; inset: auto 0 0 0; font-size: 10px; text-align: center; background: rgba(0, 0, 0, 0.55); color: #fff; }
 .att-remove {
