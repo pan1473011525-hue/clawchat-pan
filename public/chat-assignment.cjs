@@ -103,10 +103,16 @@ const ChatAssignment = (() => {
     return raw.slice(offset);
   }
 
+  function shortStop(text) {
+    return /^(?:请)?(?:立即|马上)?(?:停止|停下|停掉|暂停|取消)[吧。！!\s]*$/u.test(String(text || '').trim());
+  }
+
   // 无接话人也能发送的纯控制句。问题、转述和附加任务仍走普通消息校验。
   function control(text, book) {
     const body = instruction(text, book).replace(/[吧。！!\s]+$/u, '');
-    if (/^(?:请|立即|马上)?(?:停止|停下|停掉|暂停|取消)(?:当前|正在执行的|这个|这项)?(?:任务|工作|执行|制作)?$/u.test(body)) return 'stop';
+    // 单独的“取消 / 暂停 / 停止”也可能是对上个问题的回答，不能据此中止全群。
+    if (/^(?:请)?(?:立即|马上)?(?:停止|停下|停掉|暂停|取消)(?:当前|正在执行的|这个|这项)?(?:任务|工作|执行|制作)$/u.test(body)) return 'stop';
+    if (shortStop(body) && /^\s*[@＠]/u.test(text)) return 'stop';
     if (/^(?:我)?(?:禁止|不准|不许|不再允许|不要|不允许|撤销|取消授权)(?:再)?(?:发布(?:成品)?|(?:替换|覆盖|修改|改写)(?:原片|原件|原图|源文件|原文件))(?:权限)?$/u.test(body)) return 'revoke';
     if (/^(?:取消|停止|暂停|先别|先不|不要|别再|不再|不用|禁止)(?:向我|微信|对外|再)?(?:外发|回传|发送|发到微信|发给我|发我|发图|传我|传给我)(?:[，,。；;]\s*(?:其[余他](?:照旧|不变)|继续(?:制作|执行|做|生成)|照常制作))?$/u.test(body)) return 'revoke';
   }
@@ -221,6 +227,6 @@ const ChatAssignment = (() => {
     const restore = (t) => t.replace(/\u0000(\d+)\u0000/g, (_, k) => codes[Number(k)]);
     return { masked: out, restore };
   }
-  return { everyone, baseAliases, directory, tokens, instruction, control, inspect, explicit, groupTargets, recipients, maskCode };
+  return { everyone, baseAliases, directory, tokens, instruction, control, shortStop, inspect, explicit, groupTargets, recipients, maskCode };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = ChatAssignment;

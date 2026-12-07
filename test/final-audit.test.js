@@ -312,3 +312,95 @@ test('08 独立回传、直接发布及第三方渠道始终受进程撤权保�
   for(const text of ['请回传文件','请制作并发给客户','请制作并立即发布','制作并通过 API 回传给客户'])
     assert.ok(attemptPermission(null,{text}).actions.some(a=>['send','publish'].includes(a)),text);
 });
+
+for (const answer of [
+  '当前要求和居中构图冲突。请您拍板，是改成偏左还是保留居中。',
+  '老板，收到。这条和居中构图冲突，请您决定。',
+  '收到，这条与当前的居中构图要求相冲突，请老板确认如何处理。',
+  '与原要求冲突，请您拍板。'+tag('再靠左一点','composition'),
+  'Which one do you want me to use?',
+  'This conflicts with the centered layout. Please decide which one to use.'
+]) test('稳定性 请示不能代替决定 '+answer,async t=>{
+  const f=fixture(t,{answer:()=>answer});f.seed();f.post('@ChatGPT 再靠左一点');await f.quiet();
+  assert.equal(f.work().version,1);assert.deepEqual(f.work().requirements??[],[]);
+});
+for(const answer of ['主体整体左移 2%，保留水印。请您确认标题需要加粗吗？',
+  '已将主体左移 2%。请您决定标题用黑色还是白色。'])test('稳定性 已落实修改并另问其他事项 '+answer,async t=>{
+  const f=fixture(t,{answer:()=>answer});f.seed();f.post('@ChatGPT 再靠左一点');await f.quiet();
+  assert.equal(f.work().version,2);assert.ok(f.work().requirements.some(r=>r.text==='再靠左一点'));
+});
+for (const word of ['取消','停止','暂停']) {
+  test('稳定性 单词按普通消息交给上次点名成员 '+word,async t=>{
+    const f=fixture(t,{answer:()=> '收到'});f.post('@Gemini 先问我');await f.quiet();
+    f.post(word);await f.quiet();
+    assert.deepEqual(f.calls.map(c=>c.agent),['gemini','gemini']);
+    assert.deepEqual(f.msgs().findLast(m=>m.from==='user').to,['gemini']);
+    assert.ok(f.calls.at(-1).prompt.includes(word));
+  });
+  test('稳定性 单词不会误停多个在途任务 '+word,async t=>{
+    const f=fixture(t);f.post('@Claude @ChatGPT 各说一句');await until(()=>f.calls.length===2);
+    f.post(word);assert.deepEqual(f.calls.map(c=>c.kills),[0,0]);assert.equal(f.calls.length,2);
+    f.post('@Claude 停止任务');assert.deepEqual(f.calls.filter(c=>c.kills).map(c=>c.agent),['claude']);
+    f.post('停止任务');assert.deepEqual(f.calls.map(c=>c.kills),[1,1]);
+  });
+}
+test('稳定性 明确停止或撤权仍属控制，转述、单词和疑问不误判',()=>{
+  for(const s of ['停止任务','取消当前工作','暂停正在执行的任务。','@Claude 停止','请立即停止任务']) assert.equal(assignment.control(s,book),'stop',s);
+  for(const s of ['暂停','取消。','停止！','请解释停止任务','停止任务吗？'])assert.equal(assignment.control(s,book),undefined,s);
+  assert.equal(assignment.control('取消回传，继续制作',book),'revoke');
+});
+test('稳定性 微信直连忙时单词不抢占，明确停止仍可达',async t=>{
+  const f=fixture(t),v=virtual(t,f);v.receive('1','@ChatGPT 说一句');await until(()=>f.calls.length===1);
+  v.receive('2','取消');await v.bridge.outgoing;assert.equal(f.calls[0].kills,0);
+  assert.match(v.sent.find(m=>m.token==='ctx-2').text,/稍后/);
+  v.receive('3','停止任务');await v.bridge.outgoing;assert.equal(f.calls[0].kills,1);
+});
+function legacyWrite(f,rows) {
+  const file=path.join(f.store.roomDir(f.room.id),'messages.jsonl');
+  let seq=f.msgs().length;
+  for (const m of rows) {
+    const msg={seq,ts:1700000000000+seq++,...m};
+    fs.appendFileSync(file,JSON.stringify(msg)+'\n');
+    if(!msg.dm&&!msg.pm&&msg.from!=='system') f.room.last={from:msg.from,ts:msg.ts,text:msg.text};
+  }
+  f.store.saveRooms();
+}
+function reopen(t,id) {
+  const store=new Store(),hub=new Hub(store);t.after(()=>hub.shutdown());
+  return {store,hub,room:store.getRoom(id),msgs:()=>store.getMessages(id)};
+}
+test('稳定性 回退后旧版新增公开单点名，再升级应接新成员且不改消息原文',async t=>{
+  const f=fixture(t,{answer:()=> '收到'});f.post('@Claude 最早的指令');await f.quiet();
+  legacyWrite(f,[{from:'user',text:'@Gemini 你来接着说。'}, {from:'user',text:'@ChatGPT @Claude 看看'},
+    {from:'user',text:'@所有人 讨论'}, {from:'user',text:'@Claude 私聊',dm:'claude'},
+    {from:'user',text:'@ChatGPT 代派',managerTaskId:'test'}, {from:'user',text:'@Claude 点击',imageAction:'variation'},
+    {from:'gpt',text:'迟到的结果'}]);
+  const file=path.join(f.store.roomDir(f.room.id),'messages.jsonl'),before=fs.readFileSync(file);
+  for(let i=0;i<2;i++)assert.deepEqual(reopen(t,f.room.id).hub.defaultTargets(f.room.id),['gemini']);
+  assert.deepEqual(fs.readFileSync(file),before);
+});
+test('稳定性 成员移除后再加入，旧版只写了群回复，不能恢复被清除的接话人',async t=>{
+  const f=fixture(t,{answer:()=> '收到'});f.post('@Claude 原消息');await f.quiet();
+  const members=f.room.members;
+  f.store.updateRoom(f.room.id,{members:['gpt','gemini']});f.store.updateRoom(f.room.id,{members});
+  legacyWrite(f,[{from:'gpt',text:'迟到的结果'}]);
+  assert.deepEqual(reopen(t,f.room.id).hub.defaultTargets(f.room.id),[]);
+});
+test('稳定性 旧版排除上次成员后不能把后续消息继续交给他',async t=>{
+  const f=fixture(t,{answer:()=> '收到'});f.post('@Claude 开始');await f.quiet();
+  legacyWrite(f,[{from:'user',text:'别让 @Claude 参与'}, {from:'gemini',text:'迟到回执'}]);
+  assert.deepEqual(reopen(t,f.room.id).hub.defaultTargets(f.room.id),[]);
+});
+test('稳定性 清空后保留记忆，彻底遗忘后重启不恢复旧成员',async t=>{
+  const f=fixture(t,{answer:()=> '收到'});f.post('@Claude 开始');await f.quiet();
+  f.hub.clearRoom(f.room.id,false);assert.deepEqual(reopen(t,f.room.id).hub.defaultTargets(f.room.id),['claude']);
+  f.hub.clearRoom(f.room.id,true);assert.deepEqual(reopen(t,f.room.id).hub.defaultTargets(f.room.id),[]);
+});
+for (const word of ['取消','停止','暂停'])test('稳定性 已建事项的两位成员不会因单词回复而换版停工 '+word,async t=>{
+  const f=fixture(t);
+  f.post('@ChatGPT @Claude 请各说一句');await until(()=>f.calls.length===2);
+  const before=structuredClone(f.state().roomWorks);
+  f.post(word);await delay(25);
+  assert.deepEqual(f.calls.map(c=>c.kills),[0,0]);assert.deepEqual(f.state().roomWorks,before);
+  f.post('停止任务');assert.deepEqual(f.calls.map(c=>c.kills),[1,1]);
+});

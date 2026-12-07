@@ -130,6 +130,10 @@ if (args[0] === 'agent' && args.includes('stdio')) {
       rules = msg.params._meta?.rules;
       sid = msg.params.sessionId || msg.params._meta.sessionId;
       dir = path.join(home, 'sessions', 'fake-workspace', sid);
+      if (msg.method === 'session/load' && scenario === 'busy-load') {
+        send({ id: msg.id, error: { code: -32603, message: 'Internal error', data: { details: `session "${sid}" is already owned by an active write handle` } } });
+        continue;
+      }
       if (msg.method === 'session/load' && !fs.existsSync(dir)) {
         send({ id: msg.id, error: { code: -32002, message: 'session not found' } });
         continue;
@@ -149,6 +153,10 @@ if (args[0] === 'agent' && args.includes('stdio')) {
       else effort = msg.params.value;
       send({ id: msg.id, result: { configOptions: config() } });
     } else if (msg.method === 'session/prompt') {
+      if (scenario === 'busy-prompt') {
+        send({ id: msg.id, error: { code: -32603, message: 'Internal error', data: { details: `session "${sid}" is already owned by an active write handle` } } });
+        continue;
+      }
       turn(msg).catch(() => process.exit(2));
     } else if (msg.method === '_x.ai/interject') {
       const text = msg.params.text;

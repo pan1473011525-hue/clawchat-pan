@@ -373,3 +373,15 @@ test('Grok 新会话回错编号，只清自己刚创建的目录', async () => 
   assert.equal(failed.session, null);
   assert.deepEqual(fs.readdirSync(group), [first.session]);
 });
+
+test('Grok 写锁 只对加载原会话的明确写锁报告未发出，执行阶段同样报错不重做',async()=>{
+  const first=await start().done;
+  assert.ok(first.ok && first.session);
+  for(const scenario of ['busy-load','busy-prompt']){
+    process.env.FAKE_GROK_SCENARIO=scenario;
+    const r=await start({session:first.session}).done;
+    assert.equal(r.ok,false);assert.equal(r.session,first.session);
+    assert.equal(!!r.sessionBusy,scenario==='busy-load');
+    assert.equal(r.promptSent===false,scenario==='busy-load');
+  }
+});
