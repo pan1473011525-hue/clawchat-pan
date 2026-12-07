@@ -83,7 +83,7 @@ test('旧群续聊与改规则只更新自己的提示，结果仍由点名者�
     return calls.at(-1);
   };
   const hub = new Hub(store, {run:runner});
-  let call = await turn(hub,'请 Claude 核对输出');
+  let call = await turn(hub,'请 @Claude 核对输出');
   assert.equal(call.id,'claude'); assert.equal(call.session,'pre-upgrade'); assert.match(call.prompt,/TURN-RULE-A/);
   assert.equal(store.getMessages(room.id).at(-1).text,'claude 的回执');
   const reopened = new Store(), resumed = new Hub(reopened,{run:runner});
@@ -96,6 +96,8 @@ test('旧群续聊与改规则只更新自己的提示，结果仍由点名者�
   assert.doesNotMatch(call.prompt,/CLAUDE-ONLY/); assert.match(call.prompt,/TURN-RULE-B/);
   assert.equal(reopened.getMessages(room.id).at(-1).from,'gpt');
   assert.equal((await turn(resumed,'别让 @Codex 画，请 Claude 核对')).id,'claude');
+  assert.equal(reopened.getRoom(room.id).lastMention,null);
+  assert.equal((await turn(resumed,'别让 Codex 画，请 @Claude 核对')).id,'claude');
   assert.ok(resumed.diagnostics.list(room.id,'claude').some(r => r.guidance.reused>0));
   assert.doesNotMatch(JSON.stringify(resumed.diagnostics.list(room.id,null)),/TURN-RULE|CLAUDE-ONLY|规范_01/);
   assert.throws(()=>resumed.postUserMessage(room.id,'@Codex @Gemini 一起核对'),/不在这个群/);

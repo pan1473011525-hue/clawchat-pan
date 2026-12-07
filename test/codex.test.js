@@ -943,6 +943,16 @@ test('旧群换中档后回传已有图，保留原会话与 MCP 名称，下一
   assert.deepEqual(requests.filter(m => m.method === 'turn/start').map(m => [m.params.threadId, m.params.effort]), [[initial.session, 'medium']]);
   assert.ok(!requests.some(m => m.method === 'thread/start' || m.method === 'thread/fork'));
   clearLog();
+  const lookup = await start({ room: { ...medium, permission: 'readonly', projectRead: true },
+    session: saved.session, prompt: '查阅项目的 README' }).done;
+  assert.ok(lookup.ok);
+  const limited = logs().find(m => m.method === 'thread/resume').params.config;
+  assert.deepEqual(limited.mcp_servers, config.mcp_servers);
+  assert.equal(limited['features.shell_tool'], undefined);
+  assert.equal(limited['features.image_generation'], false);
+  assert.equal(limited.web_search, 'disabled');
+  assert.deepEqual(logs().find(m => m.method === 'turn/start').params.sandboxPolicy, { type:'readOnly', networkAccess:false });
+  clearLog();
   const next = await start({ room: medium, session: saved.session }).done;
   assert.equal(next.session, initial.session);
   assert.equal(next.ok, true);
@@ -956,7 +966,7 @@ test('群聊点名 Codex 后，原生生图协议事件只交付一张 4×4 测�
   const store = new Store();
   const group = store.createRoom({ ...room, name: '原生图回群', members: ['gpt', 'claude'], defaultTarget: 'claude' });
   const hub = new Hub(store);
-  hub.postUserMessage(group.id, '指定 Codex 出图，生成一张 4×4 十六宫格');
+  hub.postUserMessage(group.id, '指定 @Codex 出图，生成一张 4×4 十六宫格');
   await until(() => store.getMessages(group.id).some(m => m.from === 'gpt' && m.text) && !hub.runs.size);
   const records = store.getMessages(group.id);
   assert.deepEqual(records.filter(m => m.generatedImage).map(m => [m.from, m.imageGroup.slot]), [['gpt', 1]]);

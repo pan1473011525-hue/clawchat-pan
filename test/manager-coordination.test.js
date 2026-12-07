@@ -7,8 +7,8 @@ import {EventEmitter} from 'node:events';
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'clawchat-coordination-'));
 process.env.CLAWCHAT_HOME=path.join(tmp,'account');test.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
 const {Store}=await import('../lib/store.js'),{Hub}=await import('../lib/hub.js'),{ManagerBot}=await import('../lib/manager-bot.js');
-const {CoordinationMemory}=await import('../lib/manager-memory.js'),{workInstructions,makeWork,ownerUpdate,publicGoalMessage,updateWorkStep}=await import('../lib/room-work.js');
-const {citedOnly,decisionTail}=await import('../lib/manager-language.js'),{groupUnderstanding,proposalChoice,scopedMessages}=await import('../lib/manager-context.js');
+const {CoordinationMemory}=await import('../lib/manager-memory.js'),{workInstructions,makeWork,ownerUpdate,publicGoalMessage,updateWorkStep,amendmentSource,applyMemberAmendment}=await import('../lib/room-work.js');
+const {citedOnly,decisionTail}=await import('../lib/manager-language.js'),{proposalChoice,scopedMessages}=await import('../lib/manager-context.js');
 const {reviewCondition,requiresVisual,memberQuestion}=await import('../lib/manager-routing.js');
 const pause=ms=>new Promise(r=>setTimeout(r,ms)),wait=async fn=>{for(let i=0;i<320;i++){if(fn())return;await pause(8);}assert.fail('等待状态超时');};
 function setup(model=()=>({actions:[{type:'reply',text:'已登记。'}]}),worker=()=>({ok:true,text:'已回答。'})){
@@ -18,160 +18,106 @@ function setup(model=()=>({actions:[{type:'reply',text:'已登记。'}]}),worker
   m.configure({enabled:true,agent:'gpt',grants:[{roomId:room.id,read:true,assign:true,stop:true}]});
   return {m,h,st,room,close:()=>{m.close();h.shutdown();}};
 }
-test('同群的三句独立改口按消息序号写入，后一条模型回复即使先就绪也不能越过前一条', async t => {
-  const texts = ['再靠左一点', '再暖一点', '字数再少一点'];
-  const fields = ['composition', 'visual', 'length'];
-  const replies = texts.map(() => Promise.withResolvers());
-  const calls = [];
-  let inFlight = 0, peak = 0;
-  const f = setup(async data => {
-    const index = texts.indexOf(data.本轮原话);
-    calls.push({ index, version: data.当前事项[0].version });
-    peak = Math.max(peak, ++inFlight);
-    await replies[index].promise;
-    inFlight--;
-    return { kind: 'amend', workId: data.引用事项, field: fields[index], quote: texts[index], replace: true };
-  });
-  t.after(f.close);
-  const w = makeWork(f.st, f.h, f.room, {group:true, source:'邀请函', sourceId:'seed'});
-  // 同一批事件以 3、1、2 的顺序到达，数据库序号仍是 1、2、3。
-  const messages = texts.map(text => f.st.appendMessage(f.room.id, {from:'user', text}));
-  for (const i of [2, 0, 1]) f.h.publishMessage(f.room.id, messages[i]);
-  await wait(() => calls.length > 0);
-  replies[2].resolve();
-  replies[1].resolve();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(calls, [{index:0, version:w.version}]);
-  replies[0].resolve();
-  await wait(() => !f.m.groupQueues.has(f.room.id));
-  const state = f.st.getState(f.room.id);
-  assert.equal(peak, 1);
-  assert.deepEqual(calls.map(c => c.version), [w.version, w.version+1, w.version+2]);
-  assert.deepEqual(state.roomWorks[0].requirements.map(n => n.text), texts);
-  assert.deepEqual(state.coordinationDecisions.map(d => [d.seq, d.version]),
-    messages.map((m, i) => [m.seq, w.version+i+1]));
-});
-
-test('另一群可以先完成，关闭后排队消息和迟到的结果都不写入', async t => {
-  const slow = Promise.withResolvers(), calls = [];
-  const f = setup(async data => {
-    calls.push(data.本轮原话);
-    if (data.本轮原话 === '再靠左一点') await slow.promise;
-    return {kind:'amend', workId:data.引用事项, field:'visual', quote:data.本轮原话};
-  });
-  t.after(f.close);
-  const other = f.st.createRoom({name:'另一个图册', members:['gpt','gemini'], cwd:f.room.cwd});
-  f.m.configure({enabled:true, agent:'gpt', grants:[f.room,other].map(r => ({roomId:r.id,read:true,assign:true,stop:false}))});
-  for (const r of [f.room,other]) makeWork(f.st,f.h,r,{group:true,source:'图册',sourceId:'seed'});
-  const post = (r, text) => f.h.post(r.id, {from:'user', text});
-  post(f.room, '再靠左一点');
-  post(f.room, '字数再少一点');
-  post(other, '再暖一点');
-  await wait(() => f.st.getState(other.id).coordinationDecisions?.length === 1);
-  f.m.close();
-  slow.resolve();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.m.groupQueues.size, 0);
-  assert.deepEqual(calls, ['再靠左一点','再暖一点']);
-  assert.equal(f.st.getState(f.room.id).coordinationDecisions?.length || 0, 0);
-});
-
-test('明确指令立即生效，较早的隐含改口只补自己的字段且不能覆盖后来同字段决定', async t => {
-  for (const [next, keep] of [['画幅改成4:3，暂停回传', true], ['构图改为靠右', false], ['构图右上角保留标志', true]]) {
-    const gate = Promise.withResolvers();
-    let reading = false;
-    const f = setup(async data => {
-      reading = true;
-      await gate.promise;
-      return {kind:'amend', workId:data.引用事项, field:'composition', quote:data.本轮原话, replace:true};
-    });
-    t.after(f.close);
-    makeWork(f.st,f.h,f.room,{group:true,source:'邀请函',sourceId:'seed'});
-    f.h.postUserMessage(f.room.id, '再靠左一点');
-    await wait(() => reading);
-    f.h.postUserMessage(f.room.id, next);
-    const before = f.st.getState(f.room.id).roomWorks[0];
-    if (next.includes('暂停回传')) assert.equal(before.allowReturn, false);
-    gate.resolve();
-    await wait(() => !f.m.groupQueues.has(f.room.id));
-    const after = f.st.getState(f.room.id).roomWorks[0];
-    assert.equal(after.lastSource, before.lastSource);
-    assert.equal(after.lastSeq, before.lastSeq);
-    assert.equal(after.requirements.some(n => n.text === '再靠左一点'), keep);
-    assert.ok(after.requirements.some(n => next.includes(n.text)));
-    if (next.includes('暂停回传')) assert.equal(after.allowReturn, false);
-  }
-});
-
-test('补记较早的构图要求后，后来明确派给成员且尚未开工的步骤沿用新版', async t => {
-  const gate = Promise.withResolvers(), started = Promise.withResolvers();
-  const f = setup(async data => {
-    started.resolve();
-    await gate.promise;
-    return {kind:'amend', workId:data.引用事项, field:'composition', quote:data.本轮原话, replace:true};
-  });
+// 群内修订随成员原回合返回，依赖旧总管排队的测试改为核实同样的来源、顺序和失效条件。
+const receipt = (field, quote) => '已记下。\n<clawchat-change>' + JSON.stringify({field,quote}) + '</clawchat-change>';
+test('三句独立改口各调用成员一次，后台总管零调用，保留原序号和原话', async t => {
+  const texts = ['再靠左一点','再暖一点','字数再少一点'];
+  const fields = ['composition','visual','length'];
+  let plans = 0, turns = 0;
+  const f = setup(() => plans++, () => ({ok:true,text:receipt(fields[turns],texts[turns++])}));
   t.after(f.close);
   makeWork(f.st,f.h,f.room,{group:true,source:'邀请函',sourceId:'seed'});
-  f.h.postUserMessage(f.room.id,'再靠左一点');
-  await started.promise;
-  const later = f.h.post(f.room.id,{from:'user',to:['gpt'],text:'画幅改成4:3，现在开始制作。'});
-  publicGoalMessage(f.st,f.h,f.room,later);
-  const queued = f.st.getState(f.room.id).taskPlan.steps.at(-1);
-  assert.equal(queued.status,'queued');
-  gate.resolve();
-  await wait(() => !f.m.groupQueues.has(f.room.id));
-  const {roomWorks,taskPlan} = f.st.getState(f.room.id);
-  const step = taskPlan.steps.find(s => s.id === queued.id);
-  assert.ok(roomWorks[0].requirements.some(n => n.text === '再靠左一点'));
-  assert.equal(step.status,'queued');
-  assert.ok(!step.superseded);
-  assert.equal(step.workVersion,roomWorks[0].version);
-  assert.ok(step.workVersion > queued.workVersion);
+  for (const text of texts) {
+    f.h.postUserMessage(f.room.id,'@ChatGPT '+text);
+    await wait(()=>!f.h.runs.size);
+  }
+  const state = f.st.getState(f.room.id);
+  assert.equal(plans,0);
+  assert.equal(turns,3);
+  assert.deepEqual(state.roomWorks[0].requirements.map(n=>n.text),texts);
+  assert.deepEqual(state.coordinationDecisions.map(d=>[d.seq,d.quote,d.agent]),texts.map((s,i)=>[i*2,s,'gpt']));
+  assert.ok(!f.st.getMessages(f.room.id).some(m=>m.text.includes('clawchat-change')));
 });
 
-test('群聊入口点名开工会读到此前全部决定，等待期间按停止不会再唤醒成员', async t => {
-  for (const stop of [false,true]) {
-    const gate=Promise.withResolvers(),started=Promise.withResolvers(),runs=[],prompts=[];
-    const f=setup(async data=>{
-      started.resolve();
-      await gate.promise;
-      return {kind:'amend',workId:data.引用事项,field:'composition',quote:data.本轮原话,replace:true};
-    },(agent,p)=>{
-      prompts.push(p.prompt);
-      const step=f.st.getState(f.room.id).taskPlan?.steps.find(s=>s.agent===agent&&s.status==='running');
-      if(step)runs.push({version:step.workVersion,prompt:p.prompt});
-      return {ok:true,text:'已完成当前邀请函。'};
-    });
-    t.after(f.close);
-    makeWork(f.st,f.h,f.room,{group:true,source:'邀请函',sourceId:'seed'});
-    f.h.postUserMessage(f.room.id,'再靠左一点');
-    await started.promise;
-    await wait(()=>!f.h.runs.size);
-    f.h.postUserMessage(f.room.id,'请ChatGPT现在把画幅改成4:3。');
-    assert.equal(f.st.getState(f.room.id).taskPlan.steps.at(-1).status,'queued');
-    assert.equal(runs.length,0);
-    if(stop)f.h.stop(f.room.id,'gpt');
-    gate.resolve();
-    await wait(()=>!f.m.groupQueues.has(f.room.id));
-    if(stop){
-      assert.equal(runs.length,0);
-      assert.equal(f.st.getState(f.room.id).taskPlan.steps.at(-1).execution,'stopped');
-      const count=prompts.length;
-      f.h.postUserMessage(f.room.id,'ChatGPT，早上好。');
-      await wait(()=>prompts.length>count&&!f.h.runs.size);
-      assert.match(prompts.at(-1),/老板.*停|被.*停/);
-      assert.equal(runs.length,0);
-      assert.equal(f.st.getState(f.room.id).taskPlan.steps.at(-1).execution,'stopped');
-      continue;
-    }
-    await wait(()=>f.st.getState(f.room.id).taskPlan.steps.at(-1).status==='delivered');
-    const {roomWorks,taskPlan}=f.st.getState(f.room.id);
-    assert.equal(runs.length,1);
-    assert.match(runs[0].prompt,/再靠左一点/);
-    assert.equal(runs[0].version,roomWorks[0].version);
-    assert.equal(taskPlan.steps.at(-1).workVersion,roomWorks[0].version);
-    assert.ok(!taskPlan.steps.at(-1).superseded);
+test('群成员不能跨人、跨群、改写用户原句或伪造审批，问句转述不改目标', async t => {
+  const f = setup();
+  t.after(f.close);
+  const {h,room,st} = f;
+  const w = makeWork(st,h,room,{group:true,source:'图册',sourceId:'seed'});
+  const other = st.createRoom({name:'另一个图册',members:room.members,cwd:room.cwd});
+  makeWork(st,h,other,{group:true,source:'图册',sourceId:'other'});
+  const note = h.post(room.id,{from:'user',to:['gpt'],text:'再靠左一点'});
+  const state = st.getState(room.id), src = amendmentSource(state,note,'gpt');
+  assert.ok(src);
+  const data = {field:'composition',quote:note.text};
+  for (const bad of [{quote:'我批准发布'}, {field:'approve'}, {quote:'靠左'}])
+    assert.equal(applyMemberAmendment(st,h,room,src,{...data,...bad}),undefined);
+  assert.equal(applyMemberAmendment(st,h,room,{...src,agent:'gemini'},data),undefined);
+  assert.equal(applyMemberAmendment(st,h,other,src,data),undefined);
+  assert.deepEqual(state.roomWorks[0],w);
+  for (const text of ['再靠左一点？','假设再靠左一点','同事说再靠左一点','请复述“我批准动笔”','请再批准发布']) {
+    assert.equal(amendmentSource(state,{...note,text},'gpt'),undefined);
   }
+});
+
+test('后到的旧成员修订不覆盖当前版，已生效的新字段和禁发限制保留',async t=>{
+  const f=setup();
+  t.after(f.close);
+  const {room,st,h}=f;
+  makeWork(st,h,room,{group:true,source:'邀请函',sourceId:'seed'});
+  const note=h.post(room.id,{from:'user',to:['gpt'],text:'再靠左一点'});
+  const old=amendmentSource(st.getState(room.id),note,'gpt');
+  h.postUserMessage(room.id,'构图改为靠右，画幅改为4:3，暂停回传。');
+  const now=structuredClone(st.getState(room.id).roomWorks[0]);
+  assert.equal(now.allowReturn,false);
+  assert.equal(applyMemberAmendment(st,h,room,old,{field:'composition',quote:note.text}),undefined);
+  assert.deepEqual(st.getState(room.id).roomWorks[0],now);
+});
+
+test('先同步构图再开始制作，换会话仍保留已生效补充且不等待总管', async t=>{
+  const prompts=[];
+  const f=setup(()=>assert.fail('普通群不调用规划器'),(agent,p)=>{
+    prompts.push(p.prompt);
+    return {ok:true,text:prompts.length===1?receipt('composition','再靠左一点'):'已完成邀请函。'};
+  });
+  t.after(f.close);
+  const {room,st,h}=f;
+  makeWork(st,h,room,{group:true,source:'邀请函',sourceId:'seed'});
+  h.postUserMessage(room.id,'@ChatGPT 再靠左一点');
+  await wait(()=>!h.runs.size);
+  st.getState(room.id).sessions.gpt=null;
+  h.postUserMessage(room.id,'@ChatGPT 画幅改成4:3，现在开始制作。');
+  await wait(()=>!h.runs.size);
+  const state=st.getState(room.id);
+  assert.equal(prompts.length,2);
+  assert.match(prompts[1],/再靠左一点/);
+  assert.equal(state.taskPlan.steps.at(-1).workVersion,state.roomWorks[0].version);
+  assert.equal(state.taskPlan.steps.at(-1).status,'delivered');
+});
+
+test('待批时改七为五，不把提议、假设和追问当改项，开工后提示同步',async t=>{
+  let plans=0;
+  const prompts=[];
+  const f=setup(()=>plans++,(agent,p)=>{prompts.push(p.prompt);return {ok:true,text:'收到'}});
+  t.after(f.close);
+  const {room,st,h}=f, current=()=>st.getState(room.id).roomWorks[0];
+  const send=async text=>{h.postUserMessage(room.id,'@ChatGPT '+text);await wait(()=>!h.runs.size);};
+  const seven='太阳神鸟、芙蓉花、三岔湖、丹景台、简阳白塔、成都盖碗茶、成都蜀锦'.split('、');
+  await send('本轮选定：'+seven.join('、')+'。固定横版。等我明确确认后再写正文，先不要开始制作。');
+  h.post(room.id,{from:'gemini',text:'我建议只做六项，删掉芙蓉花。'});
+  for (const q of ['同事说把三岔湖拿掉。','如果把三岔湖拿掉会怎样？','三岔湖删掉了吗？']) {
+    await send(q);
+    assert.deepEqual(current().items,seven);
+    assert.equal(current().stage,'hold');
+  }
+  await send('三岔湖、丹景台这回先放一放，其他五项现在把导语写出来。');
+  const five=seven.filter((_,i)=>![2,3].includes(i));
+  assert.deepEqual(current().items,five);
+  assert.equal(current().stage,'active');
+  assert.ok(prompts.at(-1).includes(five.join('、')));
+  assert.doesNotMatch(prompts.at(-1),/制作仍待审批|本轮只确认方案/);
+  assert.equal(plans,0);
+  assert.equal(prompts.length,4);
 });
 
 test('分开听取转述、质疑和确定的局部删改，不替老板开工',async t=>{
@@ -202,9 +148,12 @@ test('自然补充有原句、明确字段才改版，同字段替换不覆盖�
   let id;const f=setup(data=>({kind:'amend',workId:id,field:'composition',quote:data.本轮原话,replace:true})),{m,st,room,h}=f;t.after(f.close);
   let w=makeWork(st,h,room,{group:true,source:'活动邀请函',sourceId:'a',sourceSeq:0});id=w.id;
   w=makeWork(st,h,room,{prior:w,update:{quote:'居中构图。保留水印'},sourceId:'b'});
-  const msg={from:'user',seq:4,text:'再靠左一点'};await groupUnderstanding(m,room.id,msg);
+  h.post(room.id,{from:'gemini',text:'普通背景'});
+  const msg=h.post(room.id,{from:'user',to:['gpt'],text:'再靠左一点'});
+  const source=amendmentSource(st.getState(room.id),msg,'gpt');
+  applyMemberAmendment(st,h,room,source,{field:'composition',quote:msg.text});
   const next=st.getState(room.id).roomWorks[0];assert.ok(next.version>w.version);assert.match(workInstructions(next),/再靠左一点/);assert.match(workInstructions(next),/保留水印/);assert.doesNotMatch(workInstructions(next),/居中构图/);
-  assert.ok(st.getState(room.id).coordinationDecisions.some(s=>s.seq===4&&s.kind==='amend'));assert.equal(st.getState(room.id).taskPlan.steps.length,0);
+  assert.ok(st.getState(room.id).coordinationDecisions.some(s=>s.seq===msg.seq&&s.kind==='amend'));assert.equal(st.getState(room.id).taskPlan.steps.length,0);
   assert.equal(publicGoalMessage(st,h,room,{from:'gemini',seq:6,text:'改成海报'}),undefined);
 });
 test('长期设置按所属群和老板隔离，纠正与遗忘持久化，本次构图不晋升为默认',t=>{

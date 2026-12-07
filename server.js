@@ -77,6 +77,7 @@ const taskPlans = new RoomTaskPlans(store, hub);
 const manager = new ManagerBot({ hub, store });
 hub.on('manager-result-saved', (roomId) => { void scheduleRestore(manager,roomId); });
 const wechat = new WeChatBridge({ hub, store, manager, agentName: (id) => AGENTS[id]?.name || id, saveAccount: (account) => saveConfig({ wechat: account }) });
+hub.canReadManaged = roomId => manager.grant(roomId, 'read');
 hub.annotationContext=(roomId,agent,m)=>annotationContext(manager,roomId,agent,m);
 const clients = new Set();
 let engines = {}; // 启动后异步检测，检测完之前界面显示「检测中」
@@ -1496,7 +1497,9 @@ async function api(req, res, url) {
       const body = await readRoomMessage();
       if (hub.closing) return send(res, 503, { error: tr('ClawChat 正在退出，请稍后重试') });
       const text = String(body.text || '').trim();
-      const ids = Array.isArray(body.images) ? body.images.slice(0, 20) : [];
+      if ([body.images, body.files].some(a => Array.isArray(a) && a.length > 20))
+        throw httpError(400, tr('每次最多发送 20 张图片和 20 个文件'));
+      const ids = Array.isArray(body.images) ? body.images : [];
       const images = [];
       for (const id of ids) {
         if (!UPLOAD_NAME_RE.test(String(id)) || !fs.existsSync(path.join(store.uploadsDir(room.id), id))) {
@@ -1520,7 +1523,10 @@ async function api(req, res, url) {
         if (!target || target.from === 'system' || !sameConv) return send(res, 400, { error: tr('要回复的消息找不到了') });
         replyTarget = target;
         const imageQuote = target.imageGroup && tr('第 {slot} 张 · V{version}', target.imageGroup);
-        replyTo = { seq: target.seq, from: target.from, text: (target.text || target.files?.[0]?.name || imageQuote || (target.images?.length ? tr('[图片]') : '')).slice(0, 140),
+        if (!dm && !messageEvents(store.getState(room.id), store.getMessages(room.id), {
+          read: manager.grant(room.id, 'read'), conv: 'g',
+        }).canQuote(target)) throw httpError(409, tr('要回复的消息找不到了'));
+        replyTo = { seq: target.seq, ts: target.ts, from: target.from, text: (target.text || target.files?.[0]?.name || imageQuote || (target.images?.length ? tr('[图片]') : '')).slice(0, 140),
           ...(target.imageGroup ? { imageGroupId: target.imageGroup.id } : {}) };
       }
       const imageAction = body.imageAction ?? null;
@@ -1535,8 +1541,8 @@ async function api(req, res, url) {
       if (body.editOf !== undefined && body.editOf !== null) {
         const target = store.getMessages(room.id)[Number(body.editOf)];
         const sameConv = target && (target.dm || null) === (room.members.length > 1 ? dm : null);
-        if (!target || target.from !== 'user' || !sameConv) return send(res, 400, { error: tr('要修改的消息找不到了') });
-        editOf = { seq: target.seq, text: (target.text || (target.images?.length ? tr('[图片]') : '')).slice(0, 140) };
+        if (!target || target.from !== 'user' || target.managerTaskId || target.pm || !sameConv) return send(res, 400, { error: tr('要修改的消息找不到了') });
+        editOf = { seq: target.seq, ts: target.ts, text: (target.text || (target.images?.length ? tr('[图片]') : '')).slice(0, 140) };
       }
       const notes=body.annotations===undefined?[]:checkedAnnotations(manager,room,dm?'d:'+dm:'g',body.annotations);
       if(notes.length && (imageAction || editOf))throw httpError(400,tr('请单独发送段落批注'));

@@ -78,7 +78,7 @@ test('旧群重开，重复同一投递只进一次原会话，预览及原文�
     assert.equal(opts.onCodexImage,undefined);
     return { kill(){},done:Promise.resolve({ok:true,session:opts.session,text:'收到。',steps:[]}) };
   }});
-  const submit = () => hub.postUserMessage(room.id,'Codex，把现成的十六宫格发到群里',[],null,null,null,null,[],'',null,'1'.repeat(32));
+  const submit = () => hub.postUserMessage(room.id,'@Codex，把现成的十六宫格发到群里',[],null,null,null,null,[],'',null,'1'.repeat(32));
   submit(); submit(); await idle(hub); submit();
   assert.deepEqual(calls,[{id:'gpt',session:'old-codex-session',readonly:'readonly',returnOnly:true}]);
   const last = opened.getMessages(room.id).at(-1);
@@ -89,7 +89,7 @@ test('旧群重开，重复同一投递只进一次原会话，预览及原文�
 });
 
 test('旧群中英文配置报错后改昵称重发只续一次原会话，成功后仍可主动再取', async t => {
-  const {store,room}=group(), ask='Codex，把现成的十六宫格发到群里', member=AGENTS.gpt.defaultName;
+  const {store,room}=group(), ask='@Codex，把现成的十六宫格发到群里', member=AGENTS.gpt.defaultName;
   const previousName=AGENTS.gpt.customName || '';
   setMemberName('gpt','小码');t.after(()=>setMemberName('gpt',previousName));
   const dir=store.uploadsDir(room.id), id='a'.repeat(16)+'.png';
@@ -144,7 +144,7 @@ test('老板与本人的私聊和单成员旧会话没有 to，失败后重发�
 });
 
 test('没有本单失败回执、改了附件引用、换了私聊或中间有其他任务时，取件依旧分别处理', async () => {
-  const ask='Codex，把现成的十六宫格发到群里';
+  const ask='@Codex，把现成的十六宫格发到群里';
   for (const kind of ['未失败','他人的报错','另一单失败','换了引用','换了私聊','带附件','中间有其他任务']) {
     const {store,room}=group(), calls=[];
     const append=m=>store.appendMessage(room.id,m);
@@ -164,7 +164,7 @@ test('没有本单失败回执、改了附件引用、换了私聊或中间有�
 });
 
 test('总管取件失败时已经排队的普通取件没有失败，旧版和新版重开均保留两单', async () => {
-  const ask='Codex，把现成的十六宫格发到群里', {store,room}=group();
+  const ask='@Codex，把现成的十六宫格发到群里', {store,room}=group();
   let finish;
   const held=new Hub(store,{run(){return {kill(){},done:new Promise(resolve=>{finish=resolve;})};}});
   held.on('event',e=>{if(e.type==='message' && e.message.from==='system' && e.message.text.includes('invalid transport')) held.shutdown();});
@@ -190,7 +190,7 @@ test('总管取件失败时已经排队的普通取件没有失败，旧版和�
 });
 
 test('旧回执分两条送到时，只算一单完成，排队中其他文件的错误不能抵消新请求', async () => {
-  const {store,room}=group(), calls=[],ask='Codex，把现成的十六宫格发到群里';
+  const {store,room}=group(), calls=[],ask='@Codex，把现成的十六宫格发到群里';
   const user=text=>store.appendMessage(room.id,{from:'user',text,to:['gpt']});
   const first=user('Codex，汇报进度');user('Codex，把现成的海报发到群里');
   for (const n of [0,1]) store.appendMessage(room.id,{from:'gpt',text:'汇报进度的答复',deliveryId:'prior/'+n});

@@ -313,11 +313,11 @@ test('图文问答附带并列文件操作限制仍能叫到成员', async t => 
   assert.notEqual(store.getState(room.id).roomWorks?.[0]?.stage, 'hold');
 });
 
-test('不 @ 时两位同时开工，并且知道对方也在干', async () => {
+test('手动选全群时两位同时收件，不预设对方会执行', async () => {
   const store = new Store();
   const { run, calls } = heldRunner();
   const hub = new Hub(store, { run });
-  const room = newRoom(store);
+  const room = newRoom(store, { defaultTarget: 'all' });
   hub.postUserMessage(room.id, '你俩看看这个文件夹');
   await tick();
   assert.deepEqual(calls.map((c) => c.agent).sort(), ['claude', 'gpt']); // 两位都已经开始，谁也没等谁
@@ -328,12 +328,12 @@ test('不 @ 时两位同时开工，并且知道对方也在干', async () => {
   assert.equal(store.getMessages(room.id).filter((m) => m.from !== 'user' && m.from !== 'system').length, 2);
 });
 
-test('三人群：不 @ 时三位同时开工，各自知道另外两位也在干；@DeepSeek 只叫它', async () => {
+test('三人群：明确 @ 所有人时三位都收到；@DeepSeek 只叫它', async () => {
   const store = new Store();
   const { run, calls } = heldRunner();
   const hub = new Hub(store, { run });
   const room = newRoom(store, { members: ['claude', 'gpt', 'deepseek'] });
-  hub.postUserMessage(room.id, '大家看看这个文件夹');
+  hub.postUserMessage(room.id, '@所有人 大家看看这个文件夹');
   await tick();
   assert.deepEqual(calls.map((c) => c.agent).sort(), ['claude', 'deepseek', 'gpt']);
   assert.match(calls.find((c) => c.agent === 'deepseek').prompt, /同时发给了你和 Claude、ChatGPT/);
@@ -552,7 +552,7 @@ test('回复 GPT 的消息：只有 GPT 回答，而且知道是在回它哪句�
   const { run, calls } = fakeRunner((agent) => `${agent} 收到`);
   const hub = new Hub(store, { run });
   const room = newRoom(store);
-  hub.postUserMessage(room.id, '你俩各说一句');
+  hub.postUserMessage(room.id, '@所有人 你俩各说一句');
   await settle(hub);
   const gptMsg = store.getMessages(room.id).find((m) => m.from === 'gpt');
   const before = calls.length;
@@ -1324,17 +1324,17 @@ test('群设置里显示每位记了多少：从会话记录里读出上下文�
   assert.equal(await sessionUsage('gpt', null), null);
 });
 
-test('不 @ 人时默认接着上一位：发给群里最后说话的那位 AI；还没人说过话就大家一起；回复、@ 照旧优先', async () => {
+test('接着用户上次单独 @ 的成员，即使对方没回复；首次不广播', async () => {
   const store = new Store();
   const { run, calls } = fakeRunner((agent) => (agent === 'gpt' ? '审完了，可以合' : '[PASS]'));
   const hub = new Hub(store, { run });
   const room = newRoom(store, { members: ['claude', 'gpt', 'deepseek'] });
   assert.equal(room.defaultTarget, 'last');
-  // 还没人说过话：大家一起
   hub.postUserMessage(room.id, '大家好');
   await settle(hub);
-  assert.deepEqual(calls.map((c) => c.agent).sort(), ['claude', 'deepseek', 'gpt']);
-  // ChatGPT 刚在群里说完话：「合了发」只发给它
+  assert.deepEqual(calls, []);
+  hub.postUserMessage(room.id, '@ChatGPT 确认方案');
+  await settle(hub);
   calls.length = 0;
   hub.postUserMessage(room.id, '合了发');
   await settle(hub);
@@ -1350,7 +1350,7 @@ test('不 @ 人时默认接着上一位：发给群里最后说话的那位 AI�
   calls.length = 0;
   hub.postUserMessage(room.id, '继续');
   await settle(hub);
-  assert.deepEqual(calls.map((c) => c.agent), ['gpt']);
+  assert.deepEqual(calls.map((c) => c.agent), ['deepseek']);
 });
 
 test('以前默认「大家同时开工」的群换成「接着上一位」，只换一次；自己选过别的不动', async () => {

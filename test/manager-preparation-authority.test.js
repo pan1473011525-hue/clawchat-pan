@@ -92,16 +92,12 @@ test('待审批的催稿被拦时，同一句里的撤回外发仍立即生效',
   assert.equal(state.taskPlan.steps.at(-1).status, 'blocked');
 });
 
-test('待审批时普通群的单独复述不进入总管后台改稿队列，真实改动仍进队', async () => {
-  const {groupUnderstanding} = await import('../lib/manager-context.js');
-  const checked = [];
-  const manager = {groupQueues:new Map(), memory:{group:(_, msg) => {checked.push(msg.seq); return true;}}};
-  const message = {from:'user', to:['gpt'], text:'@ChatGPT 只在群里回复“玉竹96”，不要读写文件或用工具。'};
-  await groupUnderstanding(manager, 'group', {...message, seq:1});
-  assert.equal(manager.groupQueues.size, 0);
-  await groupUnderstanding(manager, 'group', {...message, seq:2, text:message.text + '另将截止时间改成周三。'});
-  await groupUnderstanding(manager, 'group', {...message, seq:3, files:[{name:'任务.txt'}]});
-  assert.deepEqual(checked, [2, 3]);
+test('独立复述不作为修改依据，混合请求仍保留修订和附件', async () => {
+  const {standaloneLiteralReply} = await import('../lib/room-work.js');
+  const m = {from:'user',to:['gpt'],text:'@ChatGPT 只在群里回复“玉竹96”，不要读写文件或用工具。'};
+  assert.equal(standaloneLiteralReply(m), true);
+  assert.equal(standaloneLiteralReply({...m,text:m.text+'另将截止时间改成周三。'}), false);
+  assert.equal(standaloneLiteralReply({...m,files:[{name:'任务.txt'}]}), false);
 });
 
 function fixture(){

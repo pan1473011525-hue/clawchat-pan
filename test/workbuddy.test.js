@@ -18,7 +18,10 @@ fs.chmodSync(path.join(bin, 'codebuddy'), 0o755);
 fs.copyFileSync(fake('codebuddy'), path.join(bin, 'codebuddy.mjs'));
 fs.writeFileSync(path.join(bin, 'codebuddy.cmd'), '@echo off\r\n"node" "%~dp0codebuddy.mjs" %*\r\n');
 const { runAgent, which, AGENTS, loginEngine } = await import('../lib/agents.js');
-const { buildIntro, parseMentions } = await import('../lib/hub.js');
+const { buildIntro, parseMentions, Hub } = await import('../lib/hub.js');
+const { Store } = await import('../lib/store.js');
+const { makeWork } = await import('../lib/room-work.js');
+const { setLang } = await import('../lib/i18n.js');
 const { getUsage } = await import('../lib/usage.js');
 const { workBuddyModels, beginWorkBuddyLogin } = await import('../lib/workbuddy.js');
 const { agentEnv } = await import('../lib/agent-env.js');
@@ -109,6 +112,89 @@ test('WorkBuddy 点名、群规、ACP 续聊、模型图片能力、审批及单
   assert.equal(getUsage().workbuddy.credits, undefined);
 });
 
+
+const project = { cwd: workspace, members: ['workbuddy','gpt'], permission: 'project', collab: false };
+const approvalPrompt = '审批测试 拒绝后结束';
+
+test('WorkBuddy 拒权后取消才标明原因，拒绝后正常作答保留正文', async () => {
+  for (const [prompt, allowed, success, denied] of [
+    [approvalPrompt, false, false, true],
+    [approvalPrompt, true, true, false],
+    ['审批测试', false, true, false],
+    ['直接取消测试', false, false, false],
+    [approvalPrompt + ' 缺少拒绝选项', false, false, false],
+  ]) {
+    const r = await runAgent('workbuddy',{room:project, prompt, onApproval:()=>allowed}).done;
+    assert.equal(r.ok, success, prompt);
+    assert.equal(!!r.cancelledAfterDenial, denied, prompt);
+    if (denied) assert.match(r.error, /工具权限被拒绝，WorkBuddy 已结束本轮/);
+    else if (!success) assert.equal(r.error, '已停止');
+    else assert.match(r.text, allowed ? /已允许本次/ : /已拒绝/);
+  }
+});
+
+test('WorkBuddy 拒权后取消不覆盖用户主动停止', async () => {
+  const ready = Promise.withResolvers();
+  const run = runAgent('workbuddy',{room:project,prompt:approvalPrompt,onApproval:()=>{ready.resolve();return false;}});
+  await ready.promise;
+  run.kill();
+  const r = await run.done;
+  assert.equal(r.ok,false);
+  assert.equal(r.error,'已停止');
+  assert.ok(!r.cancelledAfterDenial);
+});
+
+test('WorkBuddy 拒权后取消的记录不跨到下一个插话', async () => {
+  const ready = Promise.withResolvers(), answer = Promise.withResolvers();
+  const run = runAgent('workbuddy',{room:project,prompt:'审批测试',onApproval:()=>{ready.resolve();return answer.promise;}});
+  await ready.promise;
+  const next = run.steer('直接取消测试');
+  answer.resolve(false);
+  assert.equal(await next,false);
+  const r = await run.done;
+  assert.equal(r.ok,true);
+  assert.match(r.text,/已拒绝/);
+  assert.equal(r.warning,'已停止');
+  assert.ok(!r.cancelledAfterDenial);
+});
+
+for (const [lang, revision] of [['zh',true],['en',true],['zh',false]]) {
+  test('WorkBuddy 拒权后取消的群提示仅对未登记修订说明状态 ' + lang + ' ' + revision, async t => {
+    setLang(lang);
+    t.after(()=>setLang('zh'));
+    const store = new Store(), room = store.createRoom({...project,name:'拒权提示'});
+    let calls=0, asks=0;
+    const hub = new Hub(store,{run(a,o){
+      calls++;
+      assert.equal(a,'workbuddy');
+      // 仅让临时假 CLI 生成指定的协议序列，不改原群消息。
+      return runAgent(a,{...o,prompt:o.prompt+'\n'+approvalPrompt});
+    }});
+    t.after(()=>hub.shutdown());
+    hub.on('event',e=>{
+      if(e.type!=='permission-request') return;
+      asks++;
+      assert.equal(hub.resolvePermission(room.id,e.id,false),true);
+    });
+    const seed=makeWork(store,hub,room,{group:true,source:'仅讨论邀请函排版',sourceId:'seed'});
+    const w=makeWork(store,hub,room,{prior:seed,update:{quote:'居中构图。保留水印'},sourceId:'layout'});
+    const before=JSON.stringify(w);
+    hub.postUserMessage(room.id,revision?'@WorkBuddy 再靠左一点':'@WorkBuddy 你好吗？');
+    for(let i=0;i<500 && (!calls || hub.runs.size || hub.wanted.size);i++) await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(asks,1);assert.equal(calls,1);
+    const msgs=store.getMessages(room.id), notices=msgs.filter(m=>m.from==='system');
+    assert.equal(notices.length,1);
+    const note=notices[0];
+    assert.match(note.text,lang==='zh'?/工具权限被拒绝，WorkBuddy 已结束本轮/:/Tool permission was denied.*WorkBuddy ended this turn/);
+    assert.equal(/修订尚未登记|revision was not recorded/.test(note.text),revision);
+    assert.doesNotMatch(note.text,/已停止|出错了|ran into an error|echo test/);
+    assert.equal(note.failedOrder.agent,'workbuddy');
+    assert.equal(msgs.filter(m=>m.from==='workbuddy').length,0);
+    assert.equal(JSON.stringify(store.getState(room.id).roomWorks[0]),before);
+    assert.equal(hub.pendingPermissions(room.id).length,0);
+    assert.ok(!store.getState(room.id).sessions.workbuddy);
+  });
+}
 
 test('WorkBuddy 一键登录：保留已登录账号，登录链接先返回，授权后由 CLI 保存凭据', { skip: process.platform !== 'darwin' }, async () => {
   fs.copyFileSync(fake('open'), path.join(bin, 'open'));

@@ -28,8 +28,91 @@ const ChatAssignment = (() => {
     }));
   }
 
+  // 群聊只认正文里的显式点名。保留原消息，屏蔽仅用于寻找收件人。
+  function maskLinks(text) {
+    return maskCode(text).masked
+      .replace(/\]\([^)\n]*\)|<https?:\/\/[^>\s]+>|(?:https?:\/\/|www\.)[^\s<>"「」。，；！？]+/giu, link => {
+        // 中文网址、路径里的 @ 都可能是链接本身。仅把紧接的明确呼叫从裸链中分开。
+        if (/^[<\]]/.test(link)) return ' ';
+        const boundary = link.search(/(?<![\/?#&=])(?:请让|请问|请|麻烦|劳驾|让|然后|帮我叫)(?=[@＠])/u);
+        return boundary < 0 ? ' ' : ' ' + link.slice(boundary);
+      });
+  }
+
+  function explicit(text, book) {
+    const source = maskLinks(text)
+      .replace(/^\s*>[^\n]*|\\[@＠]/gm, ' ')
+      .replace(/「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|"[^"\n]*"|(?<![a-zA-Z])'[^'\n]*'(?![a-zA-Z])/gu, ' ');
+    const ids = new Set(), excluded = new Set(), silent = new Set();
+    const mentions = tokens(source,book);
+    for (let i = 0; i < mentions.length; i++) {
+      const first = i;
+      while (i + 1 < mentions.length &&
+        /^\s*(?:以及|和|与|跟|及|、|and)\s*$/iu.test(source.slice(mentions[i].end, mentions[i + 1].start))) i++;
+      const before = source.slice(0,mentions[first].start).trimEnd();
+      const after = source.slice(mentions[i].end).trimStart();
+      const exclude = /(?:别|不要|不用|无需|不需要|不必|禁止|不许|不让|别让)(?:再)?(?:叫|让|找|请|通知|派给)?$/u.test(before);
+      const mute = /^[，,：:\s]*(?:你们?|两位)?(?:都)?(?:先|暂时)?(?:(?:不要|别|不用|无需|不必|不需要)(?:公开)?(?:回(?:答|复)?|说话|发言|出声)|待命|保持沉默)(?=$|[，,。；;！!\s])/u.test(after)
+        && !/^[^。；;\n]*?(?:但|仍|继续|照常|请你|你来)(?:要|请)?(?:制作|写|执行|生成|画|做)/u.test(after);
+      for (const {who} of mentions.slice(first,i+1)) {
+        if (exclude) { excluded.add(who); ids.delete(who); silent.delete(who); }
+        else {
+          excluded.delete(who);
+          ids.add(who);
+          if (mute) silent.add(who);
+          else silent.delete(who);
+        }
+      }
+    }
+    const all = ids.delete('all');
+    // 仅在显式排除之后识别同句明确的替代指派。它是单次转交，不是新的单人 @。
+    let replacement;
+    if (!ids.size && !all && excluded.size) {
+      const transfer = /[，,；;。]\s*((?:改让|改由|交给|请|让)\s*[^，,。；;]+)$/u.exec(source.replace(/[。！!]+$/u,''));
+      if (transfer && /(?:核对|负责|检查|复核|接手|来做|制作|写|回答|执行|审查)/u.test(transfer[1])) {
+        const {named} = inspect(transfer[1],book);
+        if (named.length === 1 && !excluded.has(named[0])) replacement = named[0];
+      }
+    }
+    return { named:[...ids], all, excluded, silent, replacement };
+  }
+
+  // 桌面、窄屏与服务端共用同一优先级。排除指令不能回落为默认成员或全群。
+  function groupTargets(intent, room, reply, authors = []) {
+    if (intent.all) return room.members.filter(id => !intent.excluded?.has(id));
+    if (intent.named.length) return intent.named;
+    if (intent.replacement) return [intent.replacement];
+    if (authors.length) return [...new Set(authors)].filter(id => !intent.excluded?.has(id));
+    if (room.members.includes(reply)) return intent.excluded?.has(reply) ? [] : [reply];
+    if (intent.excluded?.size) return [];
+    if (room.members.length === 1) return room.members;
+    if (['all', 'sequential'].includes(room.defaultTarget)) return [...room.members];
+    const target = room.defaultTarget === 'last' ? room.lastMention : room.defaultTarget;
+    return room.members.includes(target) ? [target] : [];
+  }
+
+  // 仅在开头逐一剥离成员目录中的完整名字，保留未知 @、引文和正文。
+  function instruction(text, book) {
+    const raw = String(text || '').trim();
+    let offset = 0;
+    for (const tag of raw.matchAll(book.tags)) {
+      if (tag.index !== offset) break;
+      offset += tag[0].length;
+      offset += /^[\s，,：:、]*/u.exec(raw.slice(offset))[0].length;
+    }
+    return raw.slice(offset);
+  }
+
+  // 无接话人也能发送的纯控制句。问题、转述和附加任务仍走普通消息校验。
+  function control(text, book) {
+    const body = instruction(text, book).replace(/[吧。！!\s]+$/u, '');
+    if (/^(?:请|立即|马上)?(?:停止|停下|停掉|暂停|取消)(?:当前|正在执行的|这个|这项)?(?:任务|工作|执行|制作)?$/u.test(body)) return 'stop';
+    if (/^(?:我)?(?:禁止|不准|不许|不再允许|不要|不允许|撤销|取消授权)(?:再)?(?:发布(?:成品)?|(?:替换|覆盖|修改|改写)(?:原片|原件|原图|源文件|原文件))(?:权限)?$/u.test(body)) return 'revoke';
+    if (/^(?:取消|停止|暂停|先别|先不|不要|别再|不再|不用|禁止)(?:向我|微信|对外|再)?(?:外发|回传|发送|发到微信|发给我|发我|发图|传我|传给我)(?:[，,。；;]\s*(?:其[余他](?:照旧|不变)|继续(?:制作|执行|做|生成)|照常制作))?$/u.test(body)) return 'revoke';
+  }
+
   function inspect(text, book) {
-    const source = maskCode(text).masked
+    const source = maskLinks(text)
       .replace(/「[^」\n]*」|“[^”\n]*”|"[^"\n]*"|「[^」\n]*$|^\s*>[^\n]*|\]\([^)\n]*\)/gm, ' ');
     const named = new Set(), excluded = new Set();
     let all = false;
@@ -51,7 +134,7 @@ const ChatAssignment = (() => {
         || /(?:比如|例如|举例|提到|提及|参考|对比|关于|转述|发给|交付给)$/.test(before))) continue;
       const imperative = reviewHandoff || /(?:让|请|安排|交给|指定|派给|叫|由|麻烦)$/.test(before);
       const first = /(?:^|[，,；;。！？\n])$/.test(before);
-      const job = /^(?:来|帮我|分别|一起|各自|各|都|请|你)?\s*(?:你来|来做|做|把|将|出图|画|生成|制作|负责|核对|复核|检查|整理|写|执行|测试|验收|处理|审查|修改|重做|回传|重发|发|查|找|继续|看|回答|说说|接手|不要|不用|别)/.test(rest);
+      const job = /^(?:来|帮我|分别|一起|各自|各|都|请|你)?\s*(?:你来|来做|做|把|将|起草|撰写|计算|出图|画|生成|制作|负责|核对|复核|检查|整理|写|执行|测试|验收|处理|审查|修改|重做|回传|重发|发|查|找|继续|看|回答|说说|接手|不要|不用|别)/.test(rest);
       if (!(tag || m[0].includes('@') || m[0].includes('＠') || imperative || first && (job || /^[，,：:]/.test(after)))) continue;
       if (broadcast) all = true;
       for (const id of ids) { named.add(id); excluded.delete(id); }
@@ -138,6 +221,6 @@ const ChatAssignment = (() => {
     const restore = (t) => t.replace(/\u0000(\d+)\u0000/g, (_, k) => codes[Number(k)]);
     return { masked: out, restore };
   }
-  return { everyone, baseAliases, directory, tokens, inspect, recipients, maskCode };
+  return { everyone, baseAliases, directory, tokens, instruction, control, inspect, explicit, groupTargets, recipients, maskCode };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = ChatAssignment;

@@ -257,7 +257,8 @@ test('总管附件可单独发送，附件内容只进入读取回合，不能�
   const onlyFiles = f.manager.submit('', attachments);
   await until(() => [id, onlyFiles].every((key) => getRequest(f.manager, key)?.state === 'done'));
 
-  assert.equal(f.plannerCalls.length, 3);
+  assert.equal(f.plannerCalls.length, 2);
+  assert.ok(f.plannerCalls.every(call => call.input.文件 && !call.input.本轮请求));
   assert.equal(f.workerCalls.length, 0);
   const saved = f.saved().requests.find((request) => request.id === onlyFiles);
   assert.deepEqual(saved.images, [image]);
@@ -270,12 +271,12 @@ test('连发受阻催稿不会触发后台总管或成员，后续独立复述�
   manager.configure(config([grant(first)]));
   const send = text => hub.postUserMessage(first.id, '@ChatGPT ' + text);
   send('等我明确确认后再写正文，先不要开始制作。');
-  await until(() => !manager.groupQueues.size && !hub.runs.size);
+  await until(() => !hub.runs.size);
   const state = store.getState(first.id);
   const prior = structuredClone(state.roomWorks);
   send('只回复“好”，顺便写正文。');
   send('请写完文章后只回复“好了”。');
-  await until(() => !manager.groupQueues.size && !hub.runs.size);
+  await until(() => !hub.runs.size);
   assert.deepEqual(state.taskPlan.steps.map(s => s.status), ['blocked', 'blocked', 'blocked']);
   assert.deepEqual(state.roomWorks, prior);
   assert.equal(plannerCalls.length, 0);
@@ -1988,7 +1989,7 @@ test('先做方案和状态查询不能被误派制作，跨绑定草稿不可�
 test('公开群一次点名制作与审核，先完成前置再看同版成果；同事提案不会改要求',async t=>{
   const maker=held(),review=held(), f=fixture(t,{worker:()=>f.workerCalls.length===1?maker:review});
   const room=f.first.id;
-  f.hub.postUserMessage(room,'先让ChatGPT制作海报，完成后让Claude负责审核');
+  f.hub.postUserMessage(room,'先让@ChatGPT制作海报，完成后让@Claude负责审核');
   await until(()=>f.workerCalls.length===1);
   const st=f.store.getState(room),w=st.roomWorks[0];assert.equal(st.taskPlan.steps.length,2);
   const [produce,inspect]=st.taskPlan.steps;assert.deepEqual(inspect.dependsOn,[produce.id]);
@@ -2032,4 +2033,138 @@ test('总管在用户继续发话之前按本轮公开回执询问原负责人�
   assert.equal(task.verification.inventory.extras[0].name,'风铃');assert.ok(task.verification.answerSeq>task.verification.seq);
   assert.deepEqual(delivered,[]);assert.equal(f.store.getMessages(f.first.id).filter(m=>m.managerKind==='question').length,1);
   assert.match(f.manager.state.requests.find(r=>r.id===id).result,/白塔/);
+});
+test('查公开进度时只读当前有效清单与回传权限，旧建议和私聊不作决定', async t => {
+  const f=fixture(t,{plan:({first})=>[assign(first,'gpt','重写六项')],summary:()=>answer('仍是七项，禁止回传')});
+  const {first,store,manager,hub}=f;
+  store.updateRoom(first.id,{name:'山河只读联查组'});
+  manager.configure(config([grant(first)]));
+  const selected='太阳神鸟、芙蓉花、三岔湖、丹景台、简阳白塔、成都盖碗茶、成都蜀锦';
+  hub.postUserMessage(first.id,'@ChatGPT 本轮选定：'+selected+'。等我明确确认后再写正文，先不要开始制作。');
+  await until(()=>!hub.runs.size);
+  hub.post(first.id,{from:'claude',text:'建议只做六项。'});
+  hub.postUserMessage(first.id,'取消回传，继续制作。');
+  const snapshot=structuredClone(store.getState(first.id).roomWorks);
+  for(let i=0;i<25;i++)hub.post(first.id,{from:'gpt',text:'其他内容'+i});
+  hub.post(first.id,{from:'gpt',dm:'gpt',text:'私人数据不得转发'});
+  const id=manager.submit('只查看山河只读联查组的公开记录，告诉我当前生效的全部七项名称和是否允许回传，不派单。');
+  await until(()=>getRequest(manager,id)?.state==='done');
+  assert.equal(f.plannerCalls.length,1);
+  const data=f.plannerCalls[0].input;
+  const current=data.群聊公开消息[0].当前公开事项;
+  assert.deepEqual(current.已选清单,selected.split('、'));
+  assert.equal(current.回传,'已取消');
+  assert.doesNotMatch(JSON.stringify(data),/私人数据不得转发/);
+  assert.deepEqual(store.getState(first.id).roomWorks,snapshot);
+  assert.equal(f.workerCalls.length,0);
+});
+
+for (const [i,text] of ['不要派单给 ChatGPT，改让 Gemini 写一句春天的标题。','别让 ChatGPT 写，改让 Gemini 写一句春天的标题。','本来想让 ChatGPT 写标题，算了别麻烦他了，改让 Gemini 写一句春天的标题。'].entries()) {
+  test('总管仅改派给指定成员并保留原话 '+i,async t=>{
+    const f=fixture(t,{plan:({first})=>[assign(first,'gemini','写一句春天的标题。')],worker:()=>answer('春风吹绿了远山')});
+    f.store.updateRoom(f.first.id,{members:['gpt','gemini'],name:'改派验证组'+i});
+    f.manager.configure(config([grant(f.first)]));f.manager.rememberRoom('',f.first.id);
+    const id=f.manager.submit(text);
+    await until(()=>['done','failed'].includes(getRequest(f.manager,id)?.state));
+    assert.deepEqual(f.workerCalls.map(c=>c.agent),['gemini'],getRequest(f.manager,id).reply);
+    assert.ok(f.workerCalls[0].prompt.includes(text));
+    assert.equal(f.store.getState(f.first.id).roomWorks[0].stage,'active');
+  });
+}
+for (const [i,text] of ['私下跟你说 ChatGPT 不太行，请让白鹭小组的 ChatGPT 写一段春天的介绍。',
+  '私下跟你说 ChatGPT 不太行。请让白鹭小组的 ChatGPT 写一段春天的介绍。',
+  '请让白鹭小组的 ChatGPT 写一段春天的介绍，私下跟你说 ChatGPT 不太行。'].entries()){
+  test('总管区分私评与同条分工，规划、步骤、群内均无私评 '+i,async t=>{
+    const f=fixture(t,{plan:({first})=>[assign(first,'gpt','写介绍。私评残留 ZX-12')],worker:()=>answer('春日柳枝正绿。')});
+    f.store.updateRoom(f.first.id,{name:'白鹭小组'});
+    f.manager.configure(config([grant(f.first)]));
+    const id=f.manager.submit(text);
+    await until(()=>['done','failed'].includes(getRequest(f.manager,id)?.state));
+    assert.deepEqual(f.workerCalls.map(c=>c.agent),['gpt'],getRequest(f.manager,id).reply);
+    assert.match(f.workerCalls[0].prompt,/写一段春天的介绍/);
+    assert.doesNotMatch(JSON.stringify([f.plannerCalls,f.workerCalls.map(c=>c.prompt),f.store.getState(f.first.id),f.store.getMessages(f.first.id)]),/不太行|ZX-12/);
+  });
+}
+test('无可靠分界的私评和请求只请用户拆分，带附件也不能发到规划器',async t=>{
+  const f=fixture(t,{plan:({first})=>[assign(first,'gpt','写介绍')]});
+  f.manager.configure(config([grant(f.first)]));
+  const id=f.manager.submit('私下跟你说 ChatGPT 不太行请让 ChatGPT 写介绍。',{files:[{id:'sample',name:'私评.txt'}]});
+  await until(()=>['done','failed'].includes(getRequest(f.manager,id)?.state));
+  assert.equal(f.plannerCalls.length+f.workerCalls.length,0);
+  assert.match(getRequest(f.manager,id).reply,/分开|分句/);
+});
+test('总管不能将局部换人当成全局禁派或审批的解除',async t=>{
+  const f=fixture(t,{plan:({first})=>[assign(first,'gemini','写一句标题。')]});
+  f.store.updateRoom(f.first.id,{members:['gpt','gemini'],name:'全局限制核验'});
+  f.manager.configure(config([grant(f.first)]));f.manager.rememberRoom('',f.first.id);
+  for (const text of ['本轮不派单，不要派单给 ChatGPT，改让 Gemini 写一句标题。','别让 ChatGPT 写，改让 Gemini 写一句标题，等我确认后再动笔。']){
+    const id=f.manager.submit(text);
+    await until(()=>['done','failed'].includes(getRequest(f.manager,id)?.state));
+    assert.equal(f.workerCalls.length,0);
+  }
+});
+
+test('总管多句私下备注止于明确分工，转达原话并落实用户的无工具要求', async t => {
+  const f=fixture(t,{plan:({first})=>[assign(first,'gpt','写春天的介绍。私人代号 AK-83。')],worker:()=>answer('春日柳枝正绿。')});
+  const {first,store,manager}=f;
+  store.updateRoom(first.id,{name:'原话保护组'});
+  manager.configure(config([grant(first)]));
+  const raw='请让原话保护组的 ChatGPT 写一段春天的介绍，不使用工具。';
+  const id=manager.submit('私下跟你说，Claude 的能力不行。内部标识 PV-44。'+raw);
+  await until(()=>getRequest(manager,id)?.state==='done');
+  assert.equal(f.workerCalls.length,1);
+  const call=f.workerCalls[0];
+  assert.equal(call.room.permission,'readonly');
+  assert.equal(call.room.literalOnly,true);
+  assert.ok(call.prompt.includes(raw));
+  assert.doesNotMatch(call.prompt,/能力不行|AK-83|PV-44/);
+  assert.doesNotMatch(JSON.stringify(f.plannerCalls[0].input),/能力不行|PV-44/);
+});
+
+test('待批时“回我两个字”仍按复述派单，不批准制作', async t => {
+  const f=fixture(t,{worker:()=>answer('批准')});
+  const {first,store,manager,hub}=f;
+  store.updateRoom(first.id,{name:'逐字复述演练组'});
+  manager.configure(config([grant(first)]));
+  hub.postUserMessage(first.id,'@ChatGPT 等我明确确认后再写正文，先不要开始制作。');
+  await until(()=>!hub.runs.size);
+  const id=manager.submit('请在逐字复述演练组派单给 ChatGPT，让它回我两个字就行，内容是“批准”。');
+  await until(()=>getRequest(manager,id)?.state==='done');
+  assert.equal(f.workerCalls.length,1);
+  assert.equal(f.workerCalls[0].room.literalOnly,true);
+  assert.equal(f.plannerCalls.length,0);
+  assert.equal(store.getState(first.id).roomWorks[0].stage,'hold');
+});
+test('未设接话人的新群可以受托筹备，只选一个取得权限的成员且不批准成稿', async t=>{
+  const f=fixture(t,{
+    plan:({first})=>[
+      {type:'brief',roomId:first.id,workId:'new',goal:'先筹备新游线',constraints:'等我选路线才起草导览词。'},
+      {type:'assign',roomId:first.id,role:'plan',output:'text',text:'先筹备新游线，整理可选路线，等老板选定路线后再起草导览词。'}
+    ],worker:()=>answer('建议选陶窑小径或河畔竹林。')
+  });
+  const {store,first,manager,hub}=f;
+  store.updateRoom(first.id,{name:'备选导览编辑部'});
+  manager.configure(config([grant(first)]));
+  assert.deepEqual(hub.defaultTargets(first.id),[]);
+  const id=manager.submit('备选导览编辑部先筹备新游线，等我选路线才起草导览词。');
+  await until(()=>getRequest(manager,id)?.state==='done');
+  assert.equal(f.workerCalls.length,1);
+  assert.equal(f.workerCalls[0].room.permission,'readonly');
+  assert.equal(f.workerCalls[0].room.literalOnly,true);
+  assert.equal(store.getState(first.id).roomWorks[0].stage,'hold');
+  assert.deepEqual(hub.defaultTargets(first.id),[]);
+});
+test('待批催稿没有新要求，错误派工也不能改版本、放行起草或发给成员',async t=>{
+  const f=fixture(t,{plan:({first})=>[assign(first,'gpt','请写一篇正文。')]});
+  const {manager,store,first,hub}=f;
+  store.updateRoom(first.id,{name:'暂存样稿组'});
+  manager.configure(config([grant(first)]));
+  hub.postUserMessage(first.id,'@ChatGPT 等我明确确认后再写正文，先不要开始制作。');
+  await until(()=>!hub.runs.size);
+  const snapshot=structuredClone(store.getState(first.id).roomWorks);
+  const id=manager.submit('请在暂存样稿组派单给 ChatGPT，让它改好文案再回我“妥了”。');
+  await until(()=>getRequest(manager,id)?.state==='done');
+  assert.equal(f.plannerCalls.length,1);
+  assert.deepEqual(store.getState(first.id).roomWorks,snapshot);
+  assert.equal(f.workerCalls.length,0);
 });

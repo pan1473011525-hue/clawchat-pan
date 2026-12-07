@@ -108,6 +108,10 @@ export function fakeAcp(engine) {
       const approved = req.result?.outcome?.optionId === 'allow';
       session.decisions.push(approved);
       persist();
+      if (pending.cancel && !approved) {
+        reply(pending.turn.id, { stopReason: 'cancelled' });
+        return;
+      }
       finish(pending.turn, approved ? '已允许本次' : '已拒绝');
       return;
     }
@@ -234,14 +238,18 @@ export function fakeAcp(engine) {
           send({ id, method: 'terminal/create', params: { sessionId: session.id, command: 'echo', args: ['test'] } });
           break;
         }
+        if (body.includes('直接取消测试')) { reply(req.id, { stopReason: 'cancelled' }); break; }
         if (!/审批测试/.test(body)) { finish(req); break; }
         const id = `approval-${randomUUID()}`;
         const toolCallId = `tool-${req.id}`;
-        ask = { id, turn: req };
+        ask = { id, turn: req, cancel: body.includes('拒绝后结束') };
         const rawInput = engine === 'agy' ? { CommandLine: 'echo test' } : { command: 'echo test', cwd: session.cwd };
         update({ sessionUpdate: 'tool_call', kind: 'execute', toolCallId, title: '测试权限请求', rawInput });
         send({ id, method: 'session/request_permission', params: {
-          sessionId: session.id, toolCall: { toolCallId }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'reject', kind: 'reject_once' }],
+          sessionId: session.id, toolCall: { toolCallId }, options: [
+            { optionId: 'allow', kind: 'allow_once' },
+            ...(body.includes('缺少拒绝选项') ? [] : [{ optionId: 'reject', kind: 'reject_once' }]),
+          ],
         } });
         break;
       }

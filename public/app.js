@@ -2500,7 +2500,7 @@ const reading = ClawRoomReading({
   convTag: c => convTag(c),
   jump: jumpTo,
   toast,
-  updateSend: updateSendButton,
+  updateSend: () => { updateSendButton(); syncReplyTargets(); },
   name: agentLabel,
   icon: uiIcon,
 });
@@ -4471,19 +4471,14 @@ function askNotifyPermission() {
 }
 window.__clawchatOpenConv = (key) => openConv(key);
 
-// 群里最后说话的那位 AI（不算私聊）：不 @ 人时「接着上一位」就发给它
+// 群的点名记录由服务器持久化，翻页和晚到回执不改变它。
 function lastSpeakerOf(room) {
-  const list = S.messages.get(`g:${room.id}`) || []; // 只看群里的消息，私聊里说的话不算
-  for (let i = list.length - 1; i >= 0; i--) {
-    const m = list[i];
-    if (!m.dm && !m.pm && room.members.includes(m.from)) return m.from;
-  }
-  return room.members.includes(room.lastAgent) ? room.lastAgent : null; // 聊天记录刚清空过：用清空前记下的那位
+  return room.members.includes(room.lastMention) ? room.lastMention : null;
 }
 
-// 「不 @ 时」下拉框和输入框里的提示：接着上一位时写明现在是谁，打字前、打字时都看得到这条会发给谁
+// 「不 @ 时」下拉框和输入框里的提示：上次单独 @时写明现在是谁，打字前、打字时都看得到这条会发给谁
 // 回复某位 AI 时，这条实际只发给它（又 @ 了别人就按 @ 的来）：
-// 输入框提示和「不 @ 时」那一处都得跟着变，别让人以为还会发给「接着上一位」那位
+// 输入框提示和「不 @ 时」那一处都得跟着变，别让人以为还会发给「上次单独 @」那位
 function replyAgentOf(conv) {
   if (!conv || !S.replyTo) return null;
   const from = S.replyTo.from;
@@ -4494,8 +4489,8 @@ function replyAgentOf(conv) {
 // 回复期间输入框里 @ 了谁：@所有人算 all，其余按成员列出来
 function replyMentions(conv) {
   if (!conv || conv.dm || S.replyTo?.imageAction || conv.room.members.length < 2) return { all: false, named: [] };
-  const intent = ChatAssignment.inspect(cleanMentions($('#input').value), mentionBook);
-  const named = ChatAssignment.recipients(intent, conv.room.members, { defaults: () => [] });
+  const intent = ChatAssignment.explicit(cleanMentions($('#input').value), mentionBook);
+  const named = ChatAssignment.groupTargets(intent, {...conv.room,defaultTarget:'last',lastMention:null});
   return { all: intent.all && named.length === conv.room.members.length, named };
 }
 
@@ -4516,8 +4511,11 @@ function placeholderFor(room, dm) {
     return narrow ? tr('回复 {name}', { name: dn(reply) }) : tr('回复 {name}，只有它会回答', { name: dn(reply) });
   }
   const last = lastSpeakerOf(room);
+  if (room.members.length > 1 && room.defaultTarget === 'last' && !last) return tr('请先 @ 一位成员');
+  if (room.members.length > 1 && room.defaultTarget !== 'last' && room.members.includes(room.defaultTarget))
+    return tr('发给 {name}', { name: dn(room.defaultTarget) });
   if (room.members.length > 1 && room.defaultTarget === 'last' && last) {
-    return narrow ? tr('发给 {name}', { name: dn(last) }) : tr('发给 {name}（接着上一位），要找别人就 @ 它', { name: dn(last) });
+    return narrow ? tr('发给 {name}', { name: dn(last) }) : tr('发给 {name}（上次单独 @），要找别人就 @ 它', { name: dn(last) });
   }
   return window.innerWidth <= 360 ? tr('说点什么…') : tr('发送给 {name}', { name: room.name }); // 320 这种窄屏放不下长群名
 }
@@ -4531,10 +4529,16 @@ function syncReplyTargets() {
   const reply = replyAgentOf(conv);
   const target = $('#composer-target .target');
   const note = $('#reply-target-note');
-  target.hidden = Boolean(reply);
+  const direct = !dm && room.members.length > 1 && !S.replyTo?.imageAction &&
+    (replyMentions(conv).named.length || reading.take().length) ? composeTargets(conv) : [];
+  target.hidden = Boolean(reply || direct.length);
   if (note) {
-    note.hidden = !reply;
-    if (reply) {
+    note.hidden = !reply && !direct.length;
+    if (direct.length) {
+      note.textContent = tr('发给 {names}', { names: direct.map(agentName).join(LIST_SEP) });
+      note.title = note.textContent;
+      $('#input').placeholder = note.textContent;
+    } else if (reply) {
       const { all, named } = replyMentions(conv);
       const replyName = agentName(reply);
       note.textContent = all
@@ -4556,7 +4560,7 @@ function renderTargets(room, dm) {
   // 手机的 @ 面板里用更短的成员名称。
   const narrow = isNarrow();
   const targets = [
-    ['last', last ? tr('接着上一位（{name}）', { name: dn(last) }) : tr('接着上一位')],
+    ['last', last ? tr('上次单独 @（{name}）', { name: dn(last) }) : tr('上次单独 @')],
     ['all', many ? tr('大家同时开工') : tr('两位同时开工')],
     ['sequential', many ? tr('大家依次回答') : tr('两位依次回答')],
     ...room.members.map((a) => [a, narrow ? dn(a) : tr('只发给 {name}', { name: dn(a) })]),
@@ -4601,7 +4605,10 @@ function onMessage(roomId, m) {
     if (S.early.get(key).some((x) => x.seq === m.seq)) return;
     S.early.get(key).push(m);
   }
-  if (conv && conv.roomId === roomId && !m.dm && !m.pm && conv.room.members.includes(m.from)) renderTargets(conv.room, conv.dm);
+  if (conv?.roomId === roomId && m.from === 'user' && Object.hasOwn(m, 'mentionTarget')) {
+    conv.room.lastMention = m.mentionTarget;
+    renderTargets(conv.room, conv.dm);
+  }
   if (!roomEvents.filtered() && list && !historical && conv && conv.roomId === roomId && inConv(conv, m)) {
     const near = nearBottom() || m.from === 'user';
     if (!near && m.from !== 'system') S.newBelow = (S.newBelow || 0) + 1;
@@ -4883,21 +4890,11 @@ function composeTargets(conv) {
   const room = conv.room;
   if (S.replyTo?.imageAction) return [S.replyTo.from];
   if (room.members.length === 1) return room.members;
-  const intent = ChatAssignment.inspect(cleanMentions($('#input').value), mentionBook);
-  return ChatAssignment.recipients(intent, room.members, {
-    reply: conv.dm || S.replyTo?.from, defaults: () => {
-      if (conv.dm) return [conv.dm];
-      if (room.defaultTarget === 'last') {
-        const last = lastSpeakerOf(room);
-        if (last) return [last];
-        const busy = S.runs.filter(run => run.roomId === room.id && !run.dm && !run.side && !run.peer).map(run => run.agent);
-        if (busy.length) return busy;
-        const previous = S.messages.get(conv.key)?.findLast(m => m.from === 'user' && m.to?.length);
-        if (previous) return previous.to;
-      }
-      return room.members.includes(room.defaultTarget) ? [room.defaultTarget] : room.members;
-    },
-  });
+  const text = cleanMentions($('#input').value);
+  if (conv.dm) return ChatAssignment.recipients(ChatAssignment.inspect(text, mentionBook), room.members,
+    { reply: conv.dm, defaults: () => [conv.dm] });
+  return ChatAssignment.groupTargets(ChatAssignment.explicit(text, mentionBook), room, S.replyTo?.from,
+    reading.take().map(note => note.from));
 }
 
 // 某位现在用的模型（私聊里可能单独设过）：有没有 vision 这个字段，true / false / null
@@ -5136,6 +5133,8 @@ async function sendMessage() {
     if (!payload.text) payload.text = tr('请按批注仅修改选段。');
   }
   if (!payload.text && !sent.length) return;
+  const control = !conv.dm && !annotations.length && !sent.length && ChatAssignment.control(payload.text, mentionBook);
+  if (!control && !composeTargets(conv).length) return toast(tr('请先 @ 一位成员'));
   preparingSend.add(conv.key);
   try {
     if (boundsOf(conv).hasLater && !await loadLatestWindow()) return;
@@ -5735,7 +5734,7 @@ function atPanelHtml() {
         )
         .join('')
     : '';
-  // 回复某位 AI 时，「不 @ 时发给」不起作用：这一段换成一句说明，别让人以为会发给「接着上一位」
+  // 回复某位 AI 时，「不 @ 时发给」不起作用：这一段换成一句说明，别让人以为会发给「上次单独 @」
   const reply = replyAgentOf(conv);
   let targetSection;
   if (reply) {
