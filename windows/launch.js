@@ -1,5 +1,5 @@
 // Windows 版的启动器（桌面上的 ClawChat 快捷方式就是运行它）：
-// 后台服务没在跑就先启动它，然后用 Edge 的「应用模式」打开一个独立窗口（没有地址栏，看起来就是一个软件）。
+// 后台服务没在跑就先启动它。安装版优先用 WebView2 接收原生文件，运行时不可用时保留浏览器窗口。
 // 关掉窗口服务还在后台，两位可以接着干活；要彻底退出，在 设置 → 通用 里点「退出 ClawChat」。
 // --restart：在线升级后用，等旧服务退出再起一个新的，不另开窗口（窗口里的页面会自己刷新）
 import fs from 'node:fs';
@@ -171,6 +171,15 @@ async function main() {
         return;
       }
     } else if (!(await restartServer(runtime)).ok) return;
+  }
+  if (bundledBuild && fs.existsSync(path.join(ROOT, 'windows', 'ClawChatWindow.exe'))) {
+    try {
+      const response = await fetch(URL_BASE + '/api/app/windows-window', {
+        method: 'POST', headers: { 'X-ClawChat': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ build: bundledBuild }), signal: AbortSignal.timeout(18_000),
+      });
+      if (response.ok && (await response.json()).opened) return;
+    } catch { /* 旧运行时或窗口创建失败：仍可用原浏览器和手动选择视频。 */ }
   }
   openWindow();
 }

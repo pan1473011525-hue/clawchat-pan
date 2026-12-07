@@ -5039,13 +5039,27 @@ async function attachLocalVideo(file, att, apiRoot, render, sample) {
   att.retry = null;
   try {
     const pick = !!sample;
+    let ticket;
+    const host = IS_WIN && !pick && typeof window !== 'undefined' && window.chrome?.webview;
+    if (typeof host?.postMessageWithAdditionalObjects === 'function') {
+      // 只有本机窗口可以从这次拖入/选取的 File 获取原路径。网页和 HTTP 只传一次性编号。
+      try {
+        const key = requestKey();
+        host.postMessageWithAdditionalObjects(key, [file]);
+        ticket = key;
+      } catch { /* 旧运行时继续走目录匹配和手动选择。 */ }
+    }
     sample ||= await ClawChatLocalVideo.describe(file);
-    const data = await api('POST', apiRoot + '/video-references', { ...sample, pick });
+    const data = await api('POST', apiRoot + '/video-references', { ...sample, pick, ...(ticket && { ticket }) });
     Object.assign(att, { id: data.id, name: data.name, status: 'done', error: '' });
   } catch {
     att.status = 'error';
-    att.error = att.roomId ? tr('无法读取原视频。请把视频移到当前群的项目文件夹，再重新拖入。')
-      : tr('无法读取原视频。请把视频移到本机可读取的文件夹，再重新拖入。');
+    if (IS_WIN && sample && file) {
+      att.error = tr('未能取得原视频路径。请点击“重新选择原视频”，无需移入项目文件夹。');
+    } else {
+      att.error = !IS_WIN && att.roomId ? tr('无法读取原视频。请把视频移到当前群的项目文件夹，再重新拖入。')
+        : tr('无法读取原视频。请把视频移到本机可读取的文件夹，再重新拖入。');
+    }
     if (IS_WIN && sample) att.retry = () => {
       attachLocalVideo(null, att, apiRoot, render, sample);
       render();

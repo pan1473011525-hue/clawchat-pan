@@ -37,6 +37,7 @@ import { allTodos, roomTodos, actOnTodo, approvedSendDraft } from './lib/manager
 import { ManagerBot } from './lib/manager-bot.js';
 import { attachmentName, attachmentPath, CHAT_IMAGE_ID_RE, readAttachment, readChatImage, saveAttachment } from './lib/attachments.js';
 import { readVideo, referenceVideo } from './lib/local-video.js';
+import { openWindowsWindow, windowsVideos } from './lib/windows-video-window.js';
 import { agentWorkspace, archiveGroupMessage, roomForAgent, workspaceRoots } from './lib/workspaces.js';
 import { codexDesktopThreadUrl } from './lib/desktop-codex.js';
 import { imageGroupRecords } from './lib/image-groups.js';
@@ -224,7 +225,7 @@ try {
 }
 
 function videoError(manager, id) {
-  const err = httpError(400, manager
+  const err = httpError(400, manager || IS_WIN
     ? tr('无法读取原视频。请把视频移到本机可读取的文件夹，再重新拖入。')
     : tr('无法读取原视频。请把视频移到当前群的项目文件夹，再重新拖入。'));
   if (id) err.invalidVideoId = id;
@@ -236,6 +237,10 @@ async function receiveVideo(dir, req, room) {
   let selected;
   if (body?.pick === true && IS_WIN) {
     const source = await pickWindowsVideo();
+    if (!source) throw videoError(!room);
+    selected = [source];
+  } else if (IS_WIN && body?.ticket !== undefined) {
+    const source = await windowsVideos.take(body.ticket);
     if (!source) throw videoError(!room);
     selected = [source];
   }
@@ -1074,6 +1079,11 @@ async function api(req, res, url) {
     }
   }
   if (parts[0] === 'app') {
+    if (method === 'POST' && parts[1] === 'windows-window' && bundledBuild && IS_WIN) {
+      const body = await readBody(req);
+      if (req.headers.origin || body?.build !== bundledBuild) return send(res, 403, { error: 'forbidden' });
+      return send(res, 200, { opened: await openWindowsWindow(ROOT, DATA_DIR, PORT) });
+    }
     if (method === 'GET' && !parts[1]) return send(res, 200, { ...(await appInfo()), agentLab, dataDir: DATA_DIR, projectsDir: PROJECTS_DIR });
     if (method === 'POST' && parts[1] === 'approval-mode' && !parts[2]) {
       const { mode } = (await readBody(req)) || {};

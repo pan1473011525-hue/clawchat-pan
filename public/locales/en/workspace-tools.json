@@ -7,6 +7,7 @@
   "检查原视频…": "Checking video…",
   "请重新拖入": "Drop the video again",
   "重新选择原视频": "Select the original video again",
+  "未能取得原视频路径。请点击“重新选择原视频”，无需移入项目文件夹。": "Could not get the original video path. Click “Select the original video again”. You can leave it outside the project folder.",
   "移动或删除原视频后，引用会失效。": "Moving or deleting the video will break this reference.",
   "无法读取原视频。请把视频移到当前群的项目文件夹，再重新拖入。": "Cannot read the original video. Move it to this chat’s project folder, then drag it in again.",
   "无法读取原视频。请把视频移到本机可读取的文件夹，再重新拖入。": "Cannot read the original video. Move it to a readable local folder, then drag it in again.",

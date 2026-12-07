@@ -139,6 +139,38 @@ function composer(api, windows = false) {
   return ctx;
 }
 
+test('Windows 原生拖入项目外的大视频只传 File 给宿主，HTTP 传一次性编号和摘要，文件仍在原位', async () => {
+  const outside = fs.mkdtempSync(path.join(tmp, 'win-external-'));
+  const { source, file } = create('项目外 测试 01.MOV', 3 * 1024 ** 3 + 17, outside);
+  const key = 'f1'.repeat(16);
+  let selected;
+  const requests = [];
+  const ui = composer(async (verb, url, data) => {
+    requests.push({ verb, url, data });
+    assert.equal(selected, file);
+    assert.equal(data.ticket, key);
+    assert.equal(referenceVideo(dir, data, [tmp], []), null);
+    return referenceVideo(dir, data, [tmp], [source]);
+  }, true);
+  ui.requestKey = () => key;
+  ui.window = { chrome: { webview: { postMessageWithAdditionalObjects(ticket, objects) {
+    assert.equal(ticket, key);
+    assert.equal(objects.length, 1);
+    selected = objects[0];
+  } } } };
+  ui.drop(file);
+  const [tile] = ui.S.attachments;
+  for (let i = 0; i < 100 && tile.status === 'uploading'; i++) await new Promise(r => setTimeout(r, 3));
+  assert.equal(tile.status, 'done');
+  assert.equal(requests.length, 1);
+  assert.deepEqual(Object.keys(requests[0].data).sort(), ['fingerprint', 'lastModified', 'name', 'pick', 'size', 'ticket']);
+  assert.equal(requests[0].data.pick, false);
+  assert.equal(readVideo(dir, tile.id).source, source);
+  assert.deepEqual(fs.readdirSync(path.join(dir, tile.id)), ['video-reference.json']);
+  fs.renameSync(source, source + '.moved');
+  assert.equal(readVideo(dir, tile.id), null);
+});
+
 test('Windows 路径不可用时保留草稿并提醒，只有用户主动选择才弹系统面板，传输仅含摘要', async () => {
   const calls = [];
   const ui = composer(async (verb, url, data) => {
@@ -152,7 +184,7 @@ test('Windows 路径不可用时保留草稿并提醒，只有用户主动选择
   for (let i = 0; i < 100 && tile.status === 'uploading'; i++) await new Promise(r => setTimeout(r, 3));
   assert.equal(tile.status, 'error');
   assert.equal(ui.button.disabled, true);
-  assert.match(ui.errors[0], /项目文件夹.*重新拖入/);
+  assert.match(ui.errors[0], /重新选择原视频.*无需移入项目文件夹/);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, '/api/rooms/test/video-references');
   assert.deepEqual(Object.keys(calls[0].data).sort(), ['fingerprint', 'lastModified', 'name', 'pick', 'size']);
@@ -171,6 +203,11 @@ test('Windows 路径不可用时保留草稿并提醒，只有用户主动选择
 });
 
 test('读不到选中的文件时给出换位置提示，禁止发空附件或回退复制，普通文档仍是普通文件', async () => {
+  const win = composer(() => assert.fail('不能读取原件时不得上传'), true);
+  win.drop({ name: '外部.mp4', size: 90, slice() { throw new Error('denied'); } });
+  await tick();
+  assert.match(win.errors[0], /本机可读取的文件夹.*重新拖入/);
+  assert.doesNotMatch(win.errors[0], /项目文件夹/);
   const ui = composer(() => assert.fail('读取失败时不得发请求'));
   ui.drop({ name: '原件.mov', size: 90, slice() { throw new Error('denied'); } });
   await tick();
